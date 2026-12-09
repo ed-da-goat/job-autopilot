@@ -126,6 +126,12 @@ def _binary() -> str:
     return shutil.which("claude") or str(Path.home() / ".local" / "bin" / "claude")
 
 
+def cli_found() -> bool:
+    """True when the claude CLI binary exists and is executable (signed in or not)."""
+    path = Path(_binary()).expanduser()
+    return path.is_file() and os.access(path, os.X_OK)
+
+
 def _child_env() -> dict[str, str]:
     env: dict[str, str] = {}
     for key, value in os.environ.items():

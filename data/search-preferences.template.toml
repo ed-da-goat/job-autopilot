@@ -84,6 +84,13 @@ exclude_title_terms = ["senior", "sr", "staff", "principal", "lead", "manager", 
 daily_cap = 25                            # submissions per day (max 100)
 per_company_30d = 3                       # submissions to one company per 30 days (max 100)
 
+# Which resume the auto-apply lane uploads. "base" uploads your own PDF as it is and needs no
+# AI tool at all; "tailor" rewrites it for each posting through the claude CLI (needs a Claude
+# subscription). Unset: "tailor" if the claude CLI is installed, else "base".
+# [resume]
+# mode = "base"                           # "base" or "tailor"
+# base_pdf = "data/resume.pdf"            # your resume PDF, relative to the home folder
+
 # The candidate's standing application answers (apply_assist/solve.py), used only by the
 # unattended lane. FAIL CLOSED: delete or leave out any key you do not want answered for
 # you; an unset key is never guessed, the field is asked and handed to you instead. Every

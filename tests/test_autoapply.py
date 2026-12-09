@@ -45,6 +45,7 @@ PREFS = SearchPreferences(
     review_years_max=5, blocked_title_terms=("senior", "sr", "director", "head of"),
     review_title_terms=(), target_roles=(), target_start="", required_application_fields=(),
     lane=LaneConfig(preset="finance_ai"),
+    resume=eligibility.ResumeConfig(mode="tailor"),
 )
 AI_DESC = "We use machine learning and Python automation for our desks."
 BASE_TIME = datetime(2026, 10, 28, 12, 0)
@@ -3883,3 +3884,103 @@ def test_caps_follow_the_autoapply_preferences(monkeypatch):
     monkeypatch.setattr(eligibility, "user_preferences", lambda: prefs)
     cfg = AutoApplyConfig()
     assert (cfg.daily_cap, cfg.company_cap) == (7, 2)
+
+
+# --- resume mode: base (no AI) and tailor ----------------------------------------------
+
+
+def _base_prefs(monkeypatch, mode, base_pdf="data/resume.pdf"):
+    prefs = dataclasses.replace(PREFS, resume=eligibility.ResumeConfig(mode=mode, base_pdf=base_pdf))
+    monkeypatch.setattr(eligibility, "user_preferences", lambda: prefs)
+    return prefs
+
+
+def _no_cli(monkeypatch, tmp_path):
+    monkeypatch.setenv("JOBHUNT_CLAUDE_BIN", str(tmp_path / "no-such-claude"))
+
+
+def _write_base_pdf():
+    path = Path("data/resume.pdf")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"%PDF-1.4 base resume")
+    return path
+
+
+def test_base_mode_uploads_the_base_pdf_with_no_cli_and_no_tailor_call(
+    conn, root, monkeypatch, tmp_path
+):
+    _base_prefs(monkeypatch, "base")
+    _no_cli(monkeypatch, tmp_path)
+    _write_base_pdf()
+    pid = add(conn)
+    rig = Rig(conn, root)
+    summary = rig.run(cfg=AutoApplyConfig(handoff=False))
+
+    assert summary["processed"] == [pid]
+    assert statuses(summary) == ["dry_run_ok"]
+    assert summary["tailor_calls"] == 0
+    assert rig.tailor.calls == []
+    sent = Path(rig.assist.calls[0]["resume"])
+    assert sent == Path("data/apply_packs/resume/tailored", str(pid), "Alex_Rivera_Resume.pdf").resolve()
+    assert sent.read_bytes() == b"%PDF-1.4 base resume"
+    assert [entry["posting_id"] for entry in dry_runs_of(root)] == [pid]
+    assert not (root / "blocked.json").exists()
+
+
+def test_base_mode_missing_pdf_is_one_clean_stop(conn, root, monkeypatch):
+    _base_prefs(monkeypatch, "base")
+    add_many(conn, 3)
+    rig = Rig(conn, root)
+    summary = rig.run(cfg=AutoApplyConfig(handoff=False))
+
+    assert summary["aborted"] is True
+    assert summary["processed"] == []
+    assert "add your resume" in summary["stop_reason"]
+    assert rig.tailor.calls == []
+    assert not (root / "blocked.json").exists()
+    assert "add your resume" in needs_you_text(root)
+
+
+def test_tailor_mode_without_the_cli_stops_once_and_blocks_nothing(
+    conn, root, monkeypatch, tmp_path
+):
+    _base_prefs(monkeypatch, "tailor")
+    _no_cli(monkeypatch, tmp_path)
+    add_many(conn, 3)
+    rig = Rig(conn, root)
+    summary = rig.run(cfg=AutoApplyConfig(handoff=False), tailor_fn=autoapply_module._default_tailor)
+
+    assert summary["aborted"] is True
+    assert summary["processed"] == []
+    assert "no AI tool is signed in" in summary["stop_reason"]
+    assert "switch resume mode to base" in needs_you_text(root)
+    assert not (root / "blocked.json").exists()
+
+
+def test_resume_mode_defaults_to_the_cli_being_there(monkeypatch, tmp_path):
+    prefs = dataclasses.replace(PREFS, resume=eligibility.ResumeConfig())
+    _no_cli(monkeypatch, tmp_path)
+    assert eligibility.resume_mode(prefs) == "base"
+    fake = tmp_path / "claude"
+    fake.write_text("#!/bin/sh\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("JOBHUNT_CLAUDE_BIN", str(fake))
+    assert eligibility.resume_mode(prefs) == "tailor"
+    explicit = dataclasses.replace(PREFS, resume=eligibility.ResumeConfig(mode="base"))
+    assert eligibility.resume_mode(explicit) == "base"
+
+
+def test_resume_table_is_validated():
+    assert eligibility.load_resume(None) == eligibility.ResumeConfig()
+    assert eligibility.load_resume({"mode": "Base"}).mode == "base"
+    with pytest.raises(ValueError):
+        eligibility.load_resume({"mode": "ai"})
+    with pytest.raises(ValueError):
+        eligibility.load_resume("base")
+
+
+def test_register_base_resume_satisfies_the_variant_gate(conn):
+    lifecycle.register_base_resume(conn, "data/resume.pdf")
+    row = conn.execute("SELECT * FROM resume_variants WHERE label = 'Base resume'").fetchone()
+    assert row["path"] == "data/resume.pdf" and row["reviewed_at"]
+    assert submitwatch._default_resume_variant(conn) == row["id"]

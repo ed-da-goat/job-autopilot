@@ -192,6 +192,7 @@ class SearchPreferences:
     standing_answers: StandingAnswers = field(default_factory=StandingAnswers)
     lane: "LaneConfig" = field(default_factory=lambda: LaneConfig())
     autoapply: "AutoApplyLimits" = field(default_factory=lambda: AutoApplyLimits())
+    resume: "ResumeConfig" = field(default_factory=lambda: ResumeConfig())
 
 
 LANE_PRESETS = ("target_roles", "finance_ai")
@@ -225,6 +226,49 @@ def load_autoapply(raw: object) -> AutoApplyLimits:
         daily_cap=_capped(raw.get("daily_cap"), defaults.daily_cap),
         per_company_30d=_capped(raw.get("per_company_30d"), defaults.per_company_30d),
     )
+
+
+RESUME_MODES = ("base", "tailor")
+DEFAULT_BASE_PDF = "data/resume.pdf"
+
+
+@dataclass(frozen=True)
+class ResumeConfig:
+    """The [resume] table: which resume the auto-apply lane uploads.
+
+    "base" uploads your own PDF (`base_pdf`, relative to the home folder) with no AI at all;
+    "tailor" rewrites it per posting through the claude CLI. `mode` is "" when unset; use
+    `resume_mode()` for the effective value."""
+
+    mode: str = ""
+    base_pdf: str = DEFAULT_BASE_PDF
+
+
+def load_resume(raw: object) -> ResumeConfig:
+    if raw is None:
+        return ResumeConfig()
+    if not isinstance(raw, dict):
+        raise ValueError("[resume] must be a table")
+    mode = raw.get("mode", "")
+    if mode != "":
+        if not isinstance(mode, str) or mode.strip().lower() not in RESUME_MODES:
+            raise ValueError(f"[resume] mode must be one of {', '.join(RESUME_MODES)}")
+        mode = mode.strip().lower()
+    base_pdf = raw.get("base_pdf", DEFAULT_BASE_PDF)
+    if not isinstance(base_pdf, str) or not base_pdf.strip():
+        raise ValueError("[resume] base_pdf must be a path string")
+    return ResumeConfig(mode=mode, base_pdf=base_pdf.strip())
+
+
+def resume_mode(prefs: "SearchPreferences | None" = None) -> str:
+    """The effective resume mode: the [resume] mode when set, else "tailor" when the claude CLI
+    is installed and "base" when it is not."""
+    cfg = (prefs if prefs is not None else user_preferences()).resume
+    if cfg.mode:
+        return cfg.mode
+    from jobhunt.connectors import claude_cli
+
+    return "tailor" if claude_cli.cli_found() else "base"
 
 
 @dataclass(frozen=True)
@@ -309,6 +353,7 @@ def load_preferences(path: Path | None = None) -> SearchPreferences:
         standing_answers=load_standing_answers(data.get("standing_answers")),
         lane=load_lane(data.get("lane")),
         autoapply=load_autoapply(data.get("autoapply")),
+        resume=load_resume(data.get("resume")),
     )
 
 
