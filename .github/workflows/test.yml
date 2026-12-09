@@ -5,6 +5,7 @@ on:
     branches: ['**']
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -188,3 +189,52 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           & "C:\Program Files\Git\bin\bash.exe" "$env:GITHUB_WORKSPACE/scripts/ci_demo_check.sh"
           if ($LASTEXITCODE -ne 0) { exit 1 }
+
+  # Manual only: this drives the real web UI from an empty home to matched jobs and hits real
+  # public job boards, so it never runs on a push. Start it from the Actions tab.
+  first-run:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: jobhunt/web/frontend/package-lock.json
+
+      - name: Build the web UI and the wheel
+        run: |
+          npm --prefix jobhunt/web/frontend ci
+          npm --prefix jobhunt/web/frontend run build
+          uv build --wheel --out-dir dist
+
+      - name: Install it as a program
+        run: |
+          uv tool install "$(ls dist/*.whl)"
+          uv tool dir --bin >> "$GITHUB_PATH"
+
+      - name: Install the browser the check drives
+        run: uv run playwright install chromium
+
+      # The product cannot take a board limit from the web UI's find-jobs job yet, so this
+      # runs the full list; --limit-boards is accepted by the script once the product does.
+      - name: From install to matched jobs
+        run: uv run python scripts/first_run_check.py --field industrial --shots "$RUNNER_TEMP/first-run-shots"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: first-run-shots-${{ matrix.os }}
+          path: ${{ runner.temp }}/first-run-shots
