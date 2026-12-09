@@ -284,7 +284,7 @@ def test_general_seed_rows_are_real_verified_boards():
         if row["platform"] == "workday":
             assert row["slug"].count(":") == 2
     text = seed.GENERAL_SEED_PATH.read_text(encoding="utf-8")
-    assert "Workday" in text and "never invented" in text
+    assert "Workday" in text and "never guessed" in text
 
 
 # -------------------------------------------------- unset == today ---------
