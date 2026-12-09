@@ -1,0 +1,319 @@
+import { useCallback, useEffect, useState } from "react";
+
+export interface RecentOutcome {
+  posting_id: string | number; company: string; title: string;
+  outcome: "dry_run" | "submitted" | "handed_off" | "parked" | "blocked";
+  reason: string; screenshot: string; at: string;
+}
+export interface NeedsYouItem {
+  posting_id: string | number; company: string; title: string; url: string; reason: string; question: string;
+}
+export interface AutopilotState {
+  armed: boolean; armed_at: string; submit: "handoff" | "click";
+  dry_runs: { done: number; needed: number };
+  caps: { daily: number; per_company_30d: number; max_daily: number };
+  today: { submitted: number; parked: number };
+  run: { state: "idle" | "running" | "done" | "failed"; kind: "practice" | "real" | ""; message: string; started_at: string; finished_at: string };
+  schedule: { enabled: boolean; time: string; installed: boolean; how: "launchd" | "task-scheduler" | "cron" | "" };
+  recent: RecentOutcome[];
+  needs_you: NeedsYouItem[];
+}
+
+type Errors = Record<string, string>;
+type Outcome = { ok: true; state: AutopilotState } | { ok: false; errors: Errors; message: string };
+
+async function call(path: string, init?: RequestInit): Promise<Outcome> {
+  try {
+    const response = await fetch(path, init);
+    const body = await response.json().catch(() => ({}));
+    if (response.ok) return { ok: true, state: body as AutopilotState };
+    if (body.errors && typeof body.errors === "object") return { ok: false, errors: body.errors, message: "" };
+    return { ok: false, errors: {}, message: body.error || body.detail || "Something went wrong. Please try again." };
+  } catch {
+    return { ok: false, errors: {}, message: "Could not reach the app. Check that it is still running, then try again." };
+  }
+}
+
+const jsonPost = (path: string, body?: unknown) =>
+  call(path, body === undefined ? { method: "POST" } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+const OUTCOMES: Record<RecentOutcome["outcome"], string> = {
+  dry_run: "Practice: filled, not sent",
+  submitted: "Sent",
+  handed_off: "Filled, waiting for you to press Send",
+  parked: "Needs you",
+  blocked: "Stopped",
+};
+
+const HOW: Record<string, string> = {
+  launchd: "Scheduled with macOS",
+  "task-scheduler": "Scheduled with Windows Task Scheduler",
+  cron: "Scheduled with cron",
+};
+
+const screenshotUrl = (path: string) => `/api/autopilot/screenshot?path=${encodeURIComponent(path)}`;
+
+function Section({ id, title, intro, children }: { id: string; title: string; intro?: string; children: React.ReactNode }) {
+  return <section className="panel setup-step" aria-labelledby={id}>
+    <div className="setup-step-head"><h2 id={id}>{title}</h2></div>
+    {intro && <p className="step-intro">{intro}</p>}
+    {children}
+  </section>;
+}
+
+function Message({ text }: { text: string }) {
+  return text ? <span className="error-text" role="alert">{text}</span> : null;
+}
+
+function PracticeSection({ state, onState }: { state: AutopilotState; onState: (s: AutopilotState) => void }) {
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const running = state.run.state === "running";
+  const { done, needed } = state.dry_runs;
+  async function start() {
+    setBusy(true); setError("");
+    const r = await jsonPost("/api/autopilot/practice");
+    setBusy(false);
+    if (r.ok) onState(r.state); else setError(r.message || Object.values(r.errors).join(" "));
+  }
+  return <Section id="ap-practice" title="Practice runs"
+    intro="The tool fills in real applications but does not send them. That lets you check its work before you trust it.">
+    <p className="step-note" id="ap-practice-count">{Math.min(done, needed)} of {needed} practice runs done</p>
+    <div className="setup-actions">
+      <button type="button" className="primary" onClick={start} disabled={running || busy} aria-describedby="ap-practice-count">
+        {running ? "Practicing…" : "Run practice applications"}
+      </button>
+      <Message text={error}/>
+    </div>
+    {(running || state.run.state === "failed" || state.run.state === "done") && state.run.kind === "practice" &&
+      <div className="jobs-status" role="status" aria-live="polite">
+        {running && <p>Practice is running. This can take a few minutes. Chrome may open by itself.</p>}
+        {state.run.state === "done" && <p>Practice finished.</p>}
+        {state.run.state === "failed" && <p className="error-text">Practice stopped before it finished. You can try again.</p>}
+        {state.run.message && <p>{state.run.message}</p>}
+      </div>}
+  </Section>;
+}
+
+function CheckSection({ state }: { state: AutopilotState }) {
+  return <Section id="ap-check" title="Check its work"
+    intro="Open the filled form for each practice run and read every answer. Do this before you turn on auto-send.">
+    {state.recent.length === 0 ? <p className="step-note">Nothing yet. Run the practice applications first.</p> :
+      <ul className="ap-list">
+        {state.recent.map((r) => <li key={`${r.posting_id}-${r.at}-${r.outcome}`}>
+          <div>
+            <strong>{r.company}</strong> <span>{r.title}</span>
+            <small>{OUTCOMES[r.outcome] ?? r.outcome}{r.reason ? `. ${r.reason}` : ""}</small>
+          </div>
+          {r.outcome === "dry_run" && r.screenshot &&
+            <a href={screenshotUrl(r.screenshot)} target="_blank" rel="noreferrer"
+               aria-label={`See the filled form for ${r.company}, ${r.title}`}>See the filled form</a>}
+        </li>)}
+      </ul>}
+  </Section>;
+}
+
+function NeedsSection({ state }: { state: AutopilotState }) {
+  return <Section id="ap-needs" title="Needs you" intro="The tool could not finish these on its own. Each one needs a quick look from you.">
+    {state.needs_you.length === 0 ? <p className="step-note">Nothing needs you right now.</p> :
+      <ul className="ap-list">
+        {state.needs_you.map((n) => <li key={n.posting_id}>
+          <div>
+            <strong>{n.company}</strong> <span>{n.title}</span>
+            <small>{n.question || n.reason}</small>
+          </div>
+          {n.url && <a href={n.url} target="_blank" rel="noreferrer" aria-label={`Open the posting for ${n.company}, ${n.title}`}>Open the posting</a>}
+        </li>)}
+      </ul>}
+  </Section>;
+}
+
+function AutoSendSection({ state, onState }: { state: AutopilotState; onState: (s: AutopilotState) => void }) {
+  const [mode, setMode] = useState<"click" | "handoff">(state.submit === "click" ? "click" : "handoff");
+  const [confirmed, setConfirmed] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const ready = state.dry_runs.done >= state.dry_runs.needed;
+
+  async function turnOn() {
+    setBusy(true); setError("");
+    const date = new Date().toISOString().slice(0, 10);
+    const statement = `I looked at my practice runs and every answer is true about me. Confirmed on ${date}.`;
+    const r = await jsonPost("/api/autopilot/arm", { submit: mode, statement });
+    setBusy(false);
+    if (r.ok) { onState(r.state); setConfirmed(false); } else setError(r.message || Object.values(r.errors).join(" "));
+  }
+  async function turnOff() {
+    setBusy(true); setError("");
+    const r = await jsonPost("/api/autopilot/disarm");
+    setBusy(false);
+    if (r.ok) onState(r.state); else setError(r.message || Object.values(r.errors).join(" "));
+  }
+
+  return <Section id="ap-send" title="Turn on auto-send">
+    {state.armed && <div className="jobs-status" role="status">
+      <p>Auto-send is on{state.armed_at ? ` since ${state.armed_at.slice(0, 10)}` : ""}.
+        {" "}{state.submit === "click" ? "It sends applications for you." : "It fills applications and waits for you to press Send."}</p>
+    </div>}
+    {!state.armed && !ready && <p className="step-note" id="ap-send-lock">
+      Finish {state.dry_runs.needed} practice runs first. You have done {state.dry_runs.done}.</p>}
+    <fieldset className="setup-radios" disabled={!ready && !state.armed}>
+      <legend>What should it do</legend>
+      <label className="choice"><input type="radio" name="ap-mode" checked={mode === "click"} onChange={() => setMode("click")}/>Send applications for me</label>
+      <label className="choice"><input type="radio" name="ap-mode" checked={mode === "handoff"} onChange={() => setMode("handoff")}/>Fill them and let me press Send</label>
+    </fieldset>
+    {!state.armed && <>
+      <label className="choice">
+        <input type="checkbox" checked={confirmed} disabled={!ready} required onChange={(e) => setConfirmed(e.target.checked)}/>
+        I looked at my practice runs and every answer is true about me
+      </label>
+    </>}
+    <div className="setup-actions">
+      {!state.armed && <button type="button" className="primary" onClick={turnOn}
+        disabled={!ready || !confirmed || busy} aria-describedby={!ready ? "ap-send-lock" : undefined}>Turn on auto-send</button>}
+      {state.armed && <button type="button" onClick={turnOff} disabled={busy}>Turn off</button>}
+      <Message text={error}/>
+    </div>
+  </Section>;
+}
+
+function LimitsSection({ state, onState }: { state: AutopilotState; onState: (s: AutopilotState) => void }) {
+  const [daily, setDaily] = useState(String(state.caps.daily));
+  const [perCompany, setPerCompany] = useState(String(state.caps.per_company_30d));
+  const [errors, setErrors] = useState<Errors>({});
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const maxDaily = state.caps.max_daily || 100;
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true); setErrors({}); setMessage(""); setSaved(false);
+    const r = await jsonPost("/api/autopilot/caps", { daily: Number(daily), per_company_30d: Number(perCompany) });
+    setBusy(false);
+    if (r.ok) { setSaved(true); onState(r.state); } else { setErrors(r.errors); setMessage(r.message); }
+  }
+  const unknown = Object.entries(errors).filter(([k]) => k !== "daily" && k !== "per_company_30d").map(([, v]) => v).join(" ");
+
+  return <Section id="ap-limits" title="Limits">
+    <form onSubmit={submit} noValidate>
+      <div className="setup-grid">
+        <div className="setup-field">
+          <label htmlFor="ap-daily">Applications per day</label>
+          <input id="ap-daily" type="number" min={1} max={maxDaily} value={daily}
+            aria-invalid={errors.daily ? true : undefined}
+            aria-describedby={`ap-daily-hint${errors.daily ? " ap-daily-error" : ""}`}
+            onChange={(e) => setDaily(e.target.value)}/>
+          <small id="ap-daily-hint">From 1 to {maxDaily}. A steady number looks more natural.</small>
+          {errors.daily && <small className="field-error" id="ap-daily-error">{errors.daily}</small>}
+        </div>
+        <div className="setup-field">
+          <label htmlFor="ap-company">Applications per company each month</label>
+          <input id="ap-company" type="number" min={1} max={3} value={perCompany}
+            aria-invalid={errors.per_company_30d ? true : undefined}
+            aria-describedby={`ap-company-hint${errors.per_company_30d ? " ap-company-error" : ""}`}
+            onChange={(e) => setPerCompany(e.target.value)}/>
+          <small id="ap-company-hint">From 1 to 3.</small>
+          {errors.per_company_30d && <small className="field-error" id="ap-company-error">{errors.per_company_30d}</small>}
+        </div>
+      </div>
+      <div className="setup-actions">
+        <button type="submit" className="primary" disabled={busy}>{busy ? "Saving…" : "Save limits"}</button>
+        {saved && !busy && <span className="saved-note" role="status">Saved</span>}
+        <Message text={unknown || message}/>
+      </div>
+    </form>
+  </Section>;
+}
+
+function ScheduleSection({ state, onState }: { state: AutopilotState; onState: (s: AutopilotState) => void }) {
+  const [enabled, setEnabled] = useState(state.schedule.enabled);
+  const [time, setTime] = useState(state.schedule.time || "19:00");
+  const [errors, setErrors] = useState<Errors>({});
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true); setErrors({}); setMessage(""); setSaved(false);
+    const r = await jsonPost("/api/autopilot/schedule", { enabled, time });
+    setBusy(false);
+    if (r.ok) { setSaved(true); onState(r.state); } else { setErrors(r.errors); setMessage(r.message); }
+  }
+  const timeError = errors.time;
+  const other = Object.entries(errors).filter(([k]) => k !== "time").map(([, v]) => v).join(" ");
+  const { installed, how } = state.schedule;
+
+  return <Section id="ap-schedule" title="Run every day">
+    <form onSubmit={submit} noValidate>
+      <label className="choice">
+        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)}/>
+        Run every day
+      </label>
+      <div className="setup-field ap-time">
+        <label htmlFor="ap-time">Time</label>
+        <input id="ap-time" type="time" value={time} aria-invalid={timeError ? true : undefined}
+          aria-describedby={`ap-time-hint${timeError ? " ap-time-error" : ""}`} onChange={(e) => setTime(e.target.value)}/>
+        <small id="ap-time-hint">Your computer must be on and awake at this time; Chrome will open by itself.</small>
+        {timeError && <small className="field-error" id="ap-time-error">{timeError}</small>}
+      </div>
+      <p className="step-note" role="status">
+        {installed ? `${HOW[how] || "Scheduled"}.` : "Not scheduled yet."}
+      </p>
+      <div className="setup-actions">
+        <button type="submit" className="primary" disabled={busy}>{busy ? "Saving…" : "Save schedule"}</button>
+        {saved && !busy && <span className="saved-note" role="status">Saved</span>}
+        <Message text={other || message}/>
+      </div>
+    </form>
+  </Section>;
+}
+
+function TodaySection({ state }: { state: AutopilotState }) {
+  return <Section id="ap-today" title="Today">
+    <p className="jobs-counts">Sent today: {state.today.submitted} · Needs you: {state.needs_you.length}</p>
+  </Section>;
+}
+
+export function Autopilot() {
+  const [state, setState] = useState<AutopilotState | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const update = useCallback((s: AutopilotState) => setState(s), []);
+  const running = state?.run.state === "running";
+
+  useEffect(() => {
+    let live = true;
+    call("/api/autopilot").then((r) => {
+      if (!live) return;
+      if (r.ok) setState(r.state); else setLoadError(r.message || "Could not load this page.");
+    });
+    return () => { live = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!running) return;
+    let live = true;
+    const timer = setInterval(async () => {
+      const r = await call("/api/autopilot");
+      if (live && r.ok) setState(r.state);
+    }, 3000);
+    return () => { live = false; clearInterval(timer); };
+  }, [running]);
+
+  return <>
+    <header className="page-header"><div><h1>Autopilot</h1>
+      <span>Practice first, check the results, then let it apply for you.</span></div></header>
+    {loadError && <div className="health-warning" role="alert">{loadError}</div>}
+    {!state && !loadError && <div className="loading">Loading…</div>}
+    {state && <div className="setup-steps">
+      <PracticeSection state={state} onState={update}/>
+      <CheckSection state={state}/>
+      <NeedsSection state={state}/>
+      <AutoSendSection key={state.armed ? "on" : "off"} state={state} onState={update}/>
+      <LimitsSection state={state} onState={update}/>
+      <ScheduleSection state={state} onState={update}/>
+      <TodaySection state={state}/>
+    </div>}
+  </>;
+}

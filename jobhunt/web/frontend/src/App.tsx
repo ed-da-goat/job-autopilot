@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity, BriefcaseBusiness, CalendarDays, Check, ChevronRight, CircleAlert,
-  Command, HeartHandshake, LayoutDashboard, Search, Settings, Users, X,
+  Command, HeartHandshake, LayoutDashboard, Plane, Search, Settings, Users, X,
 } from "lucide-react";
 import { api, post } from "./api";
 import { Setup } from "./Setup";
+import { Autopilot } from "./Autopilot";
 import { keyboardIntent, shouldIgnoreShortcut, type TriageAction } from "./keyboard";
 import { blockerPassReason } from "./pass-reason";
 import type { ApplySession, ConferenceAction, GhostCheckItem, Invariants, PostingDetail, Role, Sprint, SprintMember, Today } from "./types";
 
-type View = "Today" | "Pipeline" | "People" | "Interviews" | "Analytics" | "Setup";
+type View = "Today" | "Pipeline" | "People" | "Interviews" | "Analytics" | "Setup" | "Autopilot";
 const views: Array<[View, typeof LayoutDashboard]> = [
   ["Today", LayoutDashboard], ["Pipeline", BriefcaseBusiness], ["People", Users],
-  ["Interviews", CalendarDays], ["Analytics", Activity], ["Setup", Settings],
+  ["Interviews", CalendarDays], ["Analytics", Activity], ["Setup", Settings], ["Autopilot", Plane],
 ];
 
 function jsonList(value?: string): string[] {
@@ -120,6 +121,7 @@ export function App() {
       {view === "Interviews" && <InterviewsView/>}
       {view === "Analytics" && <AnalyticsView/>}
       {view === "Setup" && <Setup/>}
+      {view === "Autopilot" && <Autopilot/>}
     </main>
     {detailId !== null && <DetailPanel postingId={detailId} close={() => setDetailId(null)} changed={refreshToday}/>} 
     {searchOpen && <SearchPalette close={() => setSearchOpen(false)} choose={(result) => { setSearchOpen(false); if (result.type === "posting") setDetailId(result.id); else setView("People"); }}/>} 

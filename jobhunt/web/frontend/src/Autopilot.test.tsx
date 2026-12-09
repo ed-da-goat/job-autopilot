@@ -1,0 +1,106 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Autopilot, type AutopilotState } from "./Autopilot";
+
+const base: AutopilotState = {
+  armed: false, armed_at: "", submit: "handoff",
+  dry_runs: { done: 3, needed: 10 },
+  caps: { daily: 25, per_company_30d: 3, max_daily: 100 },
+  today: { submitted: 0, parked: 0 },
+  run: { state: "idle", kind: "", message: "", started_at: "", finished_at: "" },
+  schedule: { enabled: false, time: "19:00", installed: false, how: "" },
+  recent: [
+    { posting_id: 1, company: "Acme", title: "Analyst intern", outcome: "dry_run", reason: "", screenshot: "data/autoapply/shots/a b.png", at: "2026-12-01" },
+    { posting_id: 2, company: "Globex", title: "Designer", outcome: "submitted", reason: "", screenshot: "", at: "2026-12-02" },
+  ],
+  needs_you: [{ posting_id: 3, company: "Initech", title: "Intern", url: "https://example.com/p", reason: "", question: "Do you have a driver license?" }],
+};
+const ready: AutopilotState = { ...base, dry_runs: { done: 10, needed: 10 } };
+const json = (status: number, body: unknown) => ({ ok: status < 400, status, json: async () => body });
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+describe("Autopilot", () => {
+  it("renders from state", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, base)));
+    render(<Autopilot/>);
+    expect(await screen.findByText("3 of 10 practice runs done")).toBeInTheDocument();
+    expect(screen.getByText("Acme")).toBeInTheDocument();
+    expect(screen.getByText("Practice: filled, not sent")).toBeInTheDocument();
+    expect(screen.getByText("Sent")).toBeInTheDocument();
+    expect(screen.getByText("Do you have a driver license?")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Open the posting/ })).toHaveAttribute("href", "https://example.com/p");
+    expect(screen.getByText(/Your computer must be on and awake/)).toBeInTheDocument();
+  });
+
+  it("disables turn-on under 10 practice runs", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, base)));
+    render(<Autopilot/>);
+    const btn = await screen.findByRole("button", { name: "Turn on auto-send" });
+    expect(btn).toBeDisabled();
+    expect(screen.getByLabelText(/I looked at my practice runs/)).toBeDisabled();
+  });
+
+  it("disables turn-on while the checkbox is unticked, then arms with the contract body", async () => {
+    const fetchMock = vi.fn((url: string, _init?: RequestInit) => Promise.resolve(
+      url === "/api/autopilot/arm" ? json(200, { ...ready, armed: true, submit: "click" }) : json(200, ready)));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Autopilot/>);
+    const btn = await screen.findByRole("button", { name: "Turn on auto-send" });
+    expect(btn).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("Send applications for me"));
+    fireEvent.click(screen.getByLabelText(/I looked at my practice runs/));
+    expect(btn).toBeEnabled();
+    fireEvent.click(btn);
+    expect(await screen.findByRole("button", { name: "Turn off" })).toBeInTheDocument();
+    const call = fetchMock.mock.calls.find((c) => c[0] === "/api/autopilot/arm")!;
+    const body = JSON.parse((call[1] as RequestInit).body as string);
+    expect(body.submit).toBe("click");
+    expect(body.statement).toMatch(/^I looked at my practice runs and every answer is true about me\. Confirmed on \d{4}-\d{2}-\d{2}\.$/);
+  });
+
+  it("shows Turn off when armed and posts disarm", async () => {
+    const fetchMock = vi.fn((url: string) => Promise.resolve(
+      url === "/api/autopilot/disarm" ? json(200, ready) : json(200, { ...ready, armed: true, armed_at: "2026-12-05T10:00:00" })));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Autopilot/>);
+    fireEvent.click(await screen.findByRole("button", { name: "Turn off" }));
+    expect(await screen.findByRole("button", { name: "Turn on auto-send" })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith("/api/autopilot/disarm", { method: "POST" });
+  });
+
+  it("polls while running and stops when the run finishes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const running = { ...base, run: { ...base.run, state: "running" as const, kind: "practice" as const } };
+    let n = 0;
+    const fetchMock = vi.fn(() => Promise.resolve(json(200, ++n >= 3 ? { ...base, run: { ...base.run, state: "done" as const, kind: "practice" as const } } : running)));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Autopilot/>);
+    await screen.findByText(/Practice is running/);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    await screen.findByText("Practice finished.");
+    const calls = fetchMock.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(12000); });
+    expect(fetchMock.mock.calls.length).toBe(calls);
+  });
+
+  it("shows a caps 422 inline", async () => {
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(
+      url === "/api/autopilot/caps" ? json(422, { errors: { daily: "Pick a number from 1 to 100." } }) : json(200, base))));
+    render(<Autopilot/>);
+    fireEvent.change(await screen.findByLabelText("Applications per day"), { target: { value: "500" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
+    const err = await screen.findByText("Pick a number from 1 to 100.");
+    expect(err.id).toBe("ap-daily-error");
+    expect(screen.getByLabelText("Applications per day").getAttribute("aria-describedby")).toContain("ap-daily-error");
+  });
+
+  it("links screenshots using the path from recent", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, base)));
+    render(<Autopilot/>);
+    const link = await screen.findByRole("link", { name: /See the filled form/ });
+    expect(link).toHaveAttribute("href", "/api/autopilot/screenshot?path=" + encodeURIComponent("data/autoapply/shots/a b.png"));
+    await waitFor(() => expect(screen.getAllByRole("link", { name: /See the filled form/ })).toHaveLength(1));
+  });
+});
