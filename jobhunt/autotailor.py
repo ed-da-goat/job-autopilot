@@ -683,7 +683,7 @@ def _to_pdf(docx: Path, stage: Path) -> tuple[Path, int]:
         if pages < 1:
             raise _Stop("could not read the rendered PDF page count")
         return pdf, pages
-    raise _Stop(f"PDF conversion failed ({type(last).__name__}); needs LibreOffice or Microsoft Word")
+    raise _Stop(f"PDF conversion failed ({type(last).__name__}); needs Google Chrome, LibreOffice or Microsoft Word")
 
 
 def _check_bullets(roles: list[list[str]], ctx: _Ctx) -> list[str]:

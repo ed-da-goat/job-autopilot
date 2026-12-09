@@ -327,19 +327,21 @@ def _word_to_pdf(docx: Path, out_dir: Path) -> Path:
 
 WORD_APP = Path("/Applications/Microsoft Word.app")
 NO_CONVERTER_HELP = (
-    "no .docx to PDF converter works here: install LibreOffice "
-    "(macOS: `brew install --cask libreoffice`; Linux: your package manager) or Microsoft Word"
+    "no .docx to PDF converter works here: install Google Chrome (https://www.google.com/chrome), "
+    "or LibreOffice (macOS: `brew install --cask libreoffice`; Linux: your package manager), "
+    "or Microsoft Word"
 )
 
 
 class PdfConverterMissing(RuntimeError):
-    """Neither LibreOffice nor Word can convert here; no tailored resume PDF can be made."""
+    """No LibreOffice, Word or Chrome can convert here; no tailored resume PDF can be made."""
 
 
 def pdf_converter() -> str | None:
-    """Name of a converter that exists ("libreoffice" or "word"), else None. Probes
-    `soffice --version` rather than trusting `which`: a Homebrew cask whose app was deleted
-    leaves a symlink that is on PATH and still fails on use."""
+    """Name of a converter that exists, in the order docx_to_pdf tries them: "libreoffice",
+    "word" (macOS), "chrome" (installed Chrome or Playwright's Chromium, any OS), else None.
+    Probes `soffice --version` rather than trusting `which`: a Homebrew cask whose app was
+    deleted leaves a symlink that is on PATH and still fails on use."""
     soffice = shutil.which("soffice") or SOFFICE
     if Path(soffice).exists():
         try:
@@ -350,6 +352,10 @@ def pdf_converter() -> str | None:
             pass
     if WORD_APP.exists():
         return "word"
+    from jobhunt.resume import chrome_pdf
+
+    if chrome_pdf.chrome_available():
+        return "chrome"
     return None
 
 
@@ -360,16 +366,27 @@ def require_pdf_converter() -> str:
     return found
 
 
+_CONVERT_ERRORS = (subprocess.CalledProcessError, FileNotFoundError, RuntimeError, subprocess.TimeoutExpired, OSError)
+
+
 def docx_to_pdf(docx: Path, out_dir: Path) -> Path:
-    """LibreOffice if it works, else Microsoft Word via AppleScript."""
+    """LibreOffice if it works, else Microsoft Word (macOS), else Chrome. The last one's error
+    is the one raised."""
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
         pdf = _soffice_to_pdf(docx, out_dir)
         if pdf.exists():
             return pdf
-    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
+    except _CONVERT_ERRORS:
         pass
-    return _word_to_pdf(docx, out_dir)
+    if WORD_APP.exists():
+        try:
+            return _word_to_pdf(docx, out_dir)
+        except _CONVERT_ERRORS:
+            pass
+    from jobhunt.resume import chrome_pdf
+
+    return chrome_pdf.docx_to_pdf_chrome(docx, out_dir)
 
 
 def pdf_page_count(path: Path) -> int:
@@ -399,7 +416,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             pdf = docx_to_pdf(out, out.parent)
         except (subprocess.CalledProcessError, FileNotFoundError, RuntimeError, subprocess.TimeoutExpired) as e:
-            print(f"refused: PDF conversion failed ({type(e).__name__}); needs LibreOffice or Microsoft Word", file=sys.stderr)
+            print(f"refused: PDF conversion failed ({type(e).__name__}); needs Google Chrome, LibreOffice or Microsoft Word", file=sys.stderr)
             return 3
         pages = pdf_page_count(pdf)
         print(f"pdf {pdf} pages={pages}")

@@ -177,6 +177,7 @@ def test_pdf_page_count(tmp_path):
 def test_docx_to_pdf_falls_back_to_word(tmp_path, monkeypatch):
     word_tmp = tmp_path / "word"
     monkeypatch.setattr(docx_resume, "WORD_TMP", word_tmp)
+    monkeypatch.setattr(docx_resume, "WORD_APP", tmp_path)  # exists
     docx = tmp_path / "r.docx"
     docx.write_bytes(b"docx")
     calls = []
@@ -198,7 +199,11 @@ def test_docx_to_pdf_falls_back_to_word(tmp_path, monkeypatch):
 
 
 def test_docx_to_pdf_word_no_output_raises(tmp_path, monkeypatch):
+    from jobhunt.resume import chrome_pdf
+
     monkeypatch.setattr(docx_resume, "WORD_TMP", tmp_path / "word")
+    monkeypatch.setattr(docx_resume, "WORD_APP", tmp_path)  # exists
+    monkeypatch.setattr(chrome_pdf, "docx_to_pdf_chrome", lambda d, o: (_ for _ in ()).throw(RuntimeError("no chrome")))
     docx = tmp_path / "r.docx"
     docx.write_bytes(b"docx")
 
