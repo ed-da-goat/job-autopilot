@@ -41,6 +41,7 @@ DB_RELATIVE = "data/jobhunt.db"
 # posting from the resume below, so the variant only has to exist, point at it and be reviewed.
 DEFAULT_VARIANT_LABEL = "Software Engineer 2026"
 DEFAULT_VARIANT_PATH = "data/resume.local.docx"
+BASE_PDF_RELATIVE = "data/resume.pdf"
 REQUIRED_MODULES = ("typer", "fastapi", "uvicorn", "playwright", "yaml", "jinja2", "requests", "gspread")
 
 
@@ -259,6 +260,11 @@ def register_in_db(root: Path, overwrite: bool = False) -> list[str]:
                 reviewed=True,
             )
             lines.append(f"  resume variant '{DEFAULT_VARIANT_LABEL}': registered as reviewed ({DEFAULT_VARIANT_PATH})")
+        if (root / BASE_PDF_RELATIVE).is_file():
+            from jobhunt.lifecycle import register_base_resume
+
+            register_base_resume(conn, BASE_PDF_RELATIVE)
+            lines.append(f"  resume variant 'Base resume': registered as reviewed ({BASE_PDF_RELATIVE})")
         if not _tailored_variant_reviewed(conn):
             # Every tailored PDF is linked to this variant; unreviewed, the readiness check
             # refuses the posting (resume_not_reviewed) and no submission could be recorded.
@@ -427,6 +433,25 @@ def _resume_variant_check(root: Path) -> Check:
     return Check("resume variant", "ok", f"{count} reviewed")
 
 
+def _resume_mode_check(root: Path) -> Check:
+    """One line: the resume mode and whether its needs are met."""
+    from jobhunt import eligibility
+    from jobhunt.connectors import claude_cli
+
+    try:
+        prefs = eligibility.user_preferences()
+        mode, base_pdf = eligibility.resume_mode(prefs), prefs.resume.base_pdf
+    except (OSError, ValueError, KeyError) as exc:
+        return Check("resume mode", "warn", f"preferences unreadable ({exc})")
+    if mode == "base":
+        if (root / base_pdf).is_file():
+            return Check("resume mode", "ok", f"base: uploads {base_pdf} as it is, no AI needed")
+        return Check("resume mode", "warn", f"base: {base_pdf} is missing; add your resume PDF there")
+    if claude_cli.cli_found():
+        return Check("resume mode", "ok", "tailor: claude CLI found (AI tailoring on)")
+    return Check("resume mode", "warn", 'tailor: claude CLI not found; install it or set [resume] mode = "base"')
+
+
 def _claude_cli_check() -> Check:
     from jobhunt.connectors.claude_cli import _binary
 
@@ -499,6 +524,16 @@ def run_doctor(root: Path) -> list[Check]:
     checks.append(Check("database", "ok" if seeded else "warn", detail if seeded else f"not seeded: {detail}"))
     checks.append(_pdf_converter_check())
     checks.append(_claude_cli_check())
+    mode_check = _resume_mode_check(root)
+    if mode_check.detail.startswith("base"):
+        # No AI in base mode: a missing claude CLI or PDF converter is not a problem.
+        checks = [
+            Check(c.name, "ok", f"{c.detail} (not needed in base mode)")
+            if c.name in ("claude cli", "pdf converter") and c.status != "ok"
+            else c
+            for c in checks
+        ]
+    checks.append(mode_check)
     checks.append(_answers_check(root))
     checks.append(_resume_variant_check(root))
     return checks

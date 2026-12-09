@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import dataclasses
 import shutil
+import sqlite3
 import tomllib
 from pathlib import Path
 
@@ -326,7 +328,13 @@ def test_doctor_reports_a_missing_pdf_converter(root, monkeypatch):
 
 
 def test_doctor_warns_when_the_claude_cli_is_missing(root, monkeypatch, tmp_path):
+    from jobhunt import eligibility
+
     monkeypatch.setenv("JOBHUNT_CLAUDE_BIN", str(tmp_path / "no-such-claude"))
+    tailor = dataclasses.replace(
+        eligibility.user_preferences(), resume=eligibility.ResumeConfig(mode="tailor")
+    )
+    monkeypatch.setattr(eligibility, "user_preferences", lambda: tailor)
     checks = sw.run_doctor(root)
     check = {c.name: c for c in checks}["claude cli"]
     assert check.status == "warn"
@@ -423,3 +431,44 @@ def test_doctor_flags_the_example_school_left_in_the_answers(root):
     run(*ARGS)
     example = [i for i in {c.name: c for c in sw.run_doctor(root)}["example data"].items if "example school" in i]
     assert example
+
+
+def _doctor_with_mode(root, monkeypatch, mode, claude_bin):
+    from jobhunt import eligibility
+
+    prefs = dataclasses.replace(
+        eligibility.user_preferences(), resume=eligibility.ResumeConfig(mode=mode)
+    )
+    monkeypatch.setattr(eligibility, "user_preferences", lambda: prefs)
+    monkeypatch.setenv("JOBHUNT_CLAUDE_BIN", claude_bin)
+    return {c.name: c for c in sw.run_doctor(root)}
+
+
+def test_doctor_base_mode_needs_no_ai_tool(root, monkeypatch, tmp_path):
+    run(*ARGS)
+    checks = _doctor_with_mode(root, monkeypatch, "base", str(tmp_path / "no-claude"))
+    assert checks["claude cli"].status == "ok"
+    assert checks["pdf converter"].status == "ok"
+    assert checks["resume mode"].status == "warn"  # no data/resume.pdf yet
+    assert checks["resume mode"].detail.startswith("base: data/resume.pdf is missing")
+    (root / "data" / "resume.pdf").write_bytes(b"%PDF-1.4")
+    checks = _doctor_with_mode(root, monkeypatch, "base", str(tmp_path / "no-claude"))
+    assert checks["resume mode"].status == "ok"
+
+
+def test_doctor_tailor_mode_warns_without_the_cli(root, monkeypatch, tmp_path):
+    run(*ARGS)
+    checks = _doctor_with_mode(root, monkeypatch, "tailor", str(tmp_path / "no-claude"))
+    assert checks["claude cli"].status == "warn"
+    assert checks["resume mode"].status == "warn"
+    assert checks["resume mode"].detail.startswith("tailor: claude CLI not found")
+
+
+def test_init_registers_the_base_resume_when_the_pdf_exists(root):
+    (root / "data").mkdir(exist_ok=True)
+    (root / "data" / "resume.pdf").write_bytes(b"%PDF-1.4")
+    run(*ARGS)
+    conn = sqlite3.connect(root / sw.DB_RELATIVE)
+    row = conn.execute("SELECT path, reviewed_at FROM resume_variants WHERE label='Base resume'").fetchone()
+    conn.close()
+    assert row is not None and row[0] == "data/resume.pdf" and row[1]

@@ -80,6 +80,21 @@ def save_resume_variant(
     return conn.execute("SELECT * FROM resume_variants WHERE label=?", (label,)).fetchone()
 
 
+BASE_RESUME_LABEL = "Base resume"
+
+
+def register_base_resume(conn: sqlite3.Connection, path: str) -> sqlite3.Row:
+    """Save the student's own resume PDF as a reviewed variant, so the resume-variant gate
+    passes in base mode (no AI tailoring)."""
+    return save_resume_variant(
+        conn,
+        label=BASE_RESUME_LABEL,
+        path=path,
+        purpose="Base resume uploaded as it is (resume mode base)",
+        reviewed=True,
+    )
+
+
 def ensure_application(
     conn: sqlite3.Connection,
     posting_id: int,

@@ -57,6 +57,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import sqlite3
 import time
 from collections import Counter, deque
@@ -196,6 +197,10 @@ class AutoApplyConfig:
         default_factory=lambda: eligibility.user_preferences().autoapply.per_company_30d
     )
     company_window_days: int = 30
+    # "base": upload the student's own PDF, never call tailoring; "tailor": claude CLI per
+    # posting. From [resume] in the preferences (unset: tailor if the CLI exists, else base).
+    resume_mode: str = field(default_factory=lambda: eligibility.resume_mode())
+    base_pdf: str = field(default_factory=lambda: eligibility.user_preferences().resume.base_pdf)
     dry_run_quota: int = 10
     dry_run_per_ats: int = 4
     pause_s: float = 20.0  # click path (handoff=False)
@@ -611,8 +616,15 @@ def _candidate_pool(conn: sqlite3.Connection, cfg: AutoApplyConfig) -> list[_Can
 
 def _default_tailor(conn: sqlite3.Connection, posting_id: int) -> Any:
     from jobhunt import autotailor
+    from jobhunt.connectors import claude_cli
     from jobhunt.resume import docx_resume
 
+    if not claude_cli.cli_found():
+        # A clean stop (a SpendGateError), not a per-posting failure that blocks it for days.
+        raise claude_cli.SubscriptionUnavailableError(
+            "AI tailoring is on but no AI tool is signed in; switch resume mode to base "
+            "([resume] mode in data/search-preferences.local.toml) or sign in"
+        )
     # Checked before the first model call: without a converter every tailor attempt would
     # spend a call, fail at the PDF step and block the posting for days.
     docx_resume.require_pdf_converter()
@@ -904,6 +916,12 @@ class _Run:
             if self._needs_tailor(cand) and self.tailor_calls >= self.tailor_cap:
                 self.stop = f"tailor cap reached ({self.tailor_cap} tailor calls)"
                 return
+            if self.cfg.resume_mode == "base" and not self._base_pdf().is_file():
+                self.fatal = (
+                    f"no resume PDF at {self.cfg.base_pdf}: add your resume there (or switch "
+                    f"[resume] mode to tailor); run stopped, posting #{cand.posting_id} not blocked"
+                )
+                continue
             self._ensure_browser()  # fail before a tailoring call is spent, not after
             resume_pdf = self._tailor(cand)
             if resume_pdf is None:
@@ -1032,9 +1050,18 @@ class _Run:
         has_pdf = _tailored_pdf(cand.posting_id).is_file()
         return not (has_pdf and _has_report(self.conn, cand.posting_id))
 
+    def _base_pdf(self) -> Path:
+        return Path(self.cfg.base_pdf).expanduser()
+
     def _tailor(self, cand: _Candidate) -> Path | None:
         """The tailored PDF to upload, or None when the posting is dropped or failed."""
         pdf = _tailored_pdf(cand.posting_id)
+        if self.cfg.resume_mode == "base":
+            # No AI: the student's own PDF, copied to the per-posting path so the upload, the
+            # audit and the screenshots work as they do for a tailored one.
+            pdf.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(self._base_pdf(), pdf)
+            return pdf
         if not self._needs_tailor(cand):
             return pdf
         self.tailor_calls += 1
