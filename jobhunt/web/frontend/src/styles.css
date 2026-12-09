@@ -70,3 +70,6 @@ input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px s
 .saved-note { color: #75bc94; font-size: 12px; }
 .jobs-status { margin-top: 14px; padding: 12px 14px; border: 1px solid #252c38; border-radius: 8px; background: #0f1319; }.jobs-status p { margin: 0 0 4px; font-size: 13px; }.jobs-counts { color: #b8c2d1; }
 @media (max-width: 600px) { .setup-grid { grid-template-columns: 1fr; }.location-add { grid-template-columns: 1fr 70px; }.location-add > button { grid-column: 1 / -1; }.page-header { display: block; }.sidebar nav button { font-size: 0; } }
+.ap-list { list-style: none; margin: 0; padding: 0; display: grid; }.ap-list li { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 11px 0; border-bottom: 1px solid #252c38; font-size: 13px; }.ap-list li > div { display: grid; gap: 3px; min-width: 0; }.ap-list li span { color: #aab3c1; }.ap-list li small { color: #8791a3; font-size: 12px; }.ap-list a { color: #bca36f; font-size: 12px; white-space: nowrap; }
+.ap-time { max-width: 260px; margin-top: 12px; }
+@media (max-width: 600px) { .ap-list li { flex-direction: column; align-items: flex-start; } }
