@@ -377,3 +377,14 @@ def test_jd_text_non_workday_never_fetches(conn, monkeypatch):
     monkeypatch.setattr(finai_module.workday, "fetch_description",
                         lambda u: pytest.fail("must not fetch"))
     assert finai_module.jd_text(conn, pid) is not None
+
+
+def test_anywhere_in_us_puts_any_us_city_in_the_lane(monkeypatch):
+    monkeypatch.setattr(finai_module, "CITY_TIERS", [])
+    monkeypatch.setattr(finai_module, "ANYWHERE_IN_US", True)
+    assert finai_module.city_tier("Peoria, IL") == finai_module.ANYWHERE_TIER
+    assert finai_module.city_tier("Remote - US") == 4
+    assert finai_module.city_tier("London, United Kingdom") is None
+    assert finai_module.city_tier("") is None
+    monkeypatch.setattr(finai_module, "ANYWHERE_IN_US", False)
+    assert finai_module.city_tier("Peoria, IL") is None

@@ -846,8 +846,8 @@ def save_resume(conn: sqlite3.Connection, filename: str, data: bytes) -> dict:
 
     def edit(t: str) -> str:
         t = set_table_key(t, "resume", "base_pdf", _toml_string(RESUME_PDF_REL))
-        if kind == "docx" and _ai_found():
-            return remove_table_key(t, "resume", "mode")  # default rule: tailor with the AI tool
+        # Always start without AI: tailoring needs a structured master resume that setup does
+        # not build yet, so it is an opt-in, never switched on by an upload.
         return set_table_key(t, "resume", "mode", _toml_string("base"))
 
     _edit_prefs(edit)
@@ -906,6 +906,8 @@ def save_search(conn: sqlite3.Connection, payload: object) -> dict:
         t = set_top_key(t, "seeking", _toml_list(s["seeking"]))
         t = set_top_key(t, "allow_us_remote", "true" if s["remote_ok"] else "false")
         t = replace_city_tiers(t, cities)
+        # No cities named means anywhere in the U.S., not remote-only.
+        t = set_top_key(t, "anywhere_in_us", "false" if cities else "true")
         t = set_table_key(t, "lane", "include_title_terms", _toml_list(include))
         t = set_table_key(t, "lane", "exclude_title_terms", _toml_list(exclude))
         return t

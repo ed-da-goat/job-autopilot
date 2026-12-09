@@ -189,6 +189,8 @@ class SearchPreferences:
     home_metro: tuple[str, ...] = ()
     home_state: str = ""
     city_tiers: tuple[tuple[int, tuple[str, ...]], ...] = ()
+    # True when the student named no cities: any U.S. location is in the lane (finai.city_tier).
+    anywhere_in_us: bool = False
     standing_answers: StandingAnswers = field(default_factory=StandingAnswers)
     lane: "LaneConfig" = field(default_factory=lambda: LaneConfig())
     autoapply: "AutoApplyLimits" = field(default_factory=lambda: AutoApplyLimits())
@@ -392,6 +394,7 @@ def load_preferences(path: Path | None = None) -> SearchPreferences:
         version=int(data["version"]),
         allowed_countries=tuple(data.get("allowed_countries", ["US"])),
         allow_us_remote=bool(data.get("allow_us_remote", True)),
+        anywhere_in_us=bool(data.get("anywhere_in_us", False)),
         max_eligible_years=int(data.get("max_eligible_years", 3)),
         review_years_max=int(data.get("review_years_max", 5)),
         blocked_title_terms=tuple(data.get("blocked_title_terms", [])),

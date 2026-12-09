@@ -93,6 +93,8 @@ def _build_city_tiers() -> list[tuple[int, re.Pattern[str]]]:
 
 
 CITY_TIERS: list[tuple[int, re.Pattern[str]]] = _build_city_tiers()
+ANYWHERE_IN_US: bool = eligibility.user_preferences().anywhere_in_us
+ANYWHERE_TIER = 3  # below named cities, above remote
 REMOTE = _rx(["remote"])
 US_HINT = _rx(["united states", "usa", "u.s.", "us", "america"])
 INTL_HINT = _rx(sorted(eligibility.INTERNATIONAL_MARKERS))
@@ -108,6 +110,8 @@ def city_tier(location: str | None, remote_tier: int = 4) -> int | None:
     if REMOTE.search(loc) and not INTL_HINT.search(loc):
         if US_HINT.search(loc) or re.fullmatch(r"\W*remote\W*", loc, re.IGNORECASE):
             return remote_tier
+    if ANYWHERE_IN_US and loc.strip() and not REMOTE.search(loc) and not INTL_HINT.search(loc):
+        return ANYWHERE_TIER
     return None
 
 

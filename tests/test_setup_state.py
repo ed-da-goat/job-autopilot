@@ -232,14 +232,15 @@ def test_docx_is_converted_and_kept(home, conn, monkeypatch):
     assert state["resume"]["mode"] == "base" and state["resume"]["filename"] == "Jordan CV.docx"
 
 
-def test_docx_with_ai_tool_leaves_mode_unset(home, conn, monkeypatch):
+def test_docx_with_ai_tool_still_starts_in_base_mode(home, conn, monkeypatch):
+    # Tailoring needs a structured master resume setup does not build, so an upload never
+    # switches it on, even when an AI tool is signed in.
     _fake_convert(monkeypatch, [])
     monkeypatch.setattr(setup_state, "_ai_found", lambda: True)
     state = setup_state.save_resume(conn, "cv.docx", make_docx())
     prefs = tomllib.loads((home / setup_state.PREFS_REL).read_text(encoding="utf-8"))
-    assert "mode" not in prefs["resume"]
-    assert state["resume"]["mode"] == "tailor" and state["resume"]["ai_found"] is True
-    # A PDF upload with the AI tool present is always base.
+    assert prefs["resume"]["mode"] == "base"
+    assert state["resume"]["mode"] == "base" and state["resume"]["ai_found"] is True
     assert setup_state.save_resume(conn, "cv.pdf", PDF)["resume"]["mode"] == "base"
     assert not (home / "data" / "resume.local.docx").exists()
 
@@ -284,10 +285,14 @@ def test_search_writes_lane_terms_from_the_preset(home, conn):
     assert state["search"]["field"] == "product" and state["search"]["remote_ok"] is False
 
 
-def test_search_with_no_locations_writes_no_tiers(home, conn):
+def test_search_with_no_locations_means_anywhere_in_the_us(home, conn):
     setup_state.save_search(conn, {"field": "software", "seeking": ["new_grad"], "locations": [], "remote_ok": True})
-    assert "city_tiers" not in tomllib.loads((home / setup_state.PREFS_REL).read_text(encoding="utf-8"))
+    prefs = tomllib.loads((home / setup_state.PREFS_REL).read_text(encoding="utf-8"))
+    assert "city_tiers" not in prefs and prefs["anywhere_in_us"] is True
     assert setup_state.read_search()["locations"] == []
+    setup_state.save_search(conn, {"field": "software", "seeking": ["new_grad"],
+                                   "locations": [{"city": "Atlanta", "state": "GA"}], "remote_ok": True})
+    assert tomllib.loads((home / setup_state.PREFS_REL).read_text(encoding="utf-8"))["anywhere_in_us"] is False
 
 
 @pytest.mark.parametrize(

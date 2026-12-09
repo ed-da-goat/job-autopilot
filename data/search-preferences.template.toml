@@ -11,6 +11,8 @@ home_metro = ["atlanta", "alpharetta", "sandy springs", "marietta", "duluth"]
 home_state = "ga"
 allowed_countries = ["US"]
 allow_us_remote = true
+# true: any U.S. city is acceptable (used when you name no cities). Default false.
+# anywhere_in_us = false
 max_eligible_years = 3
 review_years_max = 5
 blocked_title_terms = ["director", "vice president", "vp", "head of", "engineering manager", "senior manager", "chief"]
