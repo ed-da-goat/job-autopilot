@@ -57,6 +57,7 @@ artifacts = ["jobhunt/web/static/spa/**"]
 "data/search-preferences.template.toml" = "jobhunt/_bundled/data/search-preferences.template.toml"
 "data/sheets.local.template.toml" = "jobhunt/_bundled/data/sheets.local.template.toml"
 "data/seed_companies.md" = "jobhunt/_bundled/data/seed_companies.md"
+"data/seed_companies.general.md" = "jobhunt/_bundled/data/seed_companies.general.md"
 "data/rubric.local.example.json" = "jobhunt/_bundled/data/rubric.local.example.json"
 "data/conference_funding.example.md" = "jobhunt/_bundled/data/conference_funding.example.md"
 "examples" = "jobhunt/_bundled/examples"

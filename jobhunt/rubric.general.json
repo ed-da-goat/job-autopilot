@@ -1,0 +1,204 @@
+{
+  "version": 100,
+  "changelog": {
+    "100": "General rubric, used when `field` is set in the search preferences. Field-neutral: no founder_leverage, no fintech/AI category bonuses, no finance-hybrid bonus, no degree-field penalty. Weight sits on skill_match (terms come from the chosen field preset) and seniority_fit (internships and new-grad titles score full marks). company_signal is weight 0 because the starter company list carries no category ranking. Version 100 so it is never shadowed by rows from the shipped v8 rubric."
+  },
+  "auto_categories": [
+    "auto-discovered",
+    "auto-promoted"
+  ],
+  "components": {
+    "degree_fit": 0,
+    "skill_match": 50,
+    "seniority_fit": 50,
+    "founder_leverage": 0,
+    "company_signal": 0
+  },
+  "unknown_midpoints": {
+    "degree_fit": 0,
+    "company_signal": 0
+  },
+  "category_bonus": {},
+  "vertical_keywords": {},
+  "degree_language_bonus": {
+    "points": 5,
+    "keywords": [
+      "all majors",
+      "any major",
+      "any field",
+      "any discipline",
+      "any degree",
+      "all disciplines",
+      "any degree program",
+      "all degrees"
+    ]
+  },
+  "early_grad_bonus": {
+    "points": 10,
+    "keywords": [
+      "new grad",
+      "new graduate",
+      "early career",
+      "early-career",
+      "university grad",
+      "recent graduate",
+      "entry level",
+      "entry-level",
+      "class of 2026",
+      "class of 2027",
+      "2026 grads",
+      "2027 grads",
+      "junior",
+      "intern",
+      "interns",
+      "internship",
+      "co-op",
+      "coop",
+      "summer analyst",
+      "summer associate",
+      "summer 2027",
+      "summer 2028",
+      "fall 2027",
+      "spring 2027",
+      "class of 2028",
+      "2028 grads",
+      "graduating in 2027",
+      "recent grad",
+      "recent graduate",
+      "rotational program",
+      "leadership development program",
+      "undergraduate",
+      "students",
+      "campus"
+    ]
+  },
+  "finance_hybrid_bonus": {
+    "points": 0,
+    "keywords": []
+  },
+  "keywords": {
+    "hard_filter_intern": [
+      "intern",
+      "internship",
+      "co-op",
+      "coop"
+    ],
+    "hard_filter_apprentice": [
+      "apprentice",
+      "apprenticeship"
+    ],
+    "target_role_titles": [],
+    "degree_no_required": [
+      "no degree required",
+      "no degree is required",
+      "degree not required",
+      "degree is not required"
+    ],
+    "degree_fields": [],
+    "degree_stems": [
+      "bachelor",
+      "bachelor's",
+      "b.s.",
+      "bs",
+      "degree"
+    ],
+    "degree_softener": [
+      "or equivalent",
+      "or related",
+      "equivalent experience",
+      "equivalent practical",
+      "related field"
+    ],
+    "skill_core": [],
+    "skill_secondary": [],
+    "seniority_tiers": [
+      {
+        "score": 0,
+        "patterns": [
+          "staff",
+          "principal",
+          "lead ",
+          "director",
+          "vp",
+          "head of",
+          "senior manager",
+          "manager of",
+          "chief"
+        ]
+      },
+      {
+        "score": 6,
+        "patterns": [
+          "senior",
+          "sr"
+        ]
+      },
+      {
+        "score": 15,
+        "patterns": [
+          "3-5 years",
+          "4+ years",
+          "experienced"
+        ]
+      },
+      {
+        "score": 35,
+        "patterns": [
+          "ii",
+          "1-3 years",
+          "2+ years",
+          "mid-level",
+          "level 2"
+        ]
+      },
+      {
+        "score": 50,
+        "patterns": [
+          "intern",
+          "interns",
+          "internship",
+          "co-op",
+          "coop",
+          "new grad",
+          "new graduate",
+          "university grad",
+          "entry level",
+          "entry-level",
+          "early career",
+          "early-career",
+          "junior",
+          "associate ",
+          "analyst i",
+          "engineer i",
+          "level 1",
+          "rotational",
+          "graduate program",
+          "summer analyst",
+          "summer associate",
+          "recent graduate"
+        ]
+      }
+    ],
+    "seniority_year_tiers": [
+      {
+        "minimum": 6,
+        "score": 0
+      },
+      {
+        "minimum": 3,
+        "score": 15
+      },
+      {
+        "minimum": 1,
+        "score": 35
+      },
+      {
+        "minimum": 0,
+        "score": 50
+      }
+    ],
+    "seniority_default": 30,
+    "seniority_neutral_phrases": [],
+    "founder_leverage": []
+  }
+}

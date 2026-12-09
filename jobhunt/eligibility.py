@@ -192,9 +192,57 @@ class SearchPreferences:
     standing_answers: StandingAnswers = field(default_factory=StandingAnswers)
     lane: "LaneConfig" = field(default_factory=lambda: LaneConfig())
     autoapply: "AutoApplyLimits" = field(default_factory=lambda: AutoApplyLimits())
+    # Top-level `field` (a jobhunt.fields preset id) and `seeking`. Unset ("" and ()) keeps the
+    # original software/new-grad behaviour. Named field_id because `field` is dataclasses.field.
+    field_id: str = ""
+    seeking: tuple[str, ...] = ()
 
 
 LANE_PRESETS = ("target_roles", "finance_ai")
+
+SEEKING_VALUES = ("internship", "new_grad")
+# Whole-word title terms that mark an internship or co-op posting.
+INTERN_TITLE_TERMS = ("intern", "interns", "internship", "internships", "co-op", "coop")
+
+
+def load_field(value: object) -> str:
+    """The top-level `field` key: "" when unset, else a valid jobhunt.fields preset id."""
+    if value is None or value == "":
+        return ""
+    from jobhunt import fields
+
+    if not isinstance(value, str):
+        raise ValueError("field must be a string (a preset id)")
+    fields.get(value)  # raises ValueError naming the valid ids
+    return value
+
+
+def load_seeking(value: object) -> tuple[str, ...]:
+    """The top-level `seeking` key: () when unset, else a subset of SEEKING_VALUES."""
+    if value is None:
+        return ()
+    items = [value] if isinstance(value, str) else value
+    if not isinstance(items, list) or not all(isinstance(i, str) for i in items):
+        raise ValueError(f"seeking must be a list drawn from: {', '.join(SEEKING_VALUES)}")
+    bad = [i for i in items if i not in SEEKING_VALUES]
+    if bad:
+        raise ValueError(
+            f"seeking has unknown value(s) {bad!r}; allowed: {', '.join(SEEKING_VALUES)}"
+        )
+    return tuple(dict.fromkeys(items))
+
+
+def seeks_internship(prefs: "SearchPreferences") -> bool:
+    return "internship" in prefs.seeking
+
+
+def internship_only(prefs: "SearchPreferences") -> bool:
+    """True when the student wants internships and no full-time roles."""
+    return prefs.seeking == ("internship",)
+
+
+def has_intern_term(title: str) -> bool:
+    return any(_contains(title, term) for term in INTERN_TITLE_TERMS)
 
 # Hard ceiling on the [autoapply] limits: a config value above this is clamped to it.
 AUTOAPPLY_MAX_CAP = 100
@@ -281,6 +329,17 @@ class EligibilityAssessment:
         return self
 
 
+def _target_roles(data: dict) -> tuple[str, ...]:
+    """target_roles from the file; with `field` set, the preset's roles replace it (the template
+    ships a software list, which must not override a student's chosen field)."""
+    field_id = load_field(data.get("field"))
+    if field_id:
+        from jobhunt import fields
+
+        return fields.get(field_id).target_roles
+    return tuple(data.get("target_roles", []))
+
+
 def load_preferences(path: Path | None = None) -> SearchPreferences:
     selected = path or (LOCAL_PREFERENCES_PATH if LOCAL_PREFERENCES_PATH.exists() else TEMPLATE_PREFERENCES_PATH)
     with selected.open("rb") as handle:
@@ -293,7 +352,7 @@ def load_preferences(path: Path | None = None) -> SearchPreferences:
         review_years_max=int(data.get("review_years_max", 5)),
         blocked_title_terms=tuple(data.get("blocked_title_terms", [])),
         review_title_terms=tuple(data.get("review_title_terms", [])),
-        target_roles=tuple(data.get("target_roles", [])),
+        target_roles=_target_roles(data),
         target_start=str(data.get("target_start", "")),
         required_application_fields=tuple(data.get("required_application_fields", [])),
         sponsorship_status=str(data.get("sponsorship_status", "unknown")),
@@ -309,6 +368,8 @@ def load_preferences(path: Path | None = None) -> SearchPreferences:
         standing_answers=load_standing_answers(data.get("standing_answers")),
         lane=load_lane(data.get("lane")),
         autoapply=load_autoapply(data.get("autoapply")),
+        field_id=load_field(data.get("field")),
+        seeking=load_seeking(data.get("seeking")),
     )
 
 

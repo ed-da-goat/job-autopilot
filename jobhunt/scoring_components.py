@@ -14,9 +14,16 @@ _WORD_END = re.compile(r"[A-Za-z0-9]$")
 
 
 def _kw_pattern(phrase: str) -> re.Pattern:
-    escaped = re.escape(phrase.lower())
-    left = r"\b" if _WORD_START.match(phrase) else ""
-    right = r"\b" if _WORD_END.search(phrase) else ""
+    # A trailing "*" allows any word ending ("analyst*" matches "analysts"), as in the lane's
+    # title terms. No shipped keyword uses it, so existing patterns are unchanged.
+    wild = phrase.endswith("*")
+    core = phrase[:-1] if wild else phrase
+    escaped = re.escape(core.lower())
+    left = r"\b" if _WORD_START.match(core) else ""
+    if wild:
+        right = r"[a-z0-9]*\b"
+    else:
+        right = r"\b" if _WORD_END.search(core) else ""
     return re.compile(left + escaped + right)
 
 

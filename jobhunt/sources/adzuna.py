@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import os
 
+from jobhunt import fields
 from jobhunt.net import FetchError, polite_get
 
 API_URL = "https://api.adzuna.com/v1/api/jobs/us/search/{page}"
@@ -102,7 +103,7 @@ def fetch() -> list[dict]:
     postings: list[dict] = []
     skipped = 0
 
-    for query in QUERIES:
+    for query in fields.feed_search_queries(QUERIES):
         for page in range(1, MAX_PAGES + 1):
             results = _fetch_page(query, page, app_id, app_key)
             for result in results:

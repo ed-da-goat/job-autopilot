@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import os
 
+from jobhunt import fields
 from jobhunt.net import FetchError, polite_get
 
 API_URL = "https://www.themuse.com/api/public/jobs"
@@ -73,7 +74,7 @@ def fetch() -> list[dict]:
     postings: list[dict] = []
     skipped = 0
 
-    for category in CATEGORIES:
+    for category in fields.feed_muse_categories(CATEGORIES):
         for page in range(MAX_PAGES):
             payload = _fetch_page(category, page, api_key)
             results = payload.get("results", [])
