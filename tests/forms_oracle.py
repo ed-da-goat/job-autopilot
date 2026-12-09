@@ -97,6 +97,25 @@ def _clean(text: str) -> str:
     return " ".join(text.replace("*", " ").replace("✱", " ").split())
 
 
+def _root_of(node: Node) -> Node:
+    while node.parent is not None:
+        node = node.parent
+    return node
+
+
+def _labels_for(node: Node) -> dict[str, list[str]]:
+    """`for=` -> label texts, built once per page (label elements carry no id)."""
+    root = _root_of(node)
+    cached = getattr(root, "_for_map", None)
+    if cached is None:
+        cached = {}
+        for other in root.walk():
+            if other.tag == "label" and other.attrs.get("for"):
+                cached.setdefault(other.attrs["for"], []).append(other.text())
+        root._for_map = cached  # type: ignore[attr-defined]
+    return cached
+
+
 def _label_text(node: Node, by_id: dict[str, Node]) -> str:
     """The question a control asks, from the page's own markup."""
     texts: list[str] = []
@@ -106,10 +125,14 @@ def _label_text(node: Node, by_id: dict[str, Node]) -> str:
         if ident in by_id:
             texts.append(by_id[ident].text())
     own_id = node.attrs.get("id", "")
-    if own_id:
-        for other in by_id.values():
-            if other.tag == "label" and other.attrs.get("for") == own_id:
-                texts.append(other.text())
+    is_group = node.tag == "input" and node.attrs.get("type", "").lower() in ("radio", "checkbox")
+    if own_id and not is_group:
+        texts.extend(_labels_for(node).get(own_id, []))
+    own_name = node.attrs.get("name", "")
+    if is_group and own_name:
+        for key, found_texts in _labels_for(node).items():
+            if own_name == key or own_name.endswith("_" + key):
+                texts.extend(found_texts)
     parent = node.parent
     group = node.tag == "input" and node.attrs.get("type", "").lower() in ("radio", "checkbox")
     while parent is not None and not texts and not group:
@@ -123,7 +146,7 @@ def _label_text(node: Node, by_id: dict[str, Node]) -> str:
             if texts:
                 break
         parent = parent.parent
-    if not texts or group:
+    if not texts:
         # A group question: the nearest earlier text in an ancestor block.
         texts = []
         parent = node.parent
@@ -144,9 +167,31 @@ def _label_text(node: Node, by_id: dict[str, Node]) -> str:
     return _clean(texts[0]) if texts else ""
 
 
+def _class_required(node: Node) -> bool:
+    """Ashby marks a required question with a `_required_` class on the label that names it
+    (for= the control's id, or its name; radio names are prefixed by a form uuid)."""
+    root = _root_of(node)
+    cached = getattr(root, "_req_for", None)
+    if cached is None:
+        cached = {
+            other.attrs["for"]
+            for other in root.walk()
+            if other.tag == "label" and other.attrs.get("for") and "_required_" in other.attrs.get("class", "")
+        }
+        root._req_for = cached  # type: ignore[attr-defined]
+    ident, name = node.attrs.get("id", ""), node.attrs.get("name", "")
+    return bool(
+        (ident and ident in cached)
+        or (name and name in cached)
+        or (name and any(name.endswith("_" + key) for key in cached))
+    )
+
+
 def _is_required(node: Node, label_raw: str) -> bool:
     attrs = node.attrs
     return (
+        _class_required(node)
+        or
         "required" in attrs
         or attrs.get("aria-required", "").lower() == "true"
         or "*" in label_raw
@@ -168,9 +213,7 @@ def required_fields(html: str) -> list[dict]:
         # label text including the required star, for detection only
         raw = node.attrs.get("aria-label", "")
         ident = node.attrs.get("id", "")
-        for other in by_id.values():
-            if other.tag == "label" and ident and other.attrs.get("for") == ident:
-                raw += " " + other.text()
+        raw += " " + " ".join(_labels_for(node).get(ident, [])) if ident else ""
         parent = node.parent
         while parent is not None:
             if parent.tag == "label":
@@ -218,6 +261,7 @@ _NAME_RES = [
     (r"^(current|most recent|current/most recent)( \w+)? (company|employer)\b", "current_company"),
     (r"^(current|most recent|current/most recent)( \w+)? (job )?title\b", "current_title"),
 ]
+_YESNO_STORED = r"(legally )?(authorized|eligible) to work|work authorization|right to work|sponsorship|require .*visa"
 _DECLINE = re.compile(r"decline|prefer not|do not wish|don'?t wish|choose not|not to (say|disclose|answer)", re.I)
 _EEO = re.compile(r"\b(gender|race|ethnicity|hispanic|latino|veteran|disability|sexual orientation|transgender)\b", re.I)
 
@@ -228,7 +272,9 @@ def answerable(entry: dict) -> bool:
     if kind == "file":
         return bool(re.search(r"resume|cv|curriculum", label)) and "cover" not in label
     if kind == "checkbox":
-        return False  # consent and acknowledgment boxes are never the student's answer
+        # Consent and acknowledgment boxes are never the student's answer; only a stored
+        # yes/no (Ashby backs its Yes/No buttons with a checkbox) is.
+        return bool(re.search(_YESNO_STORED, label))
     if _EEO.search(label):
         options = entry.get("options") or []
         return kind in ("select", "radio") and any(_DECLINE.search(o) for o in options)

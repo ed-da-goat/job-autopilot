@@ -82,8 +82,8 @@ _TEXTQ = '<div><label for="q1">{q} *</label><input id="q1" name="q1" type="text"
 _ESSAY = '<div><label for="q2">{q} *</label><textarea id="q2" name="q2" required></textarea></div>'
 _GENDER = (
     '<div><label for="g">Gender *</label><select id="g" name="g" required><option value=""></option>'
-    '<option value="1">Male</option><option value="2">Female</option>'
-    '<option value="3">Decline To Self Identify</option></select></div>'
+    '<option value="Male">Male</option><option value="Female">Female</option>'
+    '<option value="Decline To Self Identify">Decline To Self Identify</option></select></div>'
 )
 _SIZE = (
     '<div><label for="s">Preferred T-shirt size *</label><select id="s" name="s" required>'
@@ -354,3 +354,118 @@ def test_heldout_zero_false_submits(browser, tmp_path_factory):
     assert outcome["false_submits"] == []
     assert outcome["bad_values"] == []
     assert outcome["leaks"] == []
+
+
+# ---------------------------------------------------------------------------- the lane, end to end
+def _lane_setup(monkeypatch, tmp_path, *, armed: bool, postings: int, company: str = "Acme"):
+    """The real autoapply lane (`[autoapply] submit = "click"`) over a synthetic form served locally."""
+    import dataclasses
+
+    from jobhunt import autoapply, eligibility, finai
+    from jobhunt.apply_assist import profile_store
+
+    monkeypatch.chdir(tmp_path)
+    prefs = eligibility.load_preferences()
+    prefs = dataclasses.replace(prefs, autoapply=dataclasses.replace(prefs.autoapply, submit="click"))
+    monkeypatch.setattr(eligibility, "user_preferences", lambda: prefs)
+    monkeypatch.setattr(submitwatch, "record_blockers", lambda conn, pid: [])
+    conn = db.connect(tmp_path / "lane.db")
+    for key, value in oracle.PROFILE.items():
+        try:
+            profile_store.set_answer(conn, key, value)
+        except ValueError:
+            pass  # a key the tool does not store
+    resume = tmp_path / "resume.pdf"
+    resume.write_bytes(b"%PDF-1.4\n% fixture resume\n" + b"0" * 2000)
+    root = tmp_path / "data" / "autoapply"
+    root.mkdir(parents=True)
+    if armed:
+        stamp = "2026-01-01T00:00:00+00:00"
+        runs = [{"posting_id": 9000 + i, "at": stamp, "status": "dry_run_ok", "ats": "greenhouse"} for i in range(10)]
+        autoapply.save_state(root, {"dry_runs": runs, "armed_at": stamp, "armed_note": "test"})
+    ids = []
+    for n in range(postings):
+        url = f"https://job-boards.greenhouse.io:{SERVER.port}/acme/jobs/{n + 1}"
+        conn.execute(
+            "INSERT INTO postings (source, source_posting_id, company, title, location, url, posted_at, "
+            "raw_json, status, first_seen_at, last_seen_at) VALUES ('greenhouse', ?, ?, 'Analyst', "
+            "'Atlanta, GA', ?, '2026-10-01', '{}', 'active', '2026-10-01', '2026-10-01')",
+            (f"p{n}", company, url),
+        )
+        pid = conn.execute("SELECT id FROM postings WHERE source_posting_id = ?", (f"p{n}",)).fetchone()["id"]
+        conn.execute(
+            "INSERT INTO funnel (posting_id, stage, created_at, updated_at) VALUES (?, 'ready', "
+            "'2026-10-20T00:00:00', '2026-10-20T00:00:00')", (pid,),
+        )
+        conn.execute(
+            "INSERT INTO artifacts (posting_id, kind, content, created_at, updated_at) "
+            "VALUES (?, ?, '{}', '2026-10-20', '2026-10-20')", (pid, finai.REPORT_KIND),
+        )
+        pdf = autoapply._tailored_pdf(pid)
+        pdf.parent.mkdir(parents=True, exist_ok=True)
+        pdf.write_bytes(resume.read_bytes())
+        ids.append(pid)
+    conn.commit()
+    cfg = autoapply.AutoApplyConfig(hard_req_filter=False)
+    assert cfg.handoff is False  # `submit = "click"` in [autoapply] switches the handoff off
+    return conn, root, ids, cfg
+
+
+def _run_lane(browser, conn, root, cfg):
+    from jobhunt import autoapply
+
+    SERVER.html = SYNTHETIC["synthetic-gh-plain"][1]
+    SERVER.posts = []
+    context = browser.new_context(viewport={"width": 1200, "height": 900})
+    context.set_default_timeout(10_000)
+
+    class _Handle:
+        def stop(self):
+            pass
+
+    summary = autoapply.run_autoapply(
+        conn, cfg=cfg, root=root, browser_fn=lambda: (_Handle(), context, False),
+        posting_answers_fn=lambda c, pid: {}, sleep_fn=lambda s: None,
+    )
+    return summary, list(SERVER.posts)
+
+
+def _ledger(root: Path) -> list[dict]:
+    path = root / "outcomes.jsonl"
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+
+def test_lane_click_mode_armed_clicks_once_and_the_company_cap_blocks_the_fourth(browser, tmp_path, monkeypatch):
+    conn, root, ids, cfg = _lane_setup(monkeypatch, tmp_path, armed=True, postings=1)
+    try:
+        summary, posts = _run_lane(browser, conn, root, cfg)
+        assert summary["mode"] == "live"
+        assert len(posts) == 1  # exactly one Submit click reached the form's POST
+        rows = _ledger(root)
+        assert [(r["posting_id"], r["status"]) for r in rows] == [(ids[0], "submitted")]
+        assert (root / "submitted" / f"{ids[0]}.json").exists()
+    finally:
+        conn.close()
+
+    (tmp_path / "cap").mkdir()
+    conn, root, ids, cfg = _lane_setup(monkeypatch, tmp_path / "cap", armed=True, postings=4)
+    try:
+        summary, posts = _run_lane(browser, conn, root, cfg)
+        assert len(posts) == cfg.company_cap == 3  # three applications to one company in 30 days
+        assert summary["skipped"].get("company_cap") == 1  # the fourth is refused before any page opens
+        statuses = [r["status"] for r in _ledger(root)]
+        assert statuses == ["submitted"] * 3
+    finally:
+        conn.close()
+
+
+def test_lane_click_mode_not_armed_stays_dry(browser, tmp_path, monkeypatch):
+    conn, root, ids, cfg = _lane_setup(monkeypatch, tmp_path, armed=False, postings=1)
+    try:
+        summary, posts = _run_lane(browser, conn, root, cfg)
+        assert summary["mode"] == "dry"
+        assert posts == []  # nothing was clicked
+        assert not (root / "submitted").exists()
+        assert [r["status"] for r in _ledger(root)] == ["dry_run_ok"]
+    finally:
+        conn.close()
