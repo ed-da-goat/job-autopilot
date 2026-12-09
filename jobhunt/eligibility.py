@@ -17,10 +17,11 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 from jobhunt.text_extract import extract_text
+from jobhunt import paths
 
-DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+DATA_DIR = paths.data_dir()
 LOCAL_PREFERENCES_PATH = DATA_DIR / "search-preferences.local.toml"
-TEMPLATE_PREFERENCES_PATH = DATA_DIR / "search-preferences.template.toml"
+TEMPLATE_PREFERENCES_PATH = paths.resource("data/search-preferences.template.toml")
 
 US_MARKERS = {
     "united states", "usa", "u.s.", "remote (us", "remote us", "us remote",

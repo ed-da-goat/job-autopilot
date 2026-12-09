@@ -21,6 +21,7 @@ from pathlib import Path
 
 from jobhunt import expand as expand_module
 from jobhunt.net import FetchError, polite_get
+from jobhunt import paths
 
 YC_URL = "https://yc-oss.github.io/api/companies/all.json"
 # YC skews Ashby; this order is the probe order within each guess group.
@@ -43,7 +44,7 @@ CSE_QUERIES: tuple[str, ...] = (
 )
 CSE_STARTS: tuple[int, ...] = (1, 11)  # two pages of 10 per query
 
-DEFAULT_DOTENV_PATH = Path(__file__).resolve().parent.parent / ".env"
+DEFAULT_DOTENV_PATH = paths.home() / ".env"
 DEFAULT_DISCOVERY_LIMIT = 300
 
 

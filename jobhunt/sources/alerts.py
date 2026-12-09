@@ -43,12 +43,12 @@ import html as html_module
 import re
 from collections.abc import Callable
 from email.utils import parsedate_to_datetime
-from pathlib import Path
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 
 from jobhunt.net import FetchError
+from jobhunt import paths
 
-DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
+DATA_DIR = paths.data_dir()
 CLIENT_PATH = DATA_DIR / "gmail-oauth-client.json"
 TOKEN_PATH = DATA_DIR / "gmail-token.json"
 

@@ -16,9 +16,11 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent  # tests point this at a tmp tree
+from jobhunt import paths
 
-# (template, local copy), relative to the repo root. All local copies are gitignored.
+REPO_ROOT = paths.home()  # where the user's files live; tests point this at a tmp tree
+
+# (template, local copy), relative to the home folder (templates come from paths.resource()). All local copies are gitignored.
 TEMPLATE_COPIES = (
     ("PROFILE.example.md", "PROFILE.md"),
     ("data/facts.local.template.md", "data/facts.local.md"),
@@ -177,9 +179,15 @@ def apply_to_answers(text: str, a: Answers) -> str:
 # --- init ---------------------------------------------------------------------------------
 
 
+def _source(root: Path, rel: str) -> Path:
+    """A shipped template: next to the user's files if present there, else the bundled copy."""
+    local = root / rel
+    return local if local.is_file() else paths.resource(rel)
+
+
 def _copy(root: Path, src_rel: str, dst_rel: str, force: bool) -> tuple[str, str]:
     """-> (status, dst_rel); status is created | overwritten | kept | missing-source."""
-    src, dst = root / src_rel, root / dst_rel
+    src, dst = _source(root, src_rel), root / dst_rel
     if not src.is_file():
         return "missing-source", src_rel
     existed = dst.exists()
@@ -321,10 +329,10 @@ def _example_persona_left(root: Path) -> list[str]:
         if path.is_file() and PERSONA_MARKER in path.read_text(encoding="utf-8"):
             left.append(f"{rel} still describes the example persona ({PERSONA_MARKER})")
     for src, dst in EXAMPLE_COPIES:
-        a, b = root / src, root / dst
+        a, b = _source(root, src), root / dst
         if a.is_file() and b.is_file() and a.read_bytes() == b.read_bytes():
             left.append(f"{dst} is still the example file")
-    prefs, template = root / PREFS_LOCAL, root / "data/search-preferences.template.toml"
+    prefs, template = root / PREFS_LOCAL, _source(root, "data/search-preferences.template.toml")
     if prefs.is_file() and template.is_file():
         try:
             same = (
@@ -354,8 +362,7 @@ def _db_state(root: Path) -> tuple[bool, str]:
 
 
 def _required_answer_keys(root: Path) -> list[str]:
-    for rel in (PREFS_LOCAL, "data/search-preferences.template.toml"):
-        path = root / rel
+    for path in (root / PREFS_LOCAL, _source(root, "data/search-preferences.template.toml")):
         if path.is_file():
             try:
                 data = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -468,7 +475,7 @@ def run_doctor(root: Path) -> list[Check]:
     )
 
     node = shutil.which("node")
-    spa = root / "jobhunt/web/static/spa/index.html"
+    spa = paths.PACKAGE_DIR / "web" / "static" / "spa" / "index.html"
     if not node:
         checks.append(Check("node", "warn", "not found; install Node.js to build the web UI"))
     elif not spa.is_file():

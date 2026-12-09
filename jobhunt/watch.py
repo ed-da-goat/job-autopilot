@@ -35,6 +35,7 @@ from jobhunt.eligibility import assess_posting, load_preferences, upsert_assessm
 from jobhunt.harvest import run_harvest
 from jobhunt.scores_db import upsert_score
 from jobhunt.scoring import load_companies_by_name, score_posting
+from jobhunt import paths
 
 WATCH_SOURCES = ["greenhouse", "lever", "ashby"]
 DEFAULT_MIN_SCORE = 70
@@ -43,7 +44,7 @@ NOTIFIED_TTL_DAYS = 14
 NTFY_DEFAULT_URL = "https://ntfy.sh"
 NTFY_TIMEOUT_SECONDS = 10
 
-_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+_DATA_DIR = paths.data_dir()
 DEFAULT_STATE_PATH = _DATA_DIR / "watch_state.json"
 DEFAULT_TOPIC_PATH = _DATA_DIR / "ntfy_topic.local"
 

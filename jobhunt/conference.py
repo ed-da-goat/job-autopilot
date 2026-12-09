@@ -12,8 +12,9 @@ import re
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from jobhunt import paths
 
-DEFAULT_CONFERENCE_PATH = Path(__file__).resolve().parent.parent / "data" / "conference_funding.md"
+DEFAULT_CONFERENCE_PATH = paths.data_dir() / "conference_funding.md"
 
 _TABLE_ROW_RE = re.compile(r"^\|(.+)\|\s*$")
 _BOLD_RE = re.compile(r"^\*\*(.+)\*\*$")

@@ -18,6 +18,7 @@ from pathlib import Path
 from jobhunt import spend as spend_module
 from jobhunt import posting_guard, text_extract
 from jobhunt.connectors import openrouter
+from jobhunt import paths
 
 KINDS = ("tailoring", "cover", "outreach")
 
@@ -28,7 +29,7 @@ class SprintScopeError(ValueError):
 
 
 PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
-DEFAULT_PROFILE_PATH = Path(__file__).resolve().parent.parent / "PROFILE.md"
+DEFAULT_PROFILE_PATH = paths.home() / "PROFILE.md"
 
 FRESH_DRAFT_DAYS = 7
 
@@ -49,7 +50,8 @@ def _load_template(kind: str) -> str:
 def _load_profile(path: Path = DEFAULT_PROFILE_PATH) -> str:
     # The public repo ships PROFILE.example.md only; PROFILE.md (gitignored) wins when present.
     if not path.exists():
-        path = path.with_name("PROFILE.example.md")
+        sibling = path.with_name("PROFILE.example.md")
+        path = sibling if sibling.exists() else paths.resource("PROFILE.example.md")
     return path.read_text(encoding="utf-8")
 
 

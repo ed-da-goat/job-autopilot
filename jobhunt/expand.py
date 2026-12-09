@@ -26,8 +26,9 @@ from urllib.parse import parse_qs, urlparse
 
 from jobhunt.net import FetchError, polite_get, polite_post
 from jobhunt.sources import simplify, workday
+from jobhunt import paths
 
-DEFAULT_BAD_SLUGS_PATH = Path(__file__).resolve().parent.parent / "data" / "bad_slugs.md"
+DEFAULT_BAD_SLUGS_PATH = paths.data_dir() / "bad_slugs.md"
 
 _URL_RE = re.compile(r"""https?://[^\s"'>\]]+""")
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")

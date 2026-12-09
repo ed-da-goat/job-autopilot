@@ -1,4 +1,4 @@
-from jobhunt.cli import app
+from jobhunt.cli import main
 
 if __name__ == "__main__":
-    app()
+    main()

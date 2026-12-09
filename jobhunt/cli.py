@@ -233,33 +233,66 @@ def harvest(
         conn.close()
 
 
+def _serve(port: int, host: str, open_browser: bool, label: str = "") -> None:
+    """Run the web UI in this process; open the browser once it has had a moment to start."""
+    import threading
+    import webbrowser
+
+    import uvicorn
+
+    url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '::') else host}:{port}/"
+    typer.echo(f"{label}Serving {url}  (Ctrl+C to stop)")
+    if open_browser:
+        threading.Timer(1.5, webbrowser.open, args=(url,)).start()
+    uvicorn.run("jobhunt.web.app:app", host=host, port=port, log_level="warning")
+
+
+PORT_OPTION = typer.Option(8787, "--port", help="Port to serve on.")
+HOST_OPTION = typer.Option("127.0.0.1", "--host", help="Address to listen on.")
+NO_OPEN_OPTION = typer.Option(False, "--no-open", help="Do not open the browser.")
+
+
+@app.command()
+def ui(
+    port: int = PORT_OPTION,
+    host: str = HOST_OPTION,
+    no_open: bool = NO_OPEN_OPTION,
+) -> None:
+    """Serve the web UI over your job database and open it in the browser."""
+    _serve(port, host, not no_open)
+
+
 @app.command()
 def demo(
-    db_path: str = typer.Option(
-        "data/demo.db", "--db", help="Where to write the synthetic demo database."
+    db_path: Path | None = typer.Option(
+        None, "--db", help="Where to write the synthetic demo database (default: data/demo.db in your home folder)."
     ),
-    reset: bool = typer.Option(False, "--reset", help="Delete an existing demo database first."),
+    port: int = PORT_OPTION,
+    host: str = HOST_OPTION,
+    no_open: bool = NO_OPEN_OPTION,
+    seed_only: bool = typer.Option(False, "--seed-only", help="Write the demo database and exit; do not serve."),
 ) -> None:
-    """Seed a synthetic demo database (no profile, network, LLM, or keys needed)."""
+    """Rebuild a synthetic demo database (no profile, network, LLM, or keys) and serve it."""
     from jobhunt import demo as demo_module
+    from jobhunt import paths
 
-    path = Path(db_path)
+    path = db_path or paths.data_dir() / "demo.db"
     if not path.is_absolute():
         path = Path.cwd() / path
     if demo_module._is_default_db(path):
         typer.echo(f"Refusing to write demo data to the real database: {db_module.DEFAULT_DB_PATH}", err=True)
         raise typer.Exit(1)
-    if path.exists() and path.stat().st_size > 0:
-        if not reset:
-            typer.echo(f"{path} already exists; pass --reset to rebuild it.", err=True)
-            raise typer.Exit(1)
-        for suffix in ("", "-wal", "-shm"):
-            Path(str(path) + suffix).unlink(missing_ok=True)
+    for suffix in ("", "-wal", "-shm"):
+        Path(str(path) + suffix).unlink(missing_ok=True)
     summary = demo_module.seed(path)
     funnel_line = ", ".join(f"{k} {v}" for k, v in sorted(summary["funnel"].items()))
     typer.echo(f"Seeded {summary['postings']} synthetic postings at {path} ({funnel_line}).")
-    typer.echo(f"Next: JOBHUNT_DEMO=1 JOBHUNT_DB_PATH={path} uv run uvicorn jobhunt.web.app:app --port 8787")
-    typer.echo("Or just run: make demo")
+    if seed_only:
+        return
+    # The web app reads these at import time, so set them before uvicorn imports it.
+    os.environ["JOBHUNT_DEMO"] = "1"
+    os.environ["JOBHUNT_DB_PATH"] = str(path)
+    _serve(port, host, not no_open, label="Demo data. ")
 
 
 @app.command()
@@ -1865,5 +1898,13 @@ def doctor() -> None:
         raise typer.Exit(1)
 
 
-if __name__ == "__main__":
+def main() -> None:
+    """Console entry point: run from the home folder so relative data/ paths land there."""
+    from jobhunt import paths
+
+    os.chdir(paths.home())
     app()
+
+
+if __name__ == "__main__":
+    main()

@@ -22,8 +22,9 @@ from typing import Any
 
 from jobhunt import eligibility, finai, text_extract
 from jobhunt.apply_assist.solve import SKILL_VOCAB, US_STATE_NAMES
+from jobhunt import paths
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = paths.home()
 # The master resume's employers decide whether a company is one the candidate has worked
 # for. Defined here, as in jobhunt.autotailor, so this module does not import the
 # whole tailoring stack; a test keeps the two paths equal and others point it at a

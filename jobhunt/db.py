@@ -9,8 +9,9 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
+from jobhunt import paths
 
-DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "data" / "jobhunt.db"
+DEFAULT_DB_PATH = paths.data_dir() / "jobhunt.db"
 BACKUP_DIR = DEFAULT_DB_PATH.parent / "backups"
 SCHEMA_VERSION = 8
 

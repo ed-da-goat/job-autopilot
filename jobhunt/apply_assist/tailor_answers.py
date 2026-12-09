@@ -50,6 +50,7 @@ from jobhunt.apply_assist.schema import FieldSpec
 from jobhunt.connectors import claude_cli as claude_cli_module
 from jobhunt.connectors.openrouter import SpendGateError
 from jobhunt.spend import RunBudget
+from jobhunt import paths
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +61,7 @@ logger = logging.getLogger(__name__)
 # this gate.
 TAILOR_MIN_SCORE = 65
 
-FACTS_PATH = Path(__file__).resolve().parent.parent.parent / "data" / "facts.local.md"
+FACTS_PATH = paths.data_dir() / "facts.local.md"
 
 # Drafts run on the subscription: Sonnet writes, never a premium model.
 DRAFT_MODEL = "sonnet"

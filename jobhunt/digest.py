@@ -18,8 +18,9 @@ from jobhunt import runlog as runlog_module
 from jobhunt import spend as spend_module
 from jobhunt.report import build_report
 from jobhunt.today import invariant_scan
+from jobhunt import paths
 
-DEFAULT_DIGEST_DIR = Path(__file__).resolve().parent.parent / "data" / "digest"
+DEFAULT_DIGEST_DIR = paths.data_dir() / "digest"
 
 TOP_MOVERS_N = 5
 APPLICATIONS_GATE = 10

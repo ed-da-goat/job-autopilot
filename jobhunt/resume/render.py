@@ -21,12 +21,13 @@ import yaml
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from jobhunt.resume.validate import ResumeValidationError, assert_clean
+from jobhunt import paths
 
-REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+REPO_ROOT = paths.home()
 RESUME_YAML_PATH = REPO_ROOT / "resume" / "resume.yaml"
 TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "templates"
 TEMPLATE_NAME = "resume.html"
-OUTPUT_DIR = REPO_ROOT / "data" / "apply_packs" / "resume"
+OUTPUT_DIR = paths.data_dir() / "apply_packs" / "resume"
 
 
 def load_resume(path: Path | str = RESUME_YAML_PATH) -> dict[str, Any]:
