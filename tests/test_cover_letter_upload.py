@@ -250,7 +250,7 @@ def test_write_drafts_skips_the_upload_draft_and_typed_drafts_names_it(tmp_path)
     path = submit.write_drafts(tmp_path, digest, "Acme")
 
     assert path == tmp_path / "runs" / date.today().isoformat() / "drafts.md"
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     assert "Question: Why us?\nStatus: typed into the form" in text
     assert "Because of the work." in text
     assert "letter.pdf" not in text and "Cover Letter" not in text
@@ -278,7 +278,7 @@ def test_the_letter_and_the_essays_share_one_drafts_file(tmp_path):
     essays = submit.write_drafts(tmp_path, _digest_with_cover_and_essay(str(pdf)), "Acme")
 
     assert letter == essays
-    text = essays.read_text()
+    text = essays.read_text(encoding="utf-8")
     assert text.count("Dear team, the letter.") == 1
     assert text.count("Because of the work.") == 1
     assert text.count(str(pdf)) == 0

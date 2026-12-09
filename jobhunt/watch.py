@@ -119,7 +119,7 @@ def _load_state(path: Path) -> dict:
 def _save_state(path: Path, state: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(state, indent=2, sort_keys=True))
+    tmp.write_text(json.dumps(state, indent=2, sort_keys=True), encoding="utf-8")
     tmp.replace(path)
 
 
@@ -137,7 +137,7 @@ def ntfy_topic() -> str | None:
     if topic:
         return topic
     try:
-        topic = DEFAULT_TOPIC_PATH.read_text().strip().splitlines()[0].strip()
+        topic = DEFAULT_TOPIC_PATH.read_text(encoding="utf-8").strip().splitlines()[0].strip()
     except (FileNotFoundError, IndexError):
         return None
     return topic or None

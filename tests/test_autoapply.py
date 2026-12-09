@@ -238,7 +238,7 @@ def write_blocked(root, ages):
 
 
 def read_json(path):
-    return json.loads(Path(path).read_text())
+    return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
 def dry_runs_of(root):
@@ -256,11 +256,11 @@ def reasons(summary):
 def digest_text(root):
     files = sorted(root.glob("????-??-??.md"))
     assert len(files) == 1, files
-    return files[0].read_text()
+    return files[0].read_text(encoding="utf-8")
 
 
 def needs_you_text(root):
-    return (root / "needs-you.md").read_text()
+    return (root / "needs-you.md").read_text(encoding="utf-8")
 
 
 def needs_you_headings(root):
@@ -268,7 +268,7 @@ def needs_you_headings(root):
     path = root / "needs-you.md"
     if not path.exists():
         return []
-    return [line for line in path.read_text().splitlines() if line.startswith("## ")]
+    return [line for line in path.read_text(encoding="utf-8").splitlines() if line.startswith("## ")]
 
 
 def run_entries(root):
@@ -276,7 +276,7 @@ def run_entries(root):
     path = root / "needs-you.md"
     if not path.exists():
         return []
-    parts = path.read_text().split("\n## ")[1:]
+    parts = path.read_text(encoding="utf-8").split("\n## ")[1:]
     return [part.rstrip("\n").splitlines() for part in parts if part.startswith("Run stopped ")]
 
 
@@ -1072,7 +1072,7 @@ def test_drafted_answers_reach_the_handoff_stack_and_the_drafts_file(conn, root)
         ["What have you built that you are most proud of?", "Why Globex?"]
     ]
     (path,) = drafts_files(root)
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     assert f"## #{pid} Globex" in text
     assert "Question: What have you built that you are most proud of?" in text
     assert "I built Example Ventures tools." in text
@@ -1099,7 +1099,7 @@ def test_a_dry_handoff_rehearsal_writes_the_drafts_file_but_hands_nothing_off(co
 
     assert summary["mode"] == "dry"
     assert rig.await_.stacks == []
-    assert "Because of the work." in drafts_files(root)[0].read_text()
+    assert "Because of the work." in drafts_files(root)[0].read_text(encoding="utf-8")
 
 
 def test_a_click_run_never_collects_drafts(conn, root):
@@ -1177,7 +1177,7 @@ def rig_company(conn, pid):
 
 
 def marker_json(root, pid):
-    return json.loads((root / "submitted" / f"{pid}.json").read_text())
+    return json.loads((root / "submitted" / f"{pid}.json").read_text(encoding="utf-8"))
 
 
 def test_a_stack_of_three_is_filled_first_then_handed_off_once_and_recorded_after(conn, root):
@@ -2212,10 +2212,10 @@ def test_arm_refuses_until_the_dry_quota_is_met(root):
         dry_entry(8, "error"), dry_entry(9, "submitted"), "junk",
     ]
     write_state(root, runs)
-    before = (root / "state.json").read_text()
+    before = (root / "state.json").read_text(encoding="utf-8")
     with pytest.raises(autoapply_module.ArmError, match="only 7 of 10 dry runs recorded"):
         autoapply_module.arm(root, approved="reviewed the digest", cfg=AutoApplyConfig())
-    assert (root / "state.json").read_text() == before
+    assert (root / "state.json").read_text(encoding="utf-8") == before
     assert autoapply_module.load_state(root)["armed_at"] is None
 
 
@@ -2504,7 +2504,7 @@ def test_the_launchd_plist_runs_make_autoapply_daily_without_spend_keys():
 
 
 def test_the_make_targets_run_the_cli_and_install_only_after_the_arm_check():
-    text = (REPO / "Makefile").read_text()
+    text = (REPO / "Makefile").read_text(encoding="utf-8")
     run_target = text.split("\nautoapply:\n", 1)[1]
     assert run_target.splitlines()[0].strip() == "uv run python -m jobhunt autoapply run"
     install = text.split("\nschedule-install-autoapply:\n", 1)[1]
@@ -2515,7 +2515,7 @@ def test_the_make_targets_run_the_cli_and_install_only_after_the_arm_check():
 
 
 def test_gitignore_keeps_the_autoapply_state_out_of_git():
-    assert "data/autoapply/" in (REPO / ".gitignore").read_text().splitlines()
+    assert "data/autoapply/" in (REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
 
 
 # --- readiness: postings the submit gate would refuse are skipped before any work -----------

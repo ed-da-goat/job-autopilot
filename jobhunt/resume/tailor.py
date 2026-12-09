@@ -131,7 +131,7 @@ def record_artifact(conn: sqlite3.Connection, posting_id: int, pdf_path: Path) -
     repo-relative where possible, matching `resume_variants.path`.
     """
     try:
-        stored = str(Path(pdf_path).resolve().relative_to(render_module.REPO_ROOT))
+        stored = Path(pdf_path).resolve().relative_to(render_module.REPO_ROOT).as_posix()
     except ValueError:
         stored = str(pdf_path)
     now = datetime.now(UTC).isoformat()

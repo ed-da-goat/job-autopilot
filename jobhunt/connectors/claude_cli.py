@@ -123,7 +123,13 @@ def _binary() -> str:
     env_bin = os.environ.get("JOBHUNT_CLAUDE_BIN")
     if env_bin:
         return env_bin
-    return shutil.which("claude") or str(Path.home() / ".local" / "bin" / "claude")
+    found = shutil.which("claude")  # honours PATHEXT on Windows (claude.exe, npm's claude.cmd)
+    if found:
+        return found
+    local = Path.home() / ".local" / "bin"
+    if os.name == "nt" and (local / "claude.exe").is_file():
+        return str(local / "claude.exe")
+    return str(local / "claude")
 
 
 def cli_found() -> bool:

@@ -337,7 +337,7 @@ def _calls_named(tree: ast.AST, names: set[str]) -> list[ast.Call]:
 
 
 def test_the_only_click_in_the_guard_module_follows_the_installed_check():
-    source = Path(submit_guard.__file__).read_text()
+    source = Path(submit_guard.__file__).read_text(encoding="utf-8")
     tree = ast.parse(source)
     clicks = _calls_named(tree, {"click", "dblclick", "check", "set_checked", "tap"})
     assert len(clicks) == 1 and clicks[0].func.attr == "click"

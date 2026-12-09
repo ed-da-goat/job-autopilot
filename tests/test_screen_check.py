@@ -601,11 +601,11 @@ def test_runs_as_a_module():
     """--help and a bad flag end before the DB or any model is touched."""
     ran = subprocess.run(
         [sys.executable, "-m", "jobhunt.screen_check", "--help"],
-        cwd=REPO, capture_output=True, text=True, timeout=120, check=False,
+        cwd=REPO, capture_output=True, text=True, encoding="utf-8", timeout=120, check=False,
     )
     assert ran.returncode == 0 and ran.stdout.startswith("usage: python -m jobhunt.screen_check")
     bad = subprocess.run(
         [sys.executable, "-m", "jobhunt.screen_check", "--limit", "0"],
-        cwd=REPO, capture_output=True, text=True, timeout=120, check=False,
+        cwd=REPO, capture_output=True, text=True, encoding="utf-8", timeout=120, check=False,
     )
     assert bad.returncode == 2 and "'0' is not a positive whole number" in bad.stderr
