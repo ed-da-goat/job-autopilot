@@ -149,7 +149,7 @@ def _child_env() -> dict[str, str]:
     return env
 
 
-def _argv(binary: str, model: str, system: str | None) -> list[str]:
+def _argv(binary: str, model: str, system: str | None, system_file: str | None = None) -> list[str]:
     argv = [
         binary,
         "-p",
@@ -171,7 +171,9 @@ def _argv(binary: str, model: str, system: str | None) -> list[str]:
         "--settings",
         '{"disableAllHooks":true}',
     ]
-    if system:
+    if system_file:
+        argv += ["--system-prompt-file", system_file]
+    elif system:
         argv += ["--system-prompt", system]
     return argv
 
@@ -261,7 +263,6 @@ def complete(
     del max_tokens  # signature parity with openrouter.complete
     if model not in ALLOWED_MODELS:
         raise ValueError(f"claude CLI backend only runs {' or '.join(ALLOWED_MODELS)}, got {model!r}")
-    argv = _argv(_binary(), model, system)
     init: dict | None = None
     result: dict | None = None
     timed_out = threading.Event()
@@ -269,6 +270,13 @@ def complete(
     with tempfile.TemporaryDirectory(prefix="jobhunt-claude-") as workdir, tempfile.TemporaryFile(
         mode="w+", encoding="utf-8"
     ) as errfile:
+        system_file = None
+        if system and ("\n" in system or "\r" in system):
+            # A multi-line argument is cut at the first newline by a Windows npm claude.cmd
+            # (cmd.exe ends the command line there), so a multi-line system prompt goes by file.
+            system_file = str(Path(workdir) / "system-prompt.txt")
+            Path(system_file).write_text(system, encoding="utf-8")
+        argv = _argv(_binary(), model, system, system_file)
         try:
             proc = subprocess.Popen(
                 argv,

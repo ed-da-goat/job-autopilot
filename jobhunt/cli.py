@@ -1657,6 +1657,51 @@ def resume_tailor_cmd(
         print(f"why:    {result['payload']['rationale']}")
 
 
+@resume_app.command("structure")
+def resume_structure_cmd(
+    file: str | None = typer.Option(None, "--file", help="Resume to read (default: your uploaded resume)."),
+    force: bool = typer.Option(False, "--force", help="Replace an existing master resume (a .bak is kept)."),
+) -> None:
+    """Turn your uploaded resume into the structured master with one AI call.
+
+    Every line is checked against your resume's own text; if anything is invented nothing is
+    saved. Needs an AI tool (see `jobhunt ai check`). Does not turn tailoring on."""
+    from jobhunt.resume import structure as structure_module
+
+    try:
+        result = structure_module.structure_resume(Path(file) if file else None, force=force)
+    except structure_module.StructureError as exc:
+        print(f"resume structure: {exc}")
+        raise typer.Exit(1) from None
+    if not result.ok:
+        print("resume structure: not saved. These lines are not in your resume:")
+        for line in result.problems:
+            print(f"  - {line}")
+        raise typer.Exit(1)
+    print(f"resume structure: saved {result.path} (every line matched your resume)")
+
+
+ai_app = typer.Typer(help="The optional AI add-on: which tool is used, and does it work.")
+app.add_typer(ai_app, name="ai")
+
+
+@ai_app.command("check")
+def ai_check_cmd() -> None:
+    """Show the AI backend and prove it works with one tiny prompt ("Reply with OK")."""
+    from jobhunt.connectors import ai as ai_module
+
+    backend = ai_module.effective_backend()
+    available, reason = ai_module.available()
+    print(f"backend:   {backend}")
+    print(f"available: {'yes' if available else 'no'} ({reason})")
+    if not available:
+        raise typer.Exit(1)
+    ok, message = ai_module.check()
+    print(f"test call: {'ok' if ok else 'FAILED'} ({message})")
+    if not ok:
+        raise typer.Exit(1)
+
+
 @app.command(name="gmail-auth")
 def gmail_auth() -> None:
     """One-time OAuth consent for the Gmail job-alert ingester (LinkedIn/Wellfound
