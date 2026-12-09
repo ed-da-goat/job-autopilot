@@ -22,6 +22,7 @@ from typing import Any
 
 from playwright.sync_api import sync_playwright
 
+from jobhunt import procutil
 from jobhunt.apply_assist.detect import application_url
 
 logger = logging.getLogger(__name__)
@@ -77,13 +78,7 @@ def _open_context_via_cdp(cdp_url: str) -> tuple[Any, Any, bool]:
 
 
 def _pid_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except OSError:
-        return True  # exists but not ours (EPERM etc.) — treat as alive
-    return True
+    return procutil.pid_alive(pid)
 
 
 def _cleanup_stale_singleton(profile_dir: Path) -> None:

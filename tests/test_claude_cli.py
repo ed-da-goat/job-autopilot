@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 import pytest
+from jobhunt import procutil
 from jobhunt.connectors import claude_cli, openrouter
 
 FAKE_CLAUDE = textwrap.dedent(
@@ -456,8 +457,7 @@ def test_timeout_kills_the_child_and_raises_runtime_error(fake_claude):
     assert time.monotonic() - started < 15
     assert "SECRET-PROMPT-TEXT" not in str(err.value)
     pid = _recorded(record)["pid"]
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+    assert not procutil.pid_alive(pid)
 
 
 def test_missing_binary_raises_runtime_error(monkeypatch, tmp_path):
