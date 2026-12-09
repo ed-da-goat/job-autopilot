@@ -621,14 +621,15 @@ def _candidate_pool(conn: sqlite3.Connection, cfg: AutoApplyConfig) -> list[_Can
 
 def _default_tailor(conn: sqlite3.Connection, posting_id: int) -> Any:
     from jobhunt import autotailor
-    from jobhunt.connectors import claude_cli
+    from jobhunt.connectors import ai
     from jobhunt.resume import docx_resume
 
-    if not claude_cli.cli_found():
+    usable, reason = ai.available()
+    if not usable:
         # A clean stop (a SpendGateError), not a per-posting failure that blocks it for days.
-        raise claude_cli.SubscriptionUnavailableError(
-            "AI tailoring is on but no AI tool is signed in; switch resume mode to base "
-            "([resume] mode in data/search-preferences.local.toml) or sign in"
+        raise ai.AIUnavailableError(
+            f"AI tailoring is on but the AI is not ready ({reason}); switch resume mode to base "
+            "([resume] mode in data/search-preferences.local.toml) or fix the [ai] settings"
         )
     # Checked before the first model call: without a converter every tailor attempt would
     # spend a call, fail at the PDF step and block the posting for days.

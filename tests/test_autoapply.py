@@ -3952,7 +3952,7 @@ def test_tailor_mode_without_the_cli_stops_once_and_blocks_nothing(
 
     assert summary["aborted"] is True
     assert summary["processed"] == []
-    assert "no AI tool is signed in" in summary["stop_reason"]
+    assert "the AI is not ready" in summary["stop_reason"]
     assert "switch resume mode to base" in needs_you_text(root)
     assert not (root / "blocked.json").exists()
 
@@ -3984,3 +3984,22 @@ def test_register_base_resume_satisfies_the_variant_gate(conn):
     row = conn.execute("SELECT * FROM resume_variants WHERE label = 'Base resume'").fetchone()
     assert row["path"] == "data/resume.pdf" and row["reviewed_at"]
     assert submitwatch._default_resume_variant(conn) == row["id"]
+
+
+def test_the_default_tailor_accepts_any_ready_ai_backend_not_only_claude(conn, monkeypatch):
+    """A student on codex (no claude CLI) gets past the AI check; AI off stops cleanly."""
+    from jobhunt import autotailor
+    from jobhunt.connectors import ai, claude_cli
+    from jobhunt.resume import docx_resume
+
+    monkeypatch.setattr(claude_cli, "cli_found", lambda: False)
+    monkeypatch.setattr(docx_resume, "require_pdf_converter", lambda: None)
+    monkeypatch.setattr(autotailor, "tailor_posting", lambda c, pid: ("tailored", pid))
+    monkeypatch.setattr(ai, "available", lambda cfg=None: (True, "the codex CLI is installed"))
+    assert autoapply_module._default_tailor(conn, 7) == ("tailored", 7)
+
+    monkeypatch.setattr(ai, "available", lambda cfg=None: (False, "AI is off"))
+    with pytest.raises(ai.AIUnavailableError) as err:
+        autoapply_module._default_tailor(conn, 7)
+    assert isinstance(err.value, SpendGateError)
+    assert "AI is off" in str(err.value)
