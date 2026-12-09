@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity, BriefcaseBusiness, CalendarDays, Check, ChevronRight, CircleAlert,
-  Command, HeartHandshake, LayoutDashboard, Search, Users, X,
+  Command, HeartHandshake, LayoutDashboard, Search, Settings, Users, X,
 } from "lucide-react";
 import { api, post } from "./api";
+import { Setup } from "./Setup";
 import { keyboardIntent, shouldIgnoreShortcut, type TriageAction } from "./keyboard";
 import { blockerPassReason } from "./pass-reason";
 import type { ApplySession, ConferenceAction, GhostCheckItem, Invariants, PostingDetail, Role, Sprint, SprintMember, Today } from "./types";
 
-type View = "Today" | "Pipeline" | "People" | "Interviews" | "Analytics";
+type View = "Today" | "Pipeline" | "People" | "Interviews" | "Analytics" | "Setup";
 const views: Array<[View, typeof LayoutDashboard]> = [
   ["Today", LayoutDashboard], ["Pipeline", BriefcaseBusiness], ["People", Users],
-  ["Interviews", CalendarDays], ["Analytics", Activity],
+  ["Interviews", CalendarDays], ["Analytics", Activity], ["Setup", Settings],
 ];
 
 function jsonList(value?: string): string[] {
@@ -37,6 +38,13 @@ export function App() {
   const [detailId, setDetailId] = useState<number | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [notice, setNotice] = useState("");
+
+  // First run: if setup is not finished, open Setup instead of Today.
+  useEffect(() => {
+    fetch("/api/setup").then((r) => (r.ok ? r.json() : null)).then((s) => {
+      if (s && s.complete === false) setView("Setup");
+    }).catch(() => {});
+  }, []);
 
   const refreshToday = useCallback(() => api<Today>("/api/today").then(setToday), []);
   useEffect(() => { refreshToday().catch((error) => setNotice(error.message)); }, [refreshToday]);
@@ -111,6 +119,7 @@ export function App() {
       {view === "People" && <PeopleView/>}
       {view === "Interviews" && <InterviewsView/>}
       {view === "Analytics" && <AnalyticsView/>}
+      {view === "Setup" && <Setup/>}
     </main>
     {detailId !== null && <DetailPanel postingId={detailId} close={() => setDetailId(null)} changed={refreshToday}/>} 
     {searchOpen && <SearchPalette close={() => setSearchOpen(false)} choose={(result) => { setSearchOpen(false); if (result.type === "posting") setDetailId(result.id); else setView("People"); }}/>} 
