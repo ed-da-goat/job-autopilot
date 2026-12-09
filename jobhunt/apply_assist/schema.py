@@ -46,6 +46,10 @@ class Resolution:
     # names, and fails the field when it names none. Empty everywhere else.
     option_rule: str = ""
     option_args: list[str] = field(default_factory=list)
+    # Where `value` came from (apply_assist/provenance.py): "stored", "standing", "resume",
+    # "derived" or "eeo_decline" when the student's own words or file stand behind it, "draft"
+    # for AI text, and "" when nothing is known. Click mode refuses to submit any other value.
+    source: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -65,6 +69,8 @@ class FillOutcome:
     # The react-select option text this fill committed with Tab ("" when no Tab
     # was pressed). Only fill.py's read-back check uses it.
     picked: str = ""
+    # Carried over from the Resolution that produced this fill (see Resolution.source).
+    source: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)

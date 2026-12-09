@@ -47,7 +47,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from jobhunt.apply_assist import cover_letter, solve, submit_guard
+from jobhunt.apply_assist import cover_letter, provenance, solve, submit_guard
 from jobhunt.apply_assist.detect import detect_ats
 from jobhunt.apply_assist.keys import CHECKBOX_TITLE_SEP, classify
 from jobhunt.apply_assist.mapper import MapperResult
@@ -1118,6 +1118,7 @@ def _apply_one(
             committed=committed,
             error=error,
             picked=picks[0] if picks else "",
+            source=res.source,
         )
 
     try:
@@ -2076,6 +2077,8 @@ def run_assist(
             )
             residual = [r for r in resolutions if r.action == "ask"]
 
+    resolutions = provenance.annotate(resolutions, answers, resume_path)
+    residual = [r for r in resolutions if r.action == "ask"]
     draft_resolutions = [r for r in resolutions if r.draft]
 
     if scan_only:
