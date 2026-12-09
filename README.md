@@ -59,6 +59,10 @@ Prerequisites:
 - For real applications only: Google Chrome (the apply browser) and LibreOffice (`brew install --cask libreoffice`; it turns the tailored resume into a PDF), and the Claude Code CLI (`claude`) signed in to a Claude subscription, which auto-apply uses to tailor each resume. `jobhunt doctor` checks all three.
 - macOS, only if you want launchd scheduling; the rest is plain Python
 
+## Install as a program
+
+You can also install a built wheel instead of cloning the repo (`uv build --wheel`, then `uv tool install <wheel>`). Run `make ui-build` before building so the web UI is included. An installed `jobhunt` keeps your files in one folder: `$JOBHUNT_HOME` if set, otherwise `~/JobAutopilot`. The templates ship inside the package; `jobhunt init` copies them there. Use `jobhunt ui` to open the web UI and `jobhunt demo` to try it on synthetic data; neither needs `make`. In a git checkout nothing changes: the checkout is the home folder.
+
 ## Make it yours
 
 1. **Run the setup wizard.**

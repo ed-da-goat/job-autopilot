@@ -154,7 +154,10 @@ def spa_home() -> FileResponse:
     if not SPA_INDEX.exists():
         raise HTTPException(
             status_code=503,
-            detail="React UI is not built. Run `make ui-build`, then reload.",
+            detail=(
+                "The web UI files are missing. In a source checkout run `make ui-build`, then reload; "
+                "if you installed the program, reinstall it from a release that includes the UI."
+            ),
         )
     if DEMO_MODE:
         # `make demo` only: stamp a fixed badge into the built SPA without rebuilding it.

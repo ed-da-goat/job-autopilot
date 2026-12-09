@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.scripts]
-jobhunt = "jobhunt.cli:app"
+jobhunt = "jobhunt.cli:main"
 
 [dependency-groups]
 dev = [
@@ -45,3 +45,18 @@ build-backend = "hatchling.build"
 # tree and is 145M of build input nobody wants in a wheel.
 packages = ["jobhunt"]
 exclude = ["web/frontend/node_modules", "web/frontend/dist"]
+# The built web UI is gitignored, so hatch skips it unless named here (run `make ui-build` first).
+artifacts = ["jobhunt/web/static/spa/**"]
+
+# Shipped read-only templates, copied into a user's home folder by `jobhunt init`.
+# Only templates and examples: never *.local.* files, databases, PROFILE.md or .env.
+[tool.hatch.build.targets.wheel.force-include]
+"PROFILE.example.md" = "jobhunt/_bundled/PROFILE.example.md"
+"data/answers.local.template.md" = "jobhunt/_bundled/data/answers.local.template.md"
+"data/facts.local.template.md" = "jobhunt/_bundled/data/facts.local.template.md"
+"data/search-preferences.template.toml" = "jobhunt/_bundled/data/search-preferences.template.toml"
+"data/sheets.local.template.toml" = "jobhunt/_bundled/data/sheets.local.template.toml"
+"data/seed_companies.md" = "jobhunt/_bundled/data/seed_companies.md"
+"data/rubric.local.example.json" = "jobhunt/_bundled/data/rubric.local.example.json"
+"data/conference_funding.example.md" = "jobhunt/_bundled/data/conference_funding.example.md"
+"examples" = "jobhunt/_bundled/examples"

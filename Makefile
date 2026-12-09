@@ -36,13 +36,12 @@ resweep:
 	uv run python resweep.py
 
 ui:
-	uv run uvicorn jobhunt.web.app:app --host 127.0.0.1 --port 8787
+	uv run jobhunt ui --no-open
 
 # One-command synthetic demo: no profile, network, LLM, or keys. Never touches data/jobhunt.db.
 demo:
 	@test -f jobhunt/web/static/spa/index.html || $(MAKE) ui-build
-	uv run python -m jobhunt demo --db data/demo.db --reset
-	JOBHUNT_DEMO=1 JOBHUNT_DB_PATH=data/demo.db uv run uvicorn jobhunt.web.app:app --host 127.0.0.1 --port 8787
+	uv run jobhunt demo --no-open
 
 ui-local:
 	JOBHUNT_LLM_BASE_URL=http://localhost:11434/v1 \

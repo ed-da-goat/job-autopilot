@@ -14,8 +14,9 @@ import re
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
+from jobhunt import paths
 
-DEFAULT_SEED_PATH = Path(__file__).resolve().parent.parent / "data" / "seed_companies.md"
+DEFAULT_SEED_PATH = paths.resource("data/seed_companies.md")
 
 _TABLE_ROW_RE = re.compile(r"^\|(.+)\|\s*$")
 _BULLET_RE = re.compile(r"^-\s+\*\*(?P<name>[^*]+)\*\*\s*(?:—|--|-)?\s*(?P<rest>.*)$")

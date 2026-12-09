@@ -25,12 +25,13 @@ from jobhunt.apply_assist.keys import SENSITIVE_KEYS
 from jobhunt.rubric import load_rubric
 from jobhunt.scoring import load_companies_by_name
 from jobhunt.shortlist import _why_you
+from jobhunt import paths
 
-DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-ANSWERS_TEMPLATE_PATH = DATA_DIR / "answers.local.template.md"
+DATA_DIR = paths.data_dir()
+ANSWERS_TEMPLATE_PATH = paths.resource("data/answers.local.template.md")
 ANSWERS_FILLED_PATH = DATA_DIR / "answers.local.md"
 APPLY_PACKS_DIR = DATA_DIR / "apply_packs"
-PROFILE_PATH = Path(__file__).resolve().parent.parent / "PROFILE.md"
+PROFILE_PATH = paths.home() / "PROFILE.md"
 
 RESUME_PATH = f"resume/{eligibility.resume_basename()}_2026_Founder_Engineer.pdf"
 """Fallback resume, used when a posting has no tailored render yet."""
@@ -388,7 +389,7 @@ def build_pack_sections(conn: sqlite3.Connection, posting_id: int) -> tuple[sqli
     per-section with Copy buttons). Raises ValueError if the posting
     doesn't exist."""
     posting_row = _fetch_posting(conn, posting_id)
-    profile_path = PROFILE_PATH if PROFILE_PATH.exists() else PROFILE_PATH.with_name("PROFILE.example.md")
+    profile_path = PROFILE_PATH if PROFILE_PATH.exists() else paths.resource("PROFILE.example.md")
     profile_text = profile_path.read_text(encoding="utf-8")
 
     cover_draft = _latest_draft(conn, posting_id, "cover")

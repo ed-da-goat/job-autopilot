@@ -10,9 +10,10 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 from pathlib import Path
+from jobhunt import paths
 
 DEFAULT_RUBRIC_PATH = Path(__file__).resolve().parent / "rubric.json"
-LOCAL_RUBRIC_PATH = Path(__file__).resolve().parent.parent / "data" / "rubric.local.json"
+LOCAL_RUBRIC_PATH = paths.data_dir() / "rubric.local.json"
 
 _COMPONENTS = ("degree_fit", "skill_match", "seniority_fit", "founder_leverage", "company_signal")
 _BONUSES = ("degree_language_bonus", "early_grad_bonus", "finance_hybrid_bonus")

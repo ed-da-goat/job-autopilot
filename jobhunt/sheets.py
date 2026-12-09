@@ -19,10 +19,11 @@ from pathlib import Path
 
 from jobhunt.finai import REPORT_KIND, city_tier
 from jobhunt.funnel import STAGES
+from jobhunt import paths
 
-DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+DATA_DIR = paths.data_dir()
 LOCAL_CONFIG_PATH = DATA_DIR / "sheets.local.toml"
-TEMPLATE_CONFIG_PATH = DATA_DIR / "sheets.local.template.toml"
+TEMPLATE_CONFIG_PATH = paths.resource("data/sheets.local.template.toml")
 
 DEFAULT_SHORTLIST_MIN_SCORE = 55
 DEFAULT_SHORTLIST_LIMIT = 200
