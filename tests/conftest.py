@@ -40,6 +40,12 @@ eligibility.user_preferences.cache_clear()
 rubric.LOCAL_RUBRIC_PATH = _NO_LOCAL_DIR / "rubric.local.json"
 
 
+# The same-origin guard (jobhunt/web/guard.py) only accepts this machine's own Host. Starlette's
+# TestClient sends "testserver", so the suite allows it; production never does.
+from jobhunt.web import guard as _web_guard  # noqa: E402
+
+_web_guard.TEST_HOSTS.add("testserver")
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
