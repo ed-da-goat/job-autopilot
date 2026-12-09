@@ -432,7 +432,7 @@ def test_pipeline_passes_board_limit_to_harvest_only(home, conn, monkeypatch):
         returncode = 0
 
     monkeypatch.setenv("JOBHUNT_FIND_JOBS_LIMIT_BOARDS", "3")
-    monkeypatch.setattr(setup_state.subprocess, "run", lambda cmd, **kw: commands.append(cmd[3:]) or Done())
+    monkeypatch.setattr(setup_state.subprocess, "run", lambda cmd, **kw: commands.append(cmd[4:]) or Done())
     assert setup_state._run_pipeline() == 0
     assert commands == [["seed"], ["harvest", "--limit-boards", "3"], ["score"]]
 
