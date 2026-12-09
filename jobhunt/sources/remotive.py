@@ -17,6 +17,7 @@ title, company_name, candidate_required_location, publication_date.
 
 from __future__ import annotations
 
+from jobhunt import fields
 from jobhunt.net import FetchError, polite_get
 
 API_URL = "https://remotive.com/api/remote-jobs"
@@ -41,9 +42,12 @@ def _normalize(job: dict) -> dict | None:
 
 
 def fetch() -> list[dict]:
-    resp = polite_get(API_URL, params={"category": CATEGORY})
+    category = fields.feed_remotive_category(CATEGORY)
+    if category is None:
+        return []  # the chosen field has no matching Remotive category
+    resp = polite_get(API_URL, params={"category": category})
     if resp.status_code != 200:
-        raise FetchError(f"remotive: category={CATEGORY!r} HTTP {resp.status_code}", resp.status_code)
+        raise FetchError(f"remotive: category={category!r} HTTP {resp.status_code}", resp.status_code)
     payload = resp.json()
     jobs = payload.get("jobs", []) if isinstance(payload, dict) else []
     if not isinstance(jobs, list):

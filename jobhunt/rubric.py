@@ -13,6 +13,8 @@ from pathlib import Path
 from jobhunt import paths
 
 DEFAULT_RUBRIC_PATH = Path(__file__).resolve().parent / "rubric.json"
+# Field-neutral weights, used instead of the shipped rubric when `field` is set in the preferences.
+GENERAL_RUBRIC_PATH = Path(__file__).resolve().parent / "rubric.general.json"
 LOCAL_RUBRIC_PATH = paths.data_dir() / "rubric.local.json"
 
 _COMPONENTS = ("degree_fit", "skill_match", "seniority_fit", "founder_leverage", "company_signal")
@@ -99,8 +101,47 @@ def _load(path: Path) -> dict:
     return rubric
 
 
+def _apply_preferences(rubric: dict, prefs, *, use_field: bool) -> dict:
+    """A copy of `rubric` shaped by the `field` and `seeking` preferences. Never mutates the
+    cached original. `use_field` is False for an operator's rubric.local.json, which replaces
+    the shipped rubric whole; `seeking` still applies to it (it is a hard filter, not a weight)."""
+    import copy
+
+    from jobhunt import eligibility, fields
+
+    out = copy.deepcopy(rubric)
+    kw = out["keywords"]
+    if use_field and prefs.field_id:
+        preset = fields.get(prefs.field_id)
+        kw["target_role_titles"] = list(dict.fromkeys((*preset.include_title_terms, *preset.target_roles)))
+        kw["skill_core"] = [[term] for term in preset.skill_terms]
+        kw["skill_secondary"] = []
+    if eligibility.seeks_internship(prefs):
+        kw["hard_filter_intern"] = []
+        top = out["components"]["seniority_fit"]
+        for tier in kw["seniority_tiers"]:
+            if tier["score"] == top:
+                tier["patterns"] = list(dict.fromkeys((*tier["patterns"], *fields.INTERN_TERMS)))
+                break
+        if eligibility.internship_only(prefs):
+            kw["require_intern_title"] = list(fields.INTERN_TERMS)
+    return out
+
+
 def load_rubric(path: Path | str | None = None) -> dict:
     """Load, validate and cache the rubric config. With no path: data/rubric.local.json if it
-    exists, else the shipped rubric. Cached per-path so tests that point at a fixture rubric
-    don't collide with the real one."""
-    return _load(Path(path) if path is not None else rubric_path())
+    exists, else the shipped rubric (the field-neutral rubric.general.json when `field` is set),
+    then shaped by the `field` and `seeking` preferences. Cached per-path so tests that point at
+    a fixture rubric don't collide with the real one; an explicit path is returned as loaded."""
+    if path is not None:
+        return _load(Path(path))
+    from jobhunt import eligibility
+
+    prefs = eligibility.load_preferences()
+    if LOCAL_RUBRIC_PATH.exists():
+        return _apply_preferences(_load(LOCAL_RUBRIC_PATH), prefs, use_field=False)
+    if prefs.field_id:
+        return _apply_preferences(_load(GENERAL_RUBRIC_PATH), prefs, use_field=True)
+    if prefs.seeking:
+        return _apply_preferences(_load(DEFAULT_RUBRIC_PATH), prefs, use_field=False)
+    return _load(DEFAULT_RUBRIC_PATH)

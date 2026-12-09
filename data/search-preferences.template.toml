@@ -20,6 +20,17 @@ target_start = "2026-12/2027-01"
 required_application_fields = ["full_name", "email", "phone", "work_authorization", "earliest_start"]
 sponsorship_status = "unknown"
 
+# Your field of study. Unset keeps the original software/new-grad search. When set, titles, skills,
+# job-feed queries and the starter company list come from that preset instead (target_roles above
+# is then ignored; set [lane] include_title_terms to override). One of: "software", "data",
+# "electrical", "mechanical", "industrial", "civil", "biomedical", "finance", "consulting",
+# "accounting", "marketing", "product". Run `jobhunt fields` to see what each one means.
+# field = "industrial"
+# What you are looking for: "internship", "new_grad", or both. Unset means full-time new-grad
+# roles only (internships and co-ops are dropped). ["internship"] alone drops everything that is
+# not an internship or co-op.
+# seeking = ["internship", "new_grad"]
+
 # Location tiers, best first (1 = a lane city). Matched as whole words, case-insensitive.
 
 [[city_tiers]]

@@ -37,6 +37,10 @@ def check_hard_filter(title: str, status: str | None, rubric: dict) -> tuple[boo
     reason = _check_intern_or_apprentice(title, rubric["keywords"])
     if reason:
         return True, reason
+    # `seeking = ["internship"]` alone: anything that is not an internship or co-op is out.
+    intern_terms = rubric["keywords"].get("require_intern_title")
+    if intern_terms and not any_keyword_match(title, intern_terms):
+        return True, "not_internship"
     return False, None
 
 

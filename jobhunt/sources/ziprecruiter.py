@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import os
 
+from jobhunt import fields
 from jobhunt.net import FetchError, polite_get
 from jobhunt.sources.adzuna import QUERIES
 
@@ -100,7 +101,7 @@ def fetch() -> list[dict]:
     postings: list[dict] = []
     skipped = 0
 
-    for query in QUERIES:
+    for query in fields.feed_search_queries(QUERIES):
         for page in range(1, MAX_PAGES + 1):
             jobs = _fetch_page(query, page, api_key)
             for job in jobs:

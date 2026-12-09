@@ -17,6 +17,16 @@ from pathlib import Path
 from jobhunt import paths
 
 DEFAULT_SEED_PATH = paths.resource("data/seed_companies.md")
+# Starter list for students outside software: used when `field` is set in the preferences.
+GENERAL_SEED_PATH = paths.resource("data/seed_companies.general.md")
+
+
+def default_seed_path() -> Path:
+    """The seed list `jobhunt seed` uses when no path is given: the general list when `field`
+    is set in the preferences, else the original one."""
+    from jobhunt import eligibility
+
+    return GENERAL_SEED_PATH if eligibility.load_preferences().field_id else DEFAULT_SEED_PATH
 
 _TABLE_ROW_RE = re.compile(r"^\|(.+)\|\s*$")
 _BULLET_RE = re.compile(r"^-\s+\*\*(?P<name>[^*]+)\*\*\s*(?:—|--|-)?\s*(?P<rest>.*)$")

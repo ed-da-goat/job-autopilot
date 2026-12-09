@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from jobhunt import eligibility, posting_guard, text_extract
+from jobhunt import eligibility, fields, posting_guard, text_extract
 from jobhunt.sources import workday
 
 REPORT_KIND = "match_report"
@@ -149,8 +149,18 @@ def _finance_company(description: str, category: str | None) -> bool:
     return len({m.group(0).lower().rstrip("s") for m in FINANCE_SIGNAL.finditer(description)}) >= 2
 
 
-def _title_blocked(title: str, blocked_terms: tuple[str, ...]) -> bool:
-    return any(eligibility._contains(title, t) for t in (*blocked_terms, *EXTRA_BLOCKED))
+def _title_blocked(
+    title: str, blocked_terms: tuple[str, ...], seeking: tuple[str, ...] = ()
+) -> bool:
+    """True when the title is dropped from the lane. Internship and co-op titles are dropped
+    unless `seeking` includes "internship"; with `seeking == ("internship",)` anything that is
+    not an internship or co-op is dropped as well."""
+    if any(eligibility._contains(title, t) for t in blocked_terms):
+        return True
+    is_intern = any(eligibility._contains(title, t) for t in eligibility.INTERN_TITLE_TERMS)
+    if "internship" not in seeking:
+        return any(eligibility._contains(title, t) for t in EXTRA_BLOCKED)
+    return seeking == ("internship",) and not is_intern
 
 
 _ROW_SQL = f"""SELECT p.id, p.company, p.title, p.location, p.url, p.posted_at, c.category,
@@ -222,7 +232,7 @@ def _finance_ai_candidates(
             continue
         title = r["title"] or ""
         tier = city_tier(r["location"])
-        if tier is None or tier > max_tier or _title_blocked(title, blocked):
+        if tier is None or tier > max_tier or _title_blocked(title, blocked, prefs.seeking):
             continue
         # Cheap title/location gates first.
         if not (FINANCE_TITLE.search(title) or TECH_CUSTOMER_TITLE.search(title)):
@@ -238,11 +248,16 @@ def _target_roles_candidates(
     conn: sqlite3.Connection, prefs: eligibility.SearchPreferences, limit: int, max_tier: int
 ) -> list[dict[str, Any]]:
     lane = prefs.lane
-    include_terms = list(lane.include_title_terms or prefs.target_roles)
+    preset = fields.get(prefs.field_id) if prefs.field_id else None
+    include_terms = list(
+        lane.include_title_terms
+        or (preset.include_title_terms if preset else prefs.target_roles)
+    )
     if not include_terms:
         return []  # no include terms and no target_roles: nothing can match
     include = _rx(include_terms)
-    exclude = _rx(list(lane.exclude_title_terms)) if lane.exclude_title_terms else None
+    exclude_terms = [*lane.exclude_title_terms, *(preset.exclude_title_terms if preset else ())]
+    exclude = _rx(exclude_terms) if exclude_terms else None
     jd_terms = _rx(list(lane.require_jd_terms)) if lane.require_jd_terms else None
     cap = lane.max_tier if lane.max_tier is not None else max_tier
     # Remote sorts after every configured city tier.
@@ -254,7 +269,7 @@ def _target_roles_candidates(
             continue
         title = r["title"] or ""
         if not include.search(title) or (exclude and exclude.search(title)) \
-                or _title_blocked(title, prefs.blocked_title_terms):
+                or _title_blocked(title, prefs.blocked_title_terms, prefs.seeking):
             continue
         tier = _target_tier(r["location"], prefs, remote_tier)
         if tier is None or tier > cap:

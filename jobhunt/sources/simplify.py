@@ -19,6 +19,9 @@ import re
 from jobhunt.net import FetchError, polite_get
 
 URL = "https://raw.githubusercontent.com/SimplifyJobs/New-Grad-Positions/dev/README.md"
+# Same table format (checked 2026-12). The repo name carries the season, so roll the year
+# forward each autumn; a 404 is reported as a warning and the new-grad list still loads.
+INTERN_URL = "https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/README.md"
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _BR_RE = re.compile(r"</?br\s*/?>", re.IGNORECASE)
@@ -202,11 +205,40 @@ def parse_simplify_markdown(text: str) -> tuple[list[dict], int]:
     return combined, html_skipped + md_skipped
 
 
+def _urls() -> list[str]:
+    """The READMEs to read. Unset `seeking` keeps the new-grad list only; "internship" adds the
+    Summer internships list (and drops the new-grad one when it is the only thing sought)."""
+    from jobhunt import eligibility
+
+    seeking = eligibility.load_preferences().seeking
+    if not seeking:
+        return [URL]
+    urls = []
+    if "new_grad" in seeking:
+        urls.append(URL)
+    if "internship" in seeking:
+        urls.append(INTERN_URL)
+    return urls
+
+
 def fetch() -> list[dict]:
-    resp = polite_get(URL)
-    if resp.status_code != 200:
-        raise FetchError(f"simplify: HTTP {resp.status_code}", resp.status_code)
-    postings, skipped = parse_simplify_markdown(resp.text)
-    if skipped:
-        print(f"WARNING: simplify: skipped {skipped} unparseable row(s)")
+    postings: list[dict] = []
+    seen: set[str] = set()
+    errors: list[FetchError] = []
+    for url in _urls():
+        resp = polite_get(url)
+        if resp.status_code != 200:
+            errors.append(FetchError(f"simplify: HTTP {resp.status_code} for {url}", resp.status_code))
+            continue
+        rows, skipped = parse_simplify_markdown(resp.text)
+        if skipped:
+            print(f"WARNING: simplify: skipped {skipped} unparseable row(s)")
+        for row in rows:
+            if row["source_posting_id"] not in seen:
+                seen.add(row["source_posting_id"])
+                postings.append(row)
+    if errors and not postings:
+        raise errors[0]
+    for err in errors:
+        print(f"WARNING: {err}")
     return postings

@@ -54,7 +54,9 @@ from jobhunt.web import queries as web_queries
 app = typer.Typer(help="job-hunt harvester CLI")
 
 
-SEED_PATH_OPTION = typer.Option(str(seed_module.DEFAULT_SEED_PATH), help="Path to seed_companies.md")
+SEED_PATH_OPTION = typer.Option(
+    None, help="Path to a seed list (default: the shipped one; the general one when `field` is set)"
+)
 SOURCE_OPTION = typer.Option(
     None, "--source", help=f"Limit to specific source(s): {', '.join(ALL_SOURCES)}. Repeatable."
 )
@@ -154,14 +156,25 @@ DEDUPE_DRY_RUN_OPTION = typer.Option(
 
 
 @app.command()
-def seed(path: str = SEED_PATH_OPTION) -> None:
-    """Import/refresh companies from data/seed_companies.md."""
+def seed(path: str | None = SEED_PATH_OPTION) -> None:
+    """Import/refresh companies from data/seed_companies.md (data/seed_companies.general.md when
+    `field` is set in the search preferences)."""
+    path = path or str(seed_module.default_seed_path())
     conn = db_module.connect()
     try:
         count = seed_module.seed_from_file(conn, path)
         print(f"Seeded/updated {count} companies from {path}")
     finally:
         conn.close()
+
+
+@app.command(name="fields")
+def fields_cmd() -> None:
+    """List the field presets you can set as `field` in the search preferences."""
+    from jobhunt import fields as fields_module
+
+    for field_id, label in fields_module.list_presets():
+        print(f"{field_id:<12} {label}")
 
 
 @app.command(name="seed-expand")
