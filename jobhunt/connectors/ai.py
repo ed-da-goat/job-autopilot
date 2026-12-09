@@ -7,8 +7,8 @@ already have in `[ai]` (data/search-preferences.local.toml):
 
 * claude            the claude CLI on a Claude subscription (connectors/claude_cli.py).
 * codex             `codex exec` on a ChatGPT login: read-only sandbox, no repo, final message only.
-* copilot           the GitHub Copilot CLI in non-interactive mode. UNVERIFIED: written from its
-                    documentation, covered by a mocked test only.
+* copilot           the GitHub Copilot CLI in non-interactive mode, write and shell tools denied.
+                    Flags from GitHub's docs; not yet run on a real install (mocked test only).
 * openai_compatible any OpenAI-style chat endpoint (`base_url`): a free Groq key, or Ollama on the
                     student's own computer. Free unless `price_in_per_m` / `price_out_per_m` are set;
                     a priced endpoint needs SPEND_OK=1 and obeys the daily and per-run dollar caps.
@@ -225,10 +225,12 @@ def codex_argv(binary: str, workdir: str, out_file: str, model: str = "") -> lis
 
 
 def copilot_argv(binary: str, model: str = "") -> list[str]:
-    # UNVERIFIED (copilot is not installed where this was written): `-p` is the documented
-    # non-interactive prompt flag and `-s` prints only the answer. The task itself arrives on
-    # stdin, so the one-line argument carries no newline.
-    argv = [binary, "-s", "-p", _COPILOT_INSTRUCTION]
+    # Flags checked against GitHub's CLI programmatic reference (2026-12-09): `-p` runs one
+    # prompt non-interactively, `-s` prints only the agent's answer, and with no permission
+    # flags any tool needing approval is denied; the explicit denials make that certain.
+    # Still unverified on a real install: piped stdin (the docs mention "a piped prompt" but
+    # give no example). The task arrives on stdin, so the one-line argument has no newline.
+    argv = [binary, "-s", "-p", _COPILOT_INSTRUCTION, "--deny-tool=write", "--deny-tool=shell"]
     if model:
         argv += ["--model", model]
     return argv

@@ -149,6 +149,8 @@ def test_copilot_argv_and_prompt_on_stdin_unverified_cli(tmp_path, monkeypatch):
     assert out == "copilot says hi"
     argv, kwargs = run.calls[0]
     assert argv[0] == binary and "-p" in argv and "-s" in argv
+    assert "--deny-tool=write" in argv and "--deny-tool=shell" in argv
+    assert not any(a.startswith(("--allow-all", "--yolo")) for a in argv)
     assert argv[argv.index("--model") + 1] == "m1"
     assert all("\n" not in part for part in argv)
     assert kwargs["input"] == PROMPT
