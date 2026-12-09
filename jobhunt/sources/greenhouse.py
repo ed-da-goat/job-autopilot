@@ -16,6 +16,10 @@ class BoardNotFound(Exception):
     """The slug returned 404 — bad/stale slug, not a crash."""
 
 
+# One request per board, each board on the same API host: this many boards in flight
+# lets the per-host limiter (one request start per second) stay saturated.
+PARALLEL_BOARDS = 6
+
 def fetch(slug: str, company: str | None = None) -> list[dict]:
     """Fetch and normalize postings for one Greenhouse board slug.
 

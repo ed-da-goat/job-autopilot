@@ -425,6 +425,18 @@ def test_pipeline_runs_seed_harvest_score_in_order(home, conn, monkeypatch):
     assert setup_state._read_job()["state"] == "done"
 
 
+def test_pipeline_passes_board_limit_to_harvest_only(home, conn, monkeypatch):
+    commands = []
+
+    class Done:
+        returncode = 0
+
+    monkeypatch.setenv("JOBHUNT_FIND_JOBS_LIMIT_BOARDS", "3")
+    monkeypatch.setattr(setup_state.subprocess, "run", lambda cmd, **kw: commands.append(cmd[3:]) or Done())
+    assert setup_state._run_pipeline() == 0
+    assert commands == [["seed"], ["harvest", "--limit-boards", "3"], ["score"]]
+
+
 def test_pipeline_stops_at_first_failed_step(home, monkeypatch):
     calls = []
 

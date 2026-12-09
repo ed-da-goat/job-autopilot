@@ -10,7 +10,9 @@ never causes its company's existing postings to be marked closed.
 from __future__ import annotations
 
 import logging
+import queue
 import sqlite3
+import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -163,14 +165,55 @@ def _iter_board_fetches(module, companies: list) -> Iterator[tuple[str, str, lis
             yield name, slug, postings, error
 
 
-def _run_board_source(conn: sqlite3.Connection, source_name: str, module, limit_boards: int | None) -> SourceStats:
+def _fetch_single(module) -> tuple[list[dict] | None, str | None]:
+    """Fetch a single-endpoint source. Returns (postings, None) or (None, error text);
+    never raises, so it is safe to run on a worker thread."""
+    try:
+        return module.fetch(), None
+    except FetchError as exc:
+        return None, str(exc)
+    except Exception as exc:
+        return None, f"unexpected: {exc}"
+
+
+def _in_background(produce) -> Iterator:
+    """Run the generator function `produce` on its own thread and yield what it yields, in
+    order. Network fetching for every source starts immediately, so sources on different
+    hosts overlap while the caller (which owns the SQLite connection) ingests one at a time.
+    Hosts stay polite because every request still goes through jobhunt.net's per-host limiter."""
+    done = object()
+    items: queue.Queue = queue.Queue()
+
+    def run() -> None:
+        try:
+            for item in produce():
+                items.put(item)
+        except BaseException as exc:  # surfaced on the consuming thread
+            items.put(exc)
+        finally:
+            items.put(done)
+
+    threading.Thread(target=run, daemon=True).start()
+
+    def drain() -> Iterator:
+        while (item := items.get()) is not done:
+            if isinstance(item, BaseException):
+                raise item
+            yield item
+
+    return drain()
+
+
+def _run_board_source(conn: sqlite3.Connection, source_name: str, module, limit_boards: int | None, fetches: Iterator | None = None) -> SourceStats:
     started_at = _now()
     stats = SourceStats(source=source_name)
     companies = _load_companies_by_platform(conn, source_name)
     if limit_boards is not None:
         companies = companies[:limit_boards]
+    if fetches is None:
+        fetches = _iter_board_fetches(module, companies)
 
-    for name, slug, postings, error in _iter_board_fetches(module, companies):
+    for name, slug, postings, error in fetches:
         stats.boards_attempted += 1
         if error is not None:
             stats.errors.append(error)
@@ -212,26 +255,17 @@ def _run_board_source(conn: sqlite3.Connection, source_name: str, module, limit_
     return stats
 
 
-def _run_single_source(conn: sqlite3.Connection, source_name: str, module) -> SourceStats:
+def _run_single_source(conn: sqlite3.Connection, source_name: str, module, fetched: Iterator | None = None) -> SourceStats:
     started_at = _now()
     stats = SourceStats(source=source_name, boards_attempted=1)
-    try:
-        postings = module.fetch()
-        stats.boards_ok = 1
-    except FetchError as exc:
-        stats.errors.append({"error": str(exc)})
+    postings, error = next(fetched) if fetched is not None else _fetch_single(module)
+    if error is not None:
+        stats.errors.append({"error": error})
         finished_at = _now()
-        _record_source_state(conn, source_name, success=False, at=finished_at, error=str(exc))
+        _record_source_state(conn, source_name, success=False, at=finished_at, error=error)
         record_sweep(conn, source_name, stats, started_at, finished_at)
         return stats
-    except Exception as exc:
-        stats.errors.append({"error": f"unexpected: {exc}"})
-        finished_at = _now()
-        _record_source_state(
-            conn, source_name, success=False, at=finished_at, error=f"unexpected: {exc}"
-        )
-        record_sweep(conn, source_name, stats, started_at, finished_at)
-        return stats
+    stats.boards_ok = 1
 
     seen_ids = ingest(conn, source_name, stats, postings, _now())
     if source_name in NON_SNAPSHOT_SOURCES:
@@ -260,9 +294,34 @@ def run_harvest(
     targets = sources or ALL_SOURCES
     results: dict[str, SourceStats] = {}
 
+    # Start every source's network fetching now. Sources live on different hosts, so they
+    # overlap; the per-host limiter in jobhunt.net still spaces requests to any one host.
+    # All SQLite writes stay on this thread, one source and one board at a time, in order.
+    board_fetches: dict[str, Iterator] = {}
     for source_name, module in BOARD_SOURCES.items():
         if source_name in targets:
-            results[source_name] = _run_board_source(conn, source_name, module, limit_boards)
+            companies = _load_companies_by_platform(conn, source_name)
+            if limit_boards is not None:
+                companies = companies[:limit_boards]
+            board_fetches[source_name] = _in_background(
+                lambda module=module, companies=companies: _iter_board_fetches(module, companies)
+            )
+
+    single_fetches: dict[str, Iterator] = {}
+    for source_name, module in SINGLE_SOURCES.items():
+        if source_name not in targets:
+            continue
+        if source_name == "adzuna" and not adzuna.is_configured():
+            continue
+        if source_name == "jooble" and not jooble.is_configured():
+            continue
+        single_fetches[source_name] = _in_background(lambda module=module: [_fetch_single(module)])
+
+    for source_name, module in BOARD_SOURCES.items():
+        if source_name in board_fetches:
+            results[source_name] = _run_board_source(
+                conn, source_name, module, limit_boards, board_fetches[source_name]
+            )
 
     for source_name, module in SINGLE_SOURCES.items():
         if source_name not in targets:
@@ -277,7 +336,9 @@ def run_harvest(
             # jooble postings or trip the source-health failure counter.
             print("NOTE: jooble: skipped (JOOBLE_API_KEY not set)")
             continue
-        results[source_name] = _run_single_source(conn, source_name, module)
+        results[source_name] = _run_single_source(
+            conn, source_name, module, single_fetches[source_name]
+        )
 
     print_sweep_report(results)
     return results

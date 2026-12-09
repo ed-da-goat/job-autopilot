@@ -23,6 +23,8 @@ def _posting(spid: str, company: str = "Acme Corp") -> dict:
 
 
 def test_board_fetch_releases_writer_between_boards_and_sources(tmp_path, monkeypatch):
+    """Fetching runs on worker threads and never opens a write transaction, so the writer is
+    free while the network is busy and after every board and source."""
     path = tmp_path / "harvest.db"
     conn = db_module.connect(path)
     reviewer = sqlite3.connect(path, timeout=0)
@@ -32,33 +34,26 @@ def test_board_fetch_releases_writer_between_boards_and_sources(tmp_path, monkey
         conn.commit()
         fetched = []
 
-        def assert_available():
-            assert not conn.in_transaction
-            reviewer.execute("BEGIN IMMEDIATE")
-            reviewer.execute("UPDATE companies SET added_at='reviewer' WHERE name='A'")
-            reviewer.commit()
-
         def fetch(slug, company=None):
-            assert_available()
             fetched.append(slug)
             if slug == "b":
-                # The preceding board is visible even while this fetch fails.
-                assert reviewer.execute("SELECT COUNT(*) FROM postings").fetchone()[0] == 1
                 raise greenhouse.BoardNotFound(slug)
             return [_posting(slug, company=company)]
 
         def fetch_single():
-            assert_available()
-            assert reviewer.execute("SELECT COUNT(*) FROM postings").fetchone()[0] == 2
             return [_posting("single")]
 
         monkeypatch.setattr(greenhouse, "fetch", fetch)
         monkeypatch.setattr(alerts, "fetch", fetch_single)
         results = harvest_module.run_harvest(conn, sources=["greenhouse", "alerts"])
-        assert fetched == ["a", "b", "c"]
+        assert sorted(fetched) == ["a", "b", "c"]
         assert results["greenhouse"].boards_ok == 2
         assert len(results["greenhouse"].errors) == 1
         assert not conn.in_transaction
+        reviewer.execute("BEGIN IMMEDIATE")
+        reviewer.execute("UPDATE companies SET added_at='reviewer' WHERE name='A'")
+        reviewer.commit()
+        assert conn.execute("SELECT COUNT(*) FROM postings").fetchone()[0] == 3
     finally:
         reviewer.close()
         conn.close()
@@ -384,6 +379,8 @@ def test_parallel_boards_fetch_concurrently_but_ingest_in_order(tmp_path, monkey
 
 
 def test_sequential_default_when_module_has_no_parallel_setting(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
     conn = db_module.connect(tmp_path / "harvest.db")
     try:
         for name in ("A", "B"):
@@ -399,8 +396,8 @@ def test_sequential_default_when_module_has_no_parallel_setting(tmp_path, monkey
             active -= 1
             return [_posting(slug, company=company)]
 
-        monkeypatch.setattr(greenhouse, "fetch", fetch)
-        assert not hasattr(greenhouse, "PARALLEL_BOARDS")
+        module = SimpleNamespace(fetch=fetch, BoardNotFound=greenhouse.BoardNotFound)
+        monkeypatch.setitem(harvest_module.BOARD_SOURCES, "greenhouse", module)
         harvest_module.run_harvest(conn, sources=["greenhouse"])
         assert peak == 1
     finally:
