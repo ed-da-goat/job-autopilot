@@ -111,3 +111,80 @@ jobs:
           if ! grep -q 'id="root"' page.html; then cat "$RUNNER_TEMP/demo.log"; echo "demo page did not load"; exit 1; fi
           echo "demo page served"
           test -z "$(ls -A . | grep -v -e page.html -e doctor.txt)" || { echo "wrote into the working folder"; ls -A; exit 1; }
+
+  wheel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: jobhunt/web/frontend/package-lock.json
+
+      - name: Build the web UI and the wheel
+        run: |
+          npm --prefix jobhunt/web/frontend ci
+          npm --prefix jobhunt/web/frontend run build
+          uv build --wheel --out-dir dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel
+          path: dist/*.whl
+
+  # The install line students paste. These jobs do not use setup-uv, so the scripts'
+  # own uv bootstrap runs; the check step is a fresh shell to prove the PATH change stuck.
+  install-line:
+    needs: wheel
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel
+          path: wheel
+
+      - name: Run the install line (Mac and Linux)
+        if: runner.os != 'Windows'
+        shell: sh
+        env:
+          JOBAUTOPILOT_NO_START: '1'
+        run: |
+          JOBAUTOPILOT_WHEEL="$(ls "$PWD"/wheel/*.whl)" sh install.sh
+
+      - name: Run the install line (Windows PowerShell 5.1)
+        if: runner.os == 'Windows'
+        shell: cmd
+        env:
+          JOBAUTOPILOT_NO_START: '1'
+        run: |
+          for %%f in (wheel\*.whl) do set "JOBAUTOPILOT_WHEEL=%CD%\%%f"
+          powershell -ExecutionPolicy ByPass -c "& ./install.ps1"
+
+      - name: Use it from a new shell (Mac and Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          # A login shell reads the profile that `uv tool update-shell` edited, like a new terminal.
+          bash -ilc 'jobhunt --help > /dev/null && bash "$GITHUB_WORKSPACE/scripts/ci_demo_check.sh"'
+
+      - name: Use it from a new shell (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          # Read the PATH Windows saved for the user, not the one this job started with.
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          jobhunt --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & "C:\Program Files\Git\bin\bash.exe" "$env:GITHUB_WORKSPACE/scripts/ci_demo_check.sh"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
