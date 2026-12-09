@@ -466,7 +466,7 @@ def finai_record(
 ) -> None:
     """Validate a match report and store it as a match_report artifact."""
     try:
-        data = json.loads(report.read_text())
+        data = json.loads(report.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         print(f"cannot read report: {exc}", file=sys.stderr)
         raise typer.Exit(code=1) from exc
@@ -1320,7 +1320,7 @@ APPLY_PROFILE_OVERWRITE_OPTION = typer.Option(
 def _parse_answers_file(path: Path) -> list[tuple[str, str]]:
     """Parse `key: value` lines from an answers file; skip blanks/#comments."""
     pairs: list[tuple[str, str]] = []
-    for raw_line in path.read_text().splitlines():
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#") or ":" not in line:
             continue

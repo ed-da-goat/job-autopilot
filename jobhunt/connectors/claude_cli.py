@@ -176,14 +176,28 @@ def _parse_line(line: str) -> dict | None:
     return event if isinstance(event, dict) else None
 
 
+# Own process group/session so _kill can take down the whole tree.
+_NEW_GROUP_KWARGS: dict = (
+    {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+)
+
+
 def _kill(proc: subprocess.Popen) -> None:
     """Kill the child and its process group (it runs in its own session).
     No-op once the child has been reaped, so a recycled pid is never signalled."""
     if proc.poll() is not None:
         return
     try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except OSError:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                capture_output=True,
+                check=True,
+                timeout=10,
+            )
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
         try:
             proc.kill()
         except OSError:
@@ -253,7 +267,7 @@ def complete(
                 encoding="utf-8",
                 cwd=workdir,
                 env=_child_env(),
-                start_new_session=True,
+                **_NEW_GROUP_KWARGS,
             )
         except OSError as exc:
             raise RuntimeError(f"claude CLI could not start: {exc.strerror or type(exc).__name__}") from None

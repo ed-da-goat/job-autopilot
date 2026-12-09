@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -22,7 +23,34 @@ from xml.sax.saxutils import unescape
 from jobhunt.resume.render import OUTPUT_DIR
 from jobhunt.resume.validate import scan_banned_phrases
 
-SOFFICE = shutil.which("soffice") or "/opt/homebrew/bin/soffice"
+def _soffice_candidates() -> list[str]:
+    if os.name == "nt":
+        return [
+            os.path.join(os.environ[var], "LibreOffice", "program", "soffice.exe")
+            for var in ("PROGRAMFILES", "PROGRAMFILES(X86)")
+            if os.environ.get(var)
+        ]
+    if sys.platform == "darwin":
+        return [
+            "/opt/homebrew/bin/soffice",
+            "/usr/local/bin/soffice",
+            "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+        ]
+    return ["/usr/bin/soffice"]
+
+
+def _find_soffice() -> str:
+    found = shutil.which("soffice")
+    if found:
+        return found
+    candidates = _soffice_candidates()
+    for cand in candidates:
+        if os.path.exists(cand):
+            return cand
+    return candidates[0] if candidates else "soffice"
+
+
+SOFFICE = _find_soffice()
 _F = '<w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi" w:cstheme="minorHAnsi"/>'
 _RIGHT = (
     '<w:tabs><w:tab w:val="clear" w:pos="1440"/><w:tab w:val="clear" w:pos="6480"/>'

@@ -18,7 +18,6 @@ Configuration (both optional; without a topic the tick prints instead of pushing
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import sqlite3
@@ -30,6 +29,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import requests
+from filelock import FileLock, Timeout
 
 from jobhunt.eligibility import assess_posting, load_preferences, upsert_assessment
 from jobhunt.harvest import run_harvest
@@ -57,17 +57,17 @@ class WatchTickActiveError(RuntimeError):
 
 @contextmanager
 def tick_lock(lock_path: Path = DEFAULT_LOCK_PATH) -> Iterator[None]:
-    """Non-blocking exclusive flock for one tick; released when the fd closes."""
+    """Non-blocking exclusive file lock for one tick; released when the handle closes."""
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR)
+    lock = FileLock(str(lock_path), timeout=0)
     try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise WatchTickActiveError("another watch tick is running") from exc
+        lock.acquire()
+    except Timeout as exc:
+        raise WatchTickActiveError("another watch tick is running") from exc
+    try:
         yield
     finally:
-        os.close(fd)
+        lock.release()
 
 
 def daily_in_flight(conn: sqlite3.Connection, now: datetime) -> bool:
@@ -109,7 +109,7 @@ class WatchResult:
 
 def _load_state(path: Path) -> dict:
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError):
         return {}
     return data if isinstance(data, dict) else {}
