@@ -92,4 +92,13 @@ describe("Setup", () => {
     expect(fetchMock.mock.calls.length).toBe(calls);
     expect(within(screen.getByRole("heading", { name: "Find jobs" }).closest("section")!).getByText("Done")).toBeInTheDocument();
   });
+
+  it("shows the finished numbers once, not again as a second line", async () => {
+    const message = "Found 36451 postings and 297 look like a fit.";
+    const done = { ...ready, steps: { ...ready.steps, jobs: true }, jobs: { ...base.jobs, state: "done" as const, message, found: 36451, matched: 297 } };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, done)));
+    render(<Setup/>);
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.queryByText(/Matched to you/)).toBeNull();
+  });
 });

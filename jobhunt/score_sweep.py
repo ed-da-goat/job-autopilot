@@ -17,7 +17,7 @@ BUCKET_SIZE = 10
 # SQLite write lock for the whole run (it held `make daily` from 08:00 to 16:45
 # on 2026-10-23); committing per batch releases it between batches. The upserts
 # are idempotent, so a sweep that dies mid-way just resumes on the next run.
-COMMIT_BATCH = 50
+COMMIT_BATCH = 500
 
 
 @dataclass

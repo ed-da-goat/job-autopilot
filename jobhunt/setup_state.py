@@ -581,9 +581,11 @@ def _run_pipeline() -> int:
     env = {**os.environ, "JOBHUNT_HOME": str(home)}
     for number, (step, doing) in enumerate(_STEPS, start=1):
         _write_job(stage=step, message=f"Step {number} of 3: {doing}.")
-        code = subprocess.run(
-            [sys.executable, "-u", "-m", "jobhunt", step], cwd=str(home), env=env
-        ).returncode
+        command = [sys.executable, "-u", "-m", "jobhunt", step]
+        limit = os.environ.get("JOBHUNT_FIND_JOBS_LIMIT_BOARDS", "").strip()
+        if step == "harvest" and limit.isdigit() and int(limit) > 0:
+            command += ["--limit-boards", limit]  # for CI: a small, fast search
+        code = subprocess.run(command, cwd=str(home), env=env).returncode
         if code != 0:
             _write_job(state="failed", finished_at=_now(), message=_FAIL_MESSAGES[step])
             return 1

@@ -383,11 +383,16 @@ def connect(db_path: Path | str = DEFAULT_DB_PATH) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path))
     conn.execute("PRAGMA busy_timeout=15000")
     conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")  # WAL + NORMAL stays crash-safe; skips a per-commit fsync
     conn.execute("PRAGMA foreign_keys=ON")
     conn.row_factory = sqlite3.Row
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if existing and path.resolve() == DEFAULT_DB_PATH.resolve() and version < SCHEMA_VERSION:
         _backup_before_migration(conn)
+    if version >= SCHEMA_VERSION:
+        # Already current: skip the CREATE IF NOT EXISTS script, which takes a write lock and
+        # would make every read wait behind a running harvest or score.
+        return conn
     init_schema(conn)
     _apply_migrations(conn, version)
     return conn

@@ -7,6 +7,8 @@ downstream in scoring.py works off plain lowercased text.
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 import html
 import json
 import re
@@ -70,10 +72,15 @@ def extract_text(posting_row: sqlite3.Row | dict) -> tuple[str, str, bool]:
     to empty description (has_description=False) on any parse hiccup rather
     than raising — a bad raw_json blob shouldn't crash a scoring sweep.
     """
-    title = posting_row["title"] or ""
-    source = posting_row["source"] or ""
-    raw_json = posting_row["raw_json"]
+    return _extract_text(
+        posting_row["title"] or "", posting_row["source"] or "", posting_row["raw_json"]
+    )
 
+
+@lru_cache(maxsize=8)
+def _extract_text(title: str, source: str, raw_json: str | None) -> tuple[str, str, bool]:
+    """Cached because scoring and the eligibility check both extract the same posting back to
+    back, and stripping the HTML twice was the biggest cost of a score sweep."""
     description = ""
     if raw_json:
         try:

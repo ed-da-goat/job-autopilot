@@ -306,7 +306,7 @@ function JobsStep({ state, onState }: { state: SetupState; onState: (s: SetupSta
     </div>
     {jobs.state !== "idle" && <div className="jobs-status" role="status" aria-live="polite">
       {jobs.message && <p>{jobs.message}</p>}
-      <p className="jobs-counts">Found {jobs.found} · Matched to you {jobs.matched}</p>
+      {!jobs.message.includes(String(jobs.found)) && <p className="jobs-counts">Found {jobs.found} · Matched to you {jobs.matched}</p>}
       {jobs.state === "failed" && <p className="error-text">The search stopped before it finished. You can try again.</p>}
     </div>}
   </StepCard>;
