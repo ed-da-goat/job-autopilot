@@ -31,20 +31,29 @@ def test_different_hosts_do_not_wait_on_each_other(monkeypatch):
 
 
 def test_concurrent_callers_to_one_host_never_share_a_slot(monkeypatch):
+    # A frozen clock makes this check the slots the limiter hands out, not how fast a busy
+    # machine schedules threads (wall-clock gaps flaked on shared CI runners).
     _reset(monkeypatch, 0.1)
-    stamps: list[float] = []
+    waits: list[float] = []
     lock = threading.Lock()
 
-    def hit():
-        net._throttle("https://one.example.com/")
+    def fake_sleep(seconds: float) -> None:
         with lock:
-            stamps.append(time.monotonic())
+            waits.append(round(seconds, 6))
 
-    threads = [threading.Thread(target=hit) for _ in range(5)]
+    class FrozenClock:
+        sleep = staticmethod(fake_sleep)
+
+        @staticmethod
+        def monotonic() -> float:
+            return 100.0
+
+    monkeypatch.setattr(net, "time", FrozenClock)
+
+    threads = [threading.Thread(target=net._throttle, args=("https://one.example.com/",)) for _ in range(5)]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
-    stamps.sort()
-    gaps = [b - a for a, b in zip(stamps, stamps[1:], strict=False)]
-    assert all(g >= 0.1 - 0.02 for g in gaps), gaps
+    # One caller goes at once; the other four each get their own later slot.
+    assert sorted(waits) == [0.1, 0.2, 0.3, 0.4], waits

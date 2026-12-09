@@ -1,27 +1,24 @@
 from __future__ import annotations
 
-import fcntl
-import os
-
 import pytest
+from filelock import FileLock, Timeout
 from jobhunt import applylock
 
 
-def test_flock_blocks_a_second_independent_fd(tmp_path):
-    """Raw OS-level check, independent of applylock's own wrapping: a lock
-    held on one fd must block a *different* fd opened on the same path.
-    Re-flocking the SAME fd is a no-op in the kernel and would falsely pass
-    even with no real mutex, so this opens two separate os.open() fds."""
-    lock_path = tmp_path / "apply.lock"
-    first_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR)
-    second_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR)
+def test_file_lock_blocks_a_second_independent_handle(tmp_path):
+    """Raw check of the lock library applylock uses (flock on POSIX, msvcrt on
+    Windows), independent of applylock's own wrapping: a lock held through one
+    FileLock must block a *different* FileLock on the same path. Re-acquiring the
+    same object is re-entrant and would falsely pass, so this uses two objects."""
+    lock_path = str(tmp_path / "apply.lock")
+    first = FileLock(lock_path, timeout=0)
+    second = FileLock(lock_path, timeout=0)
+    first.acquire()
     try:
-        fcntl.flock(first_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with pytest.raises(BlockingIOError):
-            fcntl.flock(second_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(Timeout):
+            second.acquire()
     finally:
-        os.close(first_fd)
-        os.close(second_fd)
+        first.release()
 
 
 def test_second_held_call_raises_domain_error(tmp_path):

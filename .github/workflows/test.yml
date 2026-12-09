@@ -47,3 +47,67 @@ jobs:
       - run: make ui-test
 
       - run: make ui-build
+
+  # The install a brother does: build the package, install it as a program, and run the
+  # demo from an empty folder with no checkout, no make and no Node on the path at run time.
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: jobhunt/web/frontend/package-lock.json
+
+      - name: Build the web UI and the package
+        run: |
+          npm --prefix jobhunt/web/frontend ci
+          npm --prefix jobhunt/web/frontend run build
+          uv build --wheel --out-dir dist
+
+      - name: Check the package contents
+        run: |
+          uv run --no-project python - <<'PY'
+          import glob, zipfile
+          names = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
+          for need in ("jobhunt/web/static/spa/index.html", "jobhunt/_bundled/data/search-preferences.template.toml"):
+              assert need in names, f"missing from the package: {need}"
+          bad = [n for n in names if n.endswith(".db") or n.endswith("PROFILE.md") or n.endswith(".env")
+                 or (".local." in n and ".template." not in n and ".example." not in n)]
+          assert not bad, f"personal files in the package: {bad}"
+          print(f"package ok: {len(names)} files")
+          PY
+
+      - name: Install it as a program
+        run: |
+          uv tool install "$(ls dist/*.whl)"
+          uv tool dir --bin >> "$GITHUB_PATH"
+
+      - name: Run it from an empty folder
+        run: |
+          export JOBHUNT_HOME="$RUNNER_TEMP/jobautopilot-home"
+          mkdir -p "$RUNNER_TEMP/empty" && cd "$RUNNER_TEMP/empty"
+          jobhunt --help > /dev/null
+          jobhunt doctor > doctor.txt 2>&1 || true
+          cat doctor.txt
+          if grep -q Traceback doctor.txt; then echo "doctor crashed"; exit 1; fi
+          jobhunt demo --no-open --port 8799 > "$RUNNER_TEMP/demo.log" 2>&1 &
+          for i in $(seq 1 90); do
+            if curl -sf http://127.0.0.1:8799/ -o page.html; then break; fi
+            sleep 2
+          done
+          if ! grep -q 'id="root"' page.html; then cat "$RUNNER_TEMP/demo.log"; echo "demo page did not load"; exit 1; fi
+          echo "demo page served"
+          test -z "$(ls -A . | grep -v -e page.html -e doctor.txt)" || { echo "wrote into the working folder"; ls -A; exit 1; }
