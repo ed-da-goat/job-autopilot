@@ -65,3 +65,8 @@ jobhunt/web/static/spa/
 
 # Personal conference-funding action queue (copy data/conference_funding.example.md)
 data/conference_funding.md
+
+# Browser setup (jobhunt/setup_state.py): the uploaded resume and the setup sidecar
+data/resume.pdf
+data/setup.local.json
+data/find_jobs.state.json

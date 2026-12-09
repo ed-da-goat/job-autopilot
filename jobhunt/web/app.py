@@ -15,7 +15,7 @@ import sqlite3
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -34,6 +34,7 @@ from jobhunt.rubric import load_rubric
 from jobhunt.scores_db import fetch_score_rows
 from jobhunt.scoring import load_companies_by_name
 from jobhunt.shortlist import _why_you, build_shortlist_rows
+from jobhunt.web import guard as guard_module
 from jobhunt.web import queries
 from jobhunt.web.api import create_api_router
 from jobhunt.web.render import score_badge_style, score_bar_style
@@ -57,6 +58,19 @@ SHORTLIST_TOP = 50
 PAGE_SIZE = 50
 
 app = FastAPI(title="job-hunt")
+
+
+@app.middleware("http")
+async def same_origin_guard(request: Request, call_next):
+    """Reject state-changing requests from other websites (see jobhunt/web/guard.py)."""
+    reason = guard_module.rejection(
+        request.method, request.headers.get("host"), request.headers.get("origin")
+    )
+    if reason:
+        return JSONResponse({"error": reason}, status_code=403)
+    return await call_next(request)
+
+
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 templates.env.globals["score_badge_style"] = score_badge_style

@@ -5,10 +5,13 @@ from __future__ import annotations
 import sqlite3
 from typing import Callable
 
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Any
+
+from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from jobhunt import applysession, conference, funnel, health, lifecycle, prep, report, spend, sprint, today
+from jobhunt import applysession, conference, funnel, health, lifecycle, prep, report, setup_state, spend, sprint, today
 from jobhunt.connectors import openrouter
 from jobhunt.web import queries
 
@@ -452,5 +455,38 @@ def create_api_router(get_conn: Callable) -> APIRouter:
             return applysession.start(**body.model_dump())
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from exc
+
+    # --- browser setup (jobhunt/setup_state.py); every route returns the full SetupState ---
+
+    def setup_call(action: Callable[[], dict]) -> Any:
+        try:
+            return action()
+        except setup_state.SetupInputError as exc:
+            return JSONResponse({"errors": exc.errors}, status_code=422)
+        except setup_state.SetupError as exc:
+            return JSONResponse({"error": exc.message}, status_code=exc.status)
+
+    @router.get("/setup")
+    def api_setup_state(conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+        return setup_state.get_state(conn)
+
+    @router.post("/setup/profile")
+    def api_setup_profile(payload: Any = Body(None), conn: sqlite3.Connection = Depends(get_conn)):
+        return setup_call(lambda: setup_state.save_profile(conn, payload))
+
+    @router.post("/setup/resume")
+    def api_setup_resume(file: UploadFile | None = File(None), conn: sqlite3.Connection = Depends(get_conn)):
+        if file is None:
+            return JSONResponse({"error": "Choose your resume file first."}, status_code=400)
+        data = file.file.read(setup_state.MAX_RESUME_BYTES + 1)  # never trust Content-Length
+        return setup_call(lambda: setup_state.save_resume(conn, file.filename or "", data))
+
+    @router.post("/setup/search")
+    def api_setup_search(payload: Any = Body(None), conn: sqlite3.Connection = Depends(get_conn)):
+        return setup_call(lambda: setup_state.save_search(conn, payload))
+
+    @router.post("/setup/find-jobs")
+    def api_setup_find_jobs(conn: sqlite3.Connection = Depends(get_conn)):
+        return setup_call(lambda: setup_state.start_find_jobs(conn))
 
     return router
