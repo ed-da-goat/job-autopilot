@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from jobhunt import autotailor, db
-from jobhunt.connectors import claude_cli
+from jobhunt.connectors import ai as ai_module
 from jobhunt.connectors.openrouter import SpendGateError
 
 _REPORT_NAME = re.compile(r"([0-9]+)\.report\.json")
@@ -141,7 +141,7 @@ def main(
         except sqlite3.Error as exc:
             say(f"stopped: cannot open the job-hunt database read-only ({type(exc).__name__})")
             return 0
-    backend = complete if complete is not None else claude_cli.complete
+    backend = complete if complete is not None else ai_module.call
     try:
         with _query_only(conn):
             tally = _check(conn, priors, backend, master, say)

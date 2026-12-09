@@ -3,7 +3,7 @@
 `tailor_posting(conn, posting_id)` scores the master resume against one posting,
 drops it or tailors the work-experience bullets, skim-tests and claim-audits the
 result, renders a one-page PDF through the resume .docx template, and records the
-match report. It runs on the Claude subscription through `claude_cli.complete`
+match report. It runs on the Claude subscription through `ai.call` (claude_cli.complete unless [ai] picks another tool)
 (never OpenRouter, whatever JOBHUNT_LLM_BACKEND says), so it spends no metered
 credits.
 
@@ -59,7 +59,7 @@ from pathlib import Path
 from typing import Any
 
 from jobhunt import eligibility, finai, funnel
-from jobhunt.connectors import claude_cli
+from jobhunt.connectors import ai as ai_module
 from jobhunt.connectors.openrouter import SpendGateError
 from jobhunt.resume import docx_resume
 from jobhunt.resume.render import REPO_ROOT
@@ -291,9 +291,9 @@ def tailor_posting(
     back as status "failed"; the only exception that propagates is SpendGateError.
 
     `complete` is the model backend (tests inject a fake); the default is always
-    `claude_cli.complete`, resolved at call time, never `openrouter.complete`.
+    `ai.call`, resolved at call time, never `openrouter.complete`.
     """
-    run = _Run(complete if complete is not None else claude_cli.complete)
+    run = _Run(complete if complete is not None else ai_module.call)
     pid = int(posting_id)
     try:
         result = _tailor(conn, pid, run)

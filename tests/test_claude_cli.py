@@ -543,3 +543,16 @@ def test_allowed_models_reach_the_cli(fake_claude, model):
     argv = _recorded(record)["argv"]
     assert argv[argv.index("--model") + 1] == model
     assert out["model"] == f"claude-cli:{model}"
+
+
+def test_multiline_system_prompt_goes_by_file_not_argv(fake_claude):
+    """A Windows npm claude.cmd cuts a multi-line argument at the first newline."""
+    fake_claude([INIT_OK, RESULT_OK])
+    system = "Line one.\nLine two."
+
+    claude_cli.complete("hello", system=system)
+
+    argv = _recorded(fake_claude.record)["argv"]
+    assert "--system-prompt" not in argv
+    assert "Line one." not in " ".join(argv)
+    assert "--system-prompt-file" in argv

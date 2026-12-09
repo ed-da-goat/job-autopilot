@@ -47,7 +47,7 @@ from pathlib import Path
 
 from jobhunt.apply_assist.jd_summary import summarize_posting
 from jobhunt.apply_assist.schema import FieldSpec
-from jobhunt.connectors import claude_cli as claude_cli_module
+from jobhunt.connectors import ai as ai_module
 from jobhunt.connectors.openrouter import SpendGateError
 from jobhunt.spend import RunBudget
 from jobhunt import paths
@@ -663,7 +663,7 @@ def draft_for_posting(
     )
     max_tokens = min(6000, 400 + 220 * len(to_query))
 
-    call = client or claude_cli_module.complete
+    call = client or ai_module.call
     rejected: list[str] = []
     try:
         response = call(prompt, model=DRAFT_MODEL, max_tokens=max_tokens, system=_SYSTEM_PROMPT)

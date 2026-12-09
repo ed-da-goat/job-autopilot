@@ -195,6 +195,7 @@ class SearchPreferences:
     lane: "LaneConfig" = field(default_factory=lambda: LaneConfig())
     autoapply: "AutoApplyLimits" = field(default_factory=lambda: AutoApplyLimits())
     resume: "ResumeConfig" = field(default_factory=lambda: ResumeConfig())
+    ai: "AIConfig" = field(default_factory=lambda: AIConfig())
     # Top-level `field` (a jobhunt.fields preset id) and `seeking`. Unset ("" and ()) keeps the
     # original software/new-grad behaviour. Named field_id because `field` is dataclasses.field.
     field_id: str = ""
@@ -310,6 +311,61 @@ def load_resume(raw: object) -> ResumeConfig:
     return ResumeConfig(mode=mode, base_pdf=base_pdf.strip())
 
 
+AI_BACKENDS = ("none", "claude", "codex", "copilot", "openai_compatible")
+
+
+@dataclass(frozen=True)
+class AIConfig:
+    """The [ai] table: which AI tool, if any, drafts and tailors for you.
+
+    `backend` is "" when unset (the claude CLI is used if it is installed, else no AI); "none"
+    turns AI off. The API key, when one is needed, lives in data/ai.local.env, never here.
+    `price_in_per_m` / `price_out_per_m` are US dollars per million tokens for a paid
+    openai_compatible endpoint; leave both 0 for a free or local one."""
+
+    backend: str = ""
+    model: str = ""
+    base_url: str = ""
+    price_in_per_m: float = 0.0
+    price_out_per_m: float = 0.0
+
+
+def _ai_text(raw: dict, key: str) -> str:
+    value = raw.get(key, "")
+    if not isinstance(value, str):
+        raise ValueError(f"[ai] {key} must be a string")
+    return value.strip()
+
+
+def _ai_price(raw: dict, key: str) -> float:
+    value = raw.get(key, 0)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        raise ValueError(f"[ai] {key} must be a number of dollars per million tokens, 0 or more")
+    return float(value)
+
+
+def load_ai(raw: object) -> AIConfig:
+    if raw is None:
+        return AIConfig()
+    if not isinstance(raw, dict):
+        raise ValueError("[ai] must be a table")
+    backend = _ai_text(raw, "backend").lower()
+    if backend and backend not in AI_BACKENDS:
+        raise ValueError(f"[ai] backend must be one of {', '.join(AI_BACKENDS)}")
+    base_url = _ai_text(raw, "base_url")
+    if base_url and not base_url.lower().startswith(("http://", "https://")):
+        raise ValueError("[ai] base_url must start with http:// or https://")
+    if backend == "openai_compatible" and not base_url:
+        raise ValueError("[ai] base_url is required when backend is openai_compatible")
+    return AIConfig(
+        backend=backend,
+        model=_ai_text(raw, "model"),
+        base_url=base_url,
+        price_in_per_m=_ai_price(raw, "price_in_per_m"),
+        price_out_per_m=_ai_price(raw, "price_out_per_m"),
+    )
+
+
 def resume_mode(prefs: "SearchPreferences | None" = None) -> str:
     """The effective resume mode: the [resume] mode when set, else "tailor" when the claude CLI
     is installed and "base" when it is not."""
@@ -416,6 +472,7 @@ def load_preferences(path: Path | None = None) -> SearchPreferences:
         lane=load_lane(data.get("lane")),
         autoapply=load_autoapply(data.get("autoapply")),
         resume=load_resume(data.get("resume")),
+        ai=load_ai(data.get("ai")),
         field_id=load_field(data.get("field")),
         seeking=load_seeking(data.get("seeking")),
     )

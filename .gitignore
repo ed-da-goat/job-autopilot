@@ -12,6 +12,7 @@ data/answers.local.md
 data/search-preferences.local.toml
 data/facts.local.md
 data/rubric.local.json
+data/ai.local.env
 
 # Personal documents — never committed
 # Anchored: a bare `resume/` also swallows the jobhunt/resume/ source package.
