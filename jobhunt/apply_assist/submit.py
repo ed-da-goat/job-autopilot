@@ -18,7 +18,8 @@ specs/2026-10-23-autoapply.md). Safety model, fail closed throughout:
   2026-10-27 amendment). Each tab's line in the handoff list and the notification
   says how many fields were drafted and their questions, and `write_drafts` puts
   every draft in the run's `drafts.md`. Click mode still blocks on any draft.
-- Click mode (`live=True, handoff=False`; UNUSED by the lane's default config)
+- Click mode (`live=True, handoff=False`; the lane uses it when `[autoapply] submit = "click"`
+  and it is armed, with `require_sources=True`, the honesty gate)
   writes `submitted/<id>.json` (status `clicking`) BEFORE the click,
   clicks exactly once, and never retries. Whatever happens afterwards the
   marker stays, so a posting that was clicked can never be clicked again. A
@@ -59,7 +60,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from jobhunt.apply_assist import submit_guard, submitwatch
+from jobhunt.apply_assist import provenance, submit_guard, submitwatch
 from jobhunt.apply_assist.detect import detect_ats
 from jobhunt.apply_assist.fill import UPLOAD_RECORD_KEY
 from jobhunt.apply_assist.schema import FieldSpec, TriageDigest
@@ -1015,7 +1016,24 @@ def _already_submitted(conn: sqlite3.Connection, posting_id: int, audit_root: Pa
     return blockers
 
 
-def _digest_blockers(digest: TriageDigest, handoff: bool = False) -> list[str]:
+def _honesty_blockers(digest: TriageDigest) -> list[str]:
+    """Click mode only: every value typed into the form must trace to something the student
+    gave (apply_assist/provenance.py). An AI draft, a lane constant or a value with no recorded
+    source blocks the click; the form is parked with the question it could not honestly answer."""
+    blockers: list[str] = []
+    for outcome in digest.filled:
+        if outcome.error or outcome.source in provenance.ALLOWED_SOURCES:
+            continue
+        blockers.append(
+            f'honesty gate: no answer from you stands behind "{_question_text(outcome.field)}" '
+            f"(source: {outcome.source or 'none recorded'}); answer it yourself"
+        )
+    return blockers
+
+
+def _digest_blockers(
+    digest: TriageDigest, handoff: bool = False, require_sources: bool = False
+) -> list[str]:
     """`handoff`: the candidate's own Submit click is the approval of any drafted answer, so a
     draft is not a blocker (a draft that failed to type still blocks through the
     required-field checks below). Click mode keeps the rule that nothing AI-drafted is
@@ -1039,6 +1057,8 @@ def _digest_blockers(digest: TriageDigest, handoff: bool = False) -> list[str]:
             blockers.append(
                 f"AI-drafted answer is never auto-submitted: {_field_name(res.field)}"
             )
+        if require_sources:
+            blockers += _honesty_blockers(digest)
     for err in digest.errors:
         blockers.append(f"fill error: {_clip(str(err), 200)}")
     for outcome in digest.filled:
@@ -1309,6 +1329,7 @@ def _evaluate_gate(
     ats: str,
     audit_root: Path,
     handoff: bool = False,
+    require_sources: bool = False,
 ) -> tuple[GateResult, Any | None, list[str]]:
     """Run every gate check. Returns the result; the locator that clicks the
     one submit button (None unless the whole gate passed); and the blockers
@@ -1323,7 +1344,7 @@ def _evaluate_gate(
         lambda: _already_submitted(conn, digest.posting_id, Path(audit_root)),
         crashes,
     )
-    blockers += _safely("the fill digest", lambda: _digest_blockers(digest, handoff), crashes)
+    blockers += _safely("the fill digest", lambda: _digest_blockers(digest, handoff, require_sources), crashes)
     blockers += _safely("the page URL", lambda: _url_blockers(page, ats), crashes)
     questions: list[dict] = []
     blockers += _safely(
@@ -1364,13 +1385,14 @@ def preflight(
     ats: str,
     audit_root: Path = DEFAULT_AUDIT_ROOT,
     handoff: bool = False,
+    require_sources: bool = False,
 ) -> GateResult:
     """Read-only gate: can this posting be submitted unattended? Never clicks,
     never writes. `audit_root` only locates the `submitted/` marker. `handoff`
     judges the form as a handoff to the candidate, where an AI draft is not a blocker."""
     gate, _button, _crashes = _evaluate_gate(
         page, conn, digest, resume_path=resume_path, ats=ats, audit_root=audit_root,
-        handoff=handoff,
+        handoff=handoff, require_sources=require_sources,
     )
     return gate
 
@@ -1935,10 +1957,13 @@ def submit_application(
     handoff_timeout_s: float = HANDOFF_TIMEOUT_S,
     handoff_label: str = "",
     handoff_defer: bool = False,
+    require_sources: bool = False,
 ) -> SubmitOutcome:
     """Gate the posting and, only when `live` and the gate passes, either hand the
     filled form to the candidate (`handoff`: never clicks) or click submit once and confirm it
-    (click mode; unused by the lane's default config).
+    (click mode). `require_sources` (click mode; the lane always sets it) adds the honesty
+    gate: any typed value without a source the student gave (apply_assist/provenance.py)
+    blocks the click.
 
     Always writes `<audit_root>/runs/YYYY-MM-DD/<id>/` with `pre_submit.png`,
     `fields.json` and `gate.json`. Statuses:
@@ -1965,7 +1990,7 @@ def submit_application(
     try:
         gate, button, crashes = _evaluate_gate(
             page, conn, digest, resume_path=resume_path, ats=ats, audit_root=audit_root,
-            handoff=handoff,
+            handoff=handoff, require_sources=require_sources,
         )
         _write_audit(
             page,

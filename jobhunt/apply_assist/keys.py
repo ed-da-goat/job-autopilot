@@ -1437,6 +1437,8 @@ def classify(field: FieldSpec, company: str | None = None) -> str | None:
     # (_splits_a_date), and location under a label about the job's place: a
     # field named "location" can carry "Desired work location", which the
     # label tier then reads (it never answers with `location`).
+    if _is_bare_name_label(field):
+        return "full_name"
     name_id = _name_id_text(field)
     for key, pattern in _KEY_PATTERNS:
         if key in YES_NO_KEYS:
@@ -1454,6 +1456,17 @@ def classify(field: FieldSpec, company: str | None = None) -> str | None:
             return None if key == "start_date" and _splits_a_date(field) else key
 
     return _classify_by_label(field, company)
+
+
+# Ashby's system name question is just "Name". Only the whole label counts, so "Company
+# name" or "Reference name" never reads as the applicant's own.
+_BARE_NAME_LABELS = frozenset({"name", "your name"})
+
+
+def _is_bare_name_label(field: FieldSpec) -> bool:
+    text = (field.label or "").lower()
+    plain = " ".join(_REQUIRED_MARKER_RE.sub(" ", text).split())
+    return _EDGE_PUNCTUATION_RE.sub("", plain) in _BARE_NAME_LABELS
 
 
 def _classify_by_label(field: FieldSpec, company: str | None) -> str | None:

@@ -4182,3 +4182,14 @@ def test_the_belvedere_sponsorship_type_follow_up_names_sponsorship_type():
     field = _field(BELVEDERE_SPONSORSHIP_TYPE)
     assert allowed_keys_for(field) == {"sponsorship_type"}
     assert classify(field) == "sponsorship_type"
+
+
+@pytest.mark.parametrize("label", ["Name", "Name *", "your name", "Name:"])
+def test_a_bare_name_label_is_the_full_name(label):
+    # Ashby's system field is just "Name".
+    assert classify(_field(label)) == "full_name"
+
+
+@pytest.mark.parametrize("label", ["Company name", "Reference name", "Name of your manager", "School name"])
+def test_a_label_that_only_contains_name_is_not_the_applicants_name(label):
+    assert classify(_field(label)) != "full_name"

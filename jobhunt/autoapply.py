@@ -95,6 +95,8 @@ POOL_FETCH_LIMIT = 10_000
 STATE_FILE = "state.json"
 BLOCKED_FILE = "blocked.json"
 NEEDS_YOU_FILE = "needs-you.md"
+LEDGER_FILE = "outcomes.jsonl"  # one line per posting outcome: what recent_outcomes reads
+NEEDS_YOU_LEDGER = "needs-you.jsonl"  # one line per needs-you entry, with the question text
 KILL_FILE = "KILL"
 MARKER_DIR = "submitted"
 
@@ -222,8 +224,11 @@ class AutoApplyConfig:
     max_tailors_per_run: int | None = None
     # True: the pipeline never clicks Submit. It fills, lifts the guard and hands a visible
     # browser to the candidate, who clicks Submit and clears any check (see the header). False is the
-    # old click-once path: UNUSED, kept in apply_assist/submit.py, and no CLI flag selects it.
-    handoff: bool = True
+    # click-once path: it follows `submit = "click"` in [autoapply] (default "handoff") and only
+    # ever clicks while the lane is armed; disarmed, it rehearses the click gate and clicks nothing.
+    handoff: bool = field(
+        default_factory=lambda: eligibility.user_preferences().autoapply.submit != "click"
+    )
     # Handoff only: minutes with no tab resolving (an idle timeout over the whole stack) before
     # every form still open is left `handed_off`.
     handoff_timeout_min: float = 60.0
@@ -834,6 +839,7 @@ class _Run:
         self.submitted_today: set[int] = set()
         self.blocked: dict[str, Any] = {}
         self.digest_path = self.root / f"{_local_day(self.started).isoformat()}.md"
+        self.audit_dirs: dict[int, Path] = {}  # posting id -> its runs/<day>/<id> folder
 
     @property
     def mode(self) -> str:
@@ -844,6 +850,12 @@ class _Run:
         state = load_state(self.root)
         self.armed = bool(state["armed_at"])
         self._digest_start()
+        if not self.cfg.handoff and not self.armed:
+            print(
+                'autoapply: [autoapply] submit = "click" but the lane is not armed: this run '
+                "stays dry and clicks nothing",
+                flush=True,
+            )
         if self.cfg.handoff and (self.root / KILL_FILE).exists():
             print(
                 "autoapply: KILL file present but ignored: this is a handoff run, which never "
@@ -1177,6 +1189,7 @@ class _Run:
             )
             drafted = _record_drafts(self.root, digest, cand.company) if self.cfg.handoff else []
             extra: dict[str, Any] = {}
+            extra_click: dict[str, Any] = {}
             if self.armed and self.cfg.handoff:
                 extra = {
                     "handoff": True,
@@ -1188,10 +1201,16 @@ class _Run:
                 # A dry rehearsal of the handoff lane: the gate judges it as the handoff it
                 # rehearses (drafts are not blockers), and nothing is clicked or handed off.
                 extra = {"handoff": True}
+            else:
+                # Click mode, armed or rehearsed dry: the honesty gate is always on, so only
+                # values the student gave (apply_assist/provenance.py) can ever be sent.
+                extra_click = {"require_sources": True}
             outcome = self.submit_fn(
                 page, self.conn, digest, resume_path=resume_pdf, ats=cand.ats,
-                live=self.armed, audit_root=self.root, **extra,
+                live=self.armed, audit_root=self.root, **extra, **extra_click,
             )
+            if getattr(outcome, "audit_dir", None):
+                self.audit_dirs[cand.posting_id] = Path(outcome.audit_dir)
             if extra and getattr(outcome, "status", "") == HANDOFF_PENDING:
                 keep_open = True
                 audit_dir = Path(getattr(outcome, "audit_dir", "") or "")
@@ -1351,6 +1370,14 @@ class _Run:
             f"| {cand.posting_id} | {_cell(cand.company)} | {_cell(cand.title)} | {cand.ats} "
             f"| {status} | {_cell(reason)} |\n",
         )
+        _append(
+            self.root / LEDGER_FILE,
+            json.dumps({
+                "posting_id": cand.posting_id, "company": cand.company, "title": cand.title,
+                "status": status, "reason": reason, "at": _stamp(_now()),
+                "audit_dir": str(self.audit_dirs.get(cand.posting_id, "")),
+            }) + "\n",
+        )
         tail = f": {reason}" if reason else ""
         print(
             f"autoapply: #{cand.posting_id} {cand.company} | {cand.title} [{cand.ats}] "
@@ -1454,6 +1481,15 @@ class _Run:
         # One line: an entry per heading, whatever the text. A blocker or an exception message can
         # carry page text with line breaks, and a line that starts with "## " would be a forged entry.
         reason = " ".join(str(reason).split())
+        _append(
+            self.root / NEEDS_YOU_LEDGER,
+            json.dumps({
+                "posting_id": cand.posting_id, "company": cand.company, "title": cand.title,
+                "url": detect_module.application_url(cand.url), "status": status,
+                "reason": reason, "question": _question_of(reason),
+                "at": _stamp(_now()),
+            }) + "\n",
+        )
         self._append_needs_you(
             f"## #{cand.posting_id} {cand.company} | {cand.title}\n"
             f"- Run: {local} ({self.mode})\n"
@@ -1539,7 +1575,7 @@ def _read_outcome(outcome: Any) -> tuple[str, str, list[str]]:
             return status, f"submitted; record incomplete: {joined}", blockers
         return status, f"confirmed ({ref})" if ref else "confirmed", blockers
     if status == "unconfirmed":
-        reason = "submit click sent, no success page seen"
+        reason = "no confirmation seen"
         return status, f"{reason}; {joined}" if joined else reason, blockers
     if status == "not_submitted":
         reason = "submit clicked, but a human check stood after the click; nothing was sent"
@@ -1554,23 +1590,159 @@ def _read_outcome(outcome: Any) -> tuple[str, str, list[str]]:
 
 # --- status / arm / disarm (the CLI is a thin wrapper over these) --------------------
 
+_QUOTED_QUESTION = re.compile(r'"([^"]{3,400})"')
+_FIELD_QUESTION = re.compile(r"(?:needs a human|was skipped|unanswered|answered)?:\s*(.+?)(?:\s+\(|$)")
+
+
+def _question_of(reason: str) -> str:
+    """The form question a needs-you reason is about ("" when it names none): the quoted text
+    of an honesty-gate blocker, else the field name after a required-field blocker's colon."""
+    for part in str(reason).split("; "):
+        low = part.lower()
+        if low.startswith("honesty gate"):
+            found = _QUOTED_QUESTION.search(part)
+            if found:
+                return found.group(1)
+        if low.startswith(("required field", "required question")):
+            found = _FIELD_QUESTION.search(part)
+            if found:
+                return found.group(1).strip()
+    return ""
+
+
+def _outcome_kind(status: str, reason: str) -> str:
+    """The contract's outcome word for a lane status: dry_run, submitted, handed_off, parked
+    (a question only the student can answer) or blocked (anything else that stopped it)."""
+    if status == "dry_run_ok":
+        return "dry_run"
+    if status in ("submitted", "handed_off"):
+        return status
+    if status == "blocked" and any(
+        _needs_human_field(part) or part.lower().startswith("honesty gate")
+        for part in reason.split("; ")
+    ):
+        return "parked"
+    return "blocked"
+
+
+def _read_lines(path: Path) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return rows
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def _relative_screenshot(root: Path, audit_dir: str) -> str:
+    """The post-submit (else pre-submit) picture of an attempt, relative to `root`; "" if none."""
+    if not audit_dir:
+        return ""
+    folder = Path(audit_dir)
+    for name in ("post_submit.png", "pre_submit.png"):
+        picture = folder / name
+        if picture.is_file():
+            try:
+                return picture.resolve().relative_to(Path(root).resolve()).as_posix()
+            except ValueError:
+                return ""
+    return ""
+
+
+def recent_outcomes(
+    conn: sqlite3.Connection | None = None, limit: int = 50, root: Path = DEFAULT_ROOT
+) -> list[dict[str, Any]]:
+    """Newest first: posting_id, company, title, outcome (dry_run | submitted | handed_off |
+    parked | blocked), reason, screenshot (path relative to the autoapply folder, "" if none),
+    at. Reads the run ledger; no browser, no network."""
+    rows = _read_lines(Path(root) / LEDGER_FILE)[-max(0, limit):]
+    out = []
+    for row in reversed(rows):
+        status = str(row.get("status") or "")
+        reason = str(row.get("reason") or "")
+        out.append({
+            "posting_id": row.get("posting_id"),
+            "company": row.get("company") or "",
+            "title": row.get("title") or "",
+            "outcome": _outcome_kind(status, reason),
+            "reason": reason,
+            "screenshot": _relative_screenshot(Path(root), str(row.get("audit_dir") or "")),
+            "at": row.get("at") or "",
+        })
+    return out
+
+
+def needs_you(
+    conn: sqlite3.Connection | None = None, root: Path = DEFAULT_ROOT
+) -> list[dict[str, Any]]:
+    """Postings waiting on the student: posting_id, company, title, url, reason, question.
+    The newest entry per posting; one the student has since applied to (the database says
+    submitted) is dropped."""
+    latest: dict[Any, dict[str, Any]] = {}
+    for row in _read_lines(Path(root) / NEEDS_YOU_LEDGER):
+        latest[row.get("posting_id")] = row
+    out = []
+    for pid, row in latest.items():
+        if conn is not None and isinstance(pid, int):
+            done = conn.execute(
+                "SELECT submitted_at FROM applications WHERE posting_id = ?", (pid,)
+            ).fetchone()
+            if done is not None and done["submitted_at"]:
+                continue
+        out.append({
+            "posting_id": pid, "company": row.get("company") or "", "title": row.get("title") or "",
+            "url": row.get("url") or "", "reason": row.get("reason") or "",
+            "question": row.get("question") or "",
+        })
+    return out
+
+
 
 def status_summary(
-    root: Path = DEFAULT_ROOT,
+    root: Path | sqlite3.Connection = DEFAULT_ROOT,
     *,
-    cfg: AutoApplyConfig = AutoApplyConfig(),
+    cfg: AutoApplyConfig | None = None,
     conn: sqlite3.Connection | None = None,
 ) -> dict[str, Any]:
-    """Mode and counters from the state files alone (no DB needed; `conn` only sharpens counts)."""
+    """Mode and counters from the state files alone (no DB needed; `conn` only sharpens counts).
+    `status_summary(conn)` is the browser UI's call: the connection first, the default root.
+    The answer carries the contract keys (approved_text, dry_runs_done, dry_runs_needed,
+    submit_mode, today_submitted, today_parked, caps) beside the CLI's own."""
+    if isinstance(root, sqlite3.Connection):
+        root, conn = DEFAULT_ROOT, root
     root = Path(root)
+    cfg = cfg or AutoApplyConfig()
     state = load_state(root)
     total, per_ats, _ = _dry_counts(state, conn)
     today = _local_day(_now())
     subs = _submissions(conn, root)
+    parked_today = sum(
+        1 for row in _read_lines(root / LEDGER_FILE)
+        if (at := _parse_ts(row.get("at"))) is not None and _local_day(at) == today
+        and _outcome_kind(str(row.get("status") or ""), str(row.get("reason") or "")) == "parked"
+    )
+    submitted_today = sum(1 for sub in subs.values() if sub.auto and _local_day(sub.at) == today)
     return {
         "armed": bool(state["armed_at"]),
         "armed_at": state["armed_at"],
         "armed_note": state["armed_note"],
+        "approved_text": state["armed_note"],
+        "dry_runs_done": total,
+        "dry_runs_needed": cfg.dry_run_quota,
+        "submit_mode": "handoff" if cfg.handoff else "click",
+        "today_submitted": submitted_today,
+        "today_parked": parked_today,
+        "caps": {
+            "daily": cfg.daily_cap, "per_company_30d": cfg.company_cap,
+            "max_daily": eligibility.AUTOAPPLY_MAX_CAP,
+        },
         "dry_runs": total,
         "dry_run_quota": cfg.dry_run_quota,
         "dry_run_per_ats": cfg.dry_run_per_ats,

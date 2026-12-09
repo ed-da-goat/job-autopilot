@@ -1029,7 +1029,7 @@ def test_a_dry_handoff_run_only_tells_the_gate_it_rehearses_a_handoff_and_a_clic
     click = Rig(conn, root, handoff=False)
     click.run(limit=1)
     assert click.submit.calls[0]["live"] is True
-    assert click.submit.calls[0]["extra"] == {}
+    assert click.submit.calls[0]["extra"] == {"require_sources": True}
 
 
 # --- essay and cover-letter drafting (handoff mode only) ---------------------------------
@@ -2042,7 +2042,7 @@ def test_an_unconfirmed_click_is_counted_reported_and_never_retried(conn, root):
     summary = rig.run()
 
     assert statuses(summary) == ["unconfirmed"]
-    assert reasons(summary) == {pid: "submit click sent, no success page seen"}
+    assert reasons(summary) == {pid: "no confirmation seen"}
     assert "A submit click went out but no success page was seen" in needs_you_text(root)
     assert autoapply_module.status_summary(root)["submitted_today"] == 1
     assert autoapply_module.load_blocked(root) == {}
@@ -3132,7 +3132,7 @@ NASTY_FLAT = "gate said no ## #99 Fake | entry see below"
 @pytest.mark.parametrize("live, step, marked, reason", [
     (False, ("submitted", [NASTY]), False, f"submitted; record incomplete: {NASTY_FLAT}"),
     (True, ("submitted", [NASTY]), False, f"submitted; record incomplete: {NASTY_FLAT}"),
-    (True, ("unconfirmed", [NASTY]), False, f"submit click sent, no success page seen; {NASTY_FLAT}"),
+    (True, ("unconfirmed", [NASTY]), False, f"no confirmation seen; {NASTY_FLAT}"),
     (True, ("blocked", [NASTY]), False, NASTY_FLAT),
     (True, RuntimeError(NASTY), True, f"RuntimeError: {NASTY_FLAT}"),
 ], ids=["click in a dry run", "record incomplete", "unconfirmed", "blocked", "raised after a click"])
