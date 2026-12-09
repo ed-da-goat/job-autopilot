@@ -546,6 +546,10 @@ def start_find_jobs(conn: sqlite3.Connection) -> dict:
     global _PROC
     if _refresh_job(conn).get("state") == "running":
         raise SetupError("A job search is already running. Give it a few minutes.", 409)
+    from jobhunt import autopilot_state
+
+    if autopilot_state.run_busy(conn):
+        raise SetupError("Autopilot is running. Wait for it to finish before searching.", 409)
     search = read_search()
     if not search["field"] or not search["seeking"]:
         raise SetupError("Choose your field and what you are looking for before searching.", 400)

@@ -8,10 +8,10 @@ from typing import Callable
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
-from jobhunt import applysession, conference, funnel, health, lifecycle, prep, report, setup_state, spend, sprint, today
+from jobhunt import applysession, autopilot_state, conference, funnel, health, lifecycle, prep, report, setup_state, spend, sprint, today
 from jobhunt.connectors import openrouter
 from jobhunt.web import queries
 
@@ -488,5 +488,51 @@ def create_api_router(get_conn: Callable) -> APIRouter:
     @router.post("/setup/find-jobs")
     def api_setup_find_jobs(conn: sqlite3.Connection = Depends(get_conn)):
         return setup_call(lambda: setup_state.start_find_jobs(conn))
+
+    # --- autopilot (jobhunt/autopilot_state.py); every route returns the full AutopilotState ---
+
+    def autopilot_call(action: Callable[[], dict]) -> Any:
+        try:
+            return action()
+        except setup_state.SetupInputError as exc:
+            return JSONResponse({"errors": exc.errors}, status_code=422)
+        except setup_state.SetupError as exc:
+            return JSONResponse({"error": exc.message}, status_code=exc.status)
+
+    @router.get("/autopilot")
+    def api_autopilot_state(conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+        return autopilot_state.get_state(conn)
+
+    @router.post("/autopilot/practice")
+    def api_autopilot_practice(conn: sqlite3.Connection = Depends(get_conn)):
+        return autopilot_call(lambda: autopilot_state.start_practice(conn))
+
+    @router.post("/autopilot/run")
+    def api_autopilot_run(conn: sqlite3.Connection = Depends(get_conn)):
+        return autopilot_call(lambda: autopilot_state.start_real(conn))
+
+    @router.post("/autopilot/arm")
+    def api_autopilot_arm(payload: Any = Body(None), conn: sqlite3.Connection = Depends(get_conn)):
+        body = payload if isinstance(payload, dict) else {}
+        return autopilot_call(lambda: autopilot_state.arm(conn, body.get("submit"), body.get("statement")))
+
+    @router.post("/autopilot/disarm")
+    def api_autopilot_disarm(conn: sqlite3.Connection = Depends(get_conn)):
+        return autopilot_call(lambda: autopilot_state.disarm(conn))
+
+    @router.post("/autopilot/caps")
+    def api_autopilot_caps(payload: Any = Body(None), conn: sqlite3.Connection = Depends(get_conn)):
+        return autopilot_call(lambda: autopilot_state.save_caps(conn, payload))
+
+    @router.post("/autopilot/schedule")
+    def api_autopilot_schedule(payload: Any = Body(None), conn: sqlite3.Connection = Depends(get_conn)):
+        return autopilot_call(lambda: autopilot_state.save_schedule(conn, payload))
+
+    @router.get("/autopilot/screenshot")
+    def api_autopilot_screenshot(path: str = ""):
+        target = autopilot_state.screenshot_file(path)
+        if target is None:
+            raise HTTPException(404, "Not found")
+        return FileResponse(target, media_type="image/png")
 
     return router

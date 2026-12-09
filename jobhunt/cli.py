@@ -563,6 +563,45 @@ autoapply_app = typer.Typer(
 app.add_typer(autoapply_app, name="autoapply")
 
 
+schedule_app = typer.Typer(
+    help="Run the apply lane every day at a set time. The computer must be on and awake then; Chrome opens in view."
+)
+app.add_typer(schedule_app, name="schedule")
+
+
+@schedule_app.command("on")
+def schedule_on(
+    time: str = typer.Option("19:00", "--time", help="Local time, 24-hour HH:MM."),
+) -> None:
+    """Turn the daily run on (replaces any earlier time)."""
+    from jobhunt import schedule as schedule_module
+
+    try:
+        schedule_module.install(time)
+    except schedule_module.ScheduleError as exc:
+        print(f"schedule on: {exc}", file=sys.stderr)
+        raise typer.Exit(code=1) from exc
+    print(f"daily run on at {time} ({schedule_module.how()}). Keep the computer on and awake.")
+
+
+@schedule_app.command("off")
+def schedule_off() -> None:
+    """Turn the daily run off."""
+    from jobhunt import schedule as schedule_module
+
+    schedule_module.remove()
+    print("daily run off")
+
+
+@schedule_app.command("status")
+def schedule_status() -> None:
+    """Say whether the daily run is installed."""
+    from jobhunt import schedule as schedule_module
+
+    info = schedule_module.status()
+    print(f"daily run: {'on' if info['installed'] else 'off'} ({info['how']})")
+
+
 @autoapply_app.command("run")
 def autoapply_run(
     limit: int | None = typer.Option(
