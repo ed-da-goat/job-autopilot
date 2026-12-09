@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 import shutil
 import sqlite3
 import tomllib
@@ -351,6 +352,7 @@ def test_doctor_warns_when_the_claude_cli_is_missing(root, monkeypatch, tmp_path
     assert found.status == "ok" and found.detail == str(fake)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the fake soffice is a #!/bin/sh script, which Windows cannot execute")
 def test_a_dangling_soffice_is_not_a_converter(tmp_path, monkeypatch):
     """A Homebrew cask whose app was deleted leaves a `soffice` that is on PATH and fails."""
     from jobhunt.resume import docx_resume

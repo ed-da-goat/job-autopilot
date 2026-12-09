@@ -14,12 +14,23 @@ def _reset(monkeypatch, interval: float) -> None:
 
 
 def test_same_host_requests_are_spaced_by_min_interval(monkeypatch):
+    # A frozen clock checks the spacing the limiter asks for, not the OS timer's
+    # resolution (Windows sleeps can return a few ms early).
     _reset(monkeypatch, 0.2)
-    t0 = time.monotonic()
+    waits: list[float] = []
+
+    class FrozenClock:
+        sleep = staticmethod(lambda seconds: waits.append(round(seconds, 6)))
+
+        @staticmethod
+        def monotonic() -> float:
+            return 100.0
+
+    monkeypatch.setattr(net, "time", FrozenClock)
     net._throttle("https://a.example.com/one")
     net._throttle("https://A.example.com/two")  # host match is case-insensitive
     net._throttle("https://a.example.com/three")
-    assert time.monotonic() - t0 >= 0.4 - 0.01
+    assert waits == [0.2, 0.4], waits
 
 
 def test_different_hosts_do_not_wait_on_each_other(monkeypatch):

@@ -317,7 +317,7 @@ def _write_json(path: Path, data: Any) -> None:
     """Temp file + rename, so a crash never leaves half a JSON file behind."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2) + "\n")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     os.replace(tmp, path)
 
 
@@ -548,7 +548,7 @@ def _hand_worked(conn: sqlite3.Connection, posting_id: int, now: datetime) -> bo
 
 def _needs_you_count(root: Path) -> int:
     try:
-        text = (Path(root) / NEEDS_YOU_FILE).read_text()
+        text = (Path(root) / NEEDS_YOU_FILE).read_text(encoding="utf-8")
     except OSError:
         return 0
     return sum(1 for line in text.splitlines() if line.startswith("## "))
@@ -1090,7 +1090,7 @@ class _Run:
             path = Path(getattr(result, "resume_pdf", None) or pdf)
             if path.is_file():
                 return path
-            return self._tailor_failed(cand, f"tailor reported success but {path} is missing")
+            return self._tailor_failed(cand, f"tailor reported success but {path.as_posix()} is missing")
         if status == "dropped":
             self._note(cand, "tailor_dropped", reason or "dropped by the match gate")
             return None

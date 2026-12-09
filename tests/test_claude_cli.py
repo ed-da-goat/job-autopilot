@@ -58,8 +58,15 @@ RESULT_OK = {
 def fake_claude(tmp_path, monkeypatch):
     """Install a fake `claude` binary; returns run(events, **scenario) -> record path."""
     binary = tmp_path / "fake-claude"
-    binary.write_text(FAKE_CLAUDE.format(python=sys.executable))
-    binary.chmod(0o755)
+    if os.name == "nt":
+        # Windows cannot exec a shebang script: a .cmd shim runs it with Python.
+        script = tmp_path / "fake-claude.py"
+        script.write_text(FAKE_CLAUDE.format(python=sys.executable), encoding="utf-8")
+        binary = tmp_path / "fake-claude.cmd"
+        binary.write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
+    else:
+        binary.write_text(FAKE_CLAUDE.format(python=sys.executable), encoding="utf-8")
+        binary.chmod(0o755)
     record = tmp_path / "record.json"
     monkeypatch.setenv("JOBHUNT_CLAUDE_BIN", str(binary))
 
@@ -74,7 +81,7 @@ def fake_claude(tmp_path, monkeypatch):
 
 
 def _recorded(record: Path) -> dict:
-    return json.loads(record.read_text())
+    return json.loads(record.read_text(encoding="utf-8"))
 
 
 def test_complete_happy_path_shape_and_zero_cost(fake_claude):

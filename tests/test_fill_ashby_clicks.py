@@ -873,7 +873,7 @@ def test_run_assist_turns_a_check_into_a_question_outside_autoapply(page, make_p
 
 
 def _fill_tree() -> ast.Module:
-    return ast.parse(Path(fill.__file__).read_text())
+    return ast.parse(Path(fill.__file__).read_text(encoding="utf-8"))
 
 
 def _calls_to(tree: ast.AST, name: str) -> list[tuple[str, ast.Call]]:

@@ -117,7 +117,7 @@ def test_chrome_renders_the_example_resume_to_one_page(tmp_path):
     assert pdf.read_bytes().startswith(b"%PDF")
     assert docx_resume.pdf_page_count(pdf) == 1
     if shutil.which("pdftotext"):
-        text = subprocess.run(["pdftotext", str(pdf), "-"], capture_output=True, text=True, check=True).stdout
+        text = subprocess.run(["pdftotext", str(pdf), "-"], capture_output=True, text=True, encoding="utf-8", check=True).stdout
         assert "ALEX RIVERA" in text and "Operations Analyst" in text
 
 

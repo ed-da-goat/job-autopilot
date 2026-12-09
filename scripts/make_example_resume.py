@@ -118,6 +118,7 @@ def build(out: Path = OUT, master_path: Path = MASTER) -> Path:
         for name, text in parts.items():
             info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))  # fixed: byte-stable output
             info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3  # ZipInfo records the host OS (0 on Windows): pin it, or the bytes differ
             z.writestr(info, text.encode("utf-8"))
     return out
 

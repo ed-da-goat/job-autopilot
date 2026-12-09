@@ -183,7 +183,7 @@ def main() -> None:
         lines.append("")
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("\n".join(lines) + "\n")
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"wrote {out}; enabled={enabled} min_years={years_pick}")
 
 

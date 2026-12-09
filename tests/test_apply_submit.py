@@ -342,7 +342,7 @@ class FakePage:
         self.click_timeouts.append(timeout)
         self.clicked_selectors.append(selector)
         if self.marker.exists():
-            self.marker_at_click = json.loads(self.marker.read_text())
+            self.marker_at_click = json.loads(self.marker.read_text(encoding="utf-8"))
         if self.confirm:
             self.url = CONFIRM_URLS[self.ats]
             self.text = CONFIRM_TEXT[self.ats]
@@ -426,7 +426,7 @@ class Rig:
         ).fetchone()
 
     def marker_json(self) -> dict:
-        return json.loads(self.marker.read_text())
+        return json.loads(self.marker.read_text(encoding="utf-8"))
 
 
 @pytest.fixture
@@ -1392,12 +1392,12 @@ def test_dry_run_writes_the_audit_files(rig):
         "pre_submit.png",
     ]
     assert rig.page.screenshots == ["pre_submit.png"]
-    assert json.loads((rig.audit_dir / "fields.json").read_text()) == {
+    assert json.loads((rig.audit_dir / "fields.json").read_text(encoding="utf-8")) == {
         "First Name *": "Alex",
         "Email *": "ed@example.com",
         "Resume/CV *": str(rig.resume),
     }
-    gate = json.loads((rig.audit_dir / "gate.json").read_text())
+    gate = json.loads((rig.audit_dir / "gate.json").read_text(encoding="utf-8"))
     assert gate["ok"] is True
     assert gate["blockers"] == []
     assert gate["ats"] == "greenhouse"
@@ -1417,7 +1417,7 @@ def test_dry_run_audit_lists_the_required_questions_by_label_never_by_value(rig)
     outcome = rig.submit(live=False)
 
     assert outcome.status == "dry_run_ok"
-    raw = (rig.audit_dir / "gate.json").read_text()
+    raw = (rig.audit_dir / "gate.json").read_text(encoding="utf-8")
     assert json.loads(raw)["required_questions"] == [
         {"label": "Name *", "state": "answered", "kinds": ["text"]},
         {"label": "Salary *", "state": "answered", "kinds": ["text"]},
@@ -1432,7 +1432,7 @@ def test_a_blocked_audit_names_the_unanswered_question(rig):
     outcome = rig.submit(live=False)
 
     assert outcome.status == "blocked"
-    gate = json.loads((rig.audit_dir / "gate.json").read_text())
+    gate = json.loads((rig.audit_dir / "gate.json").read_text(encoding="utf-8"))
     assert gate["ok"] is False
     assert gate["blockers"] == ["required question is unanswered: Earliest start date *"]
     assert gate["required_questions"] == [
@@ -1450,7 +1450,7 @@ def test_dry_run_with_a_failing_gate_is_blocked_and_still_audited(rig):
     assert _has(outcome.blockers, "hCaptcha")
     assert rig.page.clicks == 0
     assert not rig.marker.exists()
-    gate = json.loads((rig.audit_dir / "gate.json").read_text())
+    gate = json.loads((rig.audit_dir / "gate.json").read_text(encoding="utf-8"))
     assert gate["ok"] is False
     assert _has(gate["blockers"], "hCaptcha")
     assert (rig.audit_dir / "pre_submit.png").exists()
@@ -1482,15 +1482,15 @@ def test_live_blocked_never_clicks_and_writes_no_new_marker(
 ):
     r = Rig(tmp_path, conn, **rig_kwargs)
     mutate(r)
-    marker_before = r.marker.read_text() if r.marker.exists() else None
+    marker_before = r.marker.read_text(encoding="utf-8") if r.marker.exists() else None
 
     outcome = r.submit(live=True)
 
     assert outcome.status == "blocked", outcome.blockers
     assert _has(outcome.blockers, fragment), outcome.blockers
     assert r.page.clicks == 0
-    assert (r.marker.read_text() if r.marker.exists() else None) == marker_before
-    gate = json.loads((r.audit_dir / "gate.json").read_text())
+    assert (r.marker.read_text(encoding="utf-8") if r.marker.exists() else None) == marker_before
+    gate = json.loads((r.audit_dir / "gate.json").read_text(encoding="utf-8"))
     assert gate["ok"] is False and gate["live"] is True
 
 
@@ -2021,7 +2021,7 @@ def test_await_handoffs_resolves_a_stack_one_notification_and_an_idle_timeout(
     assert "page closed before any confirmation page was seen" in out[2].blockers[0]
     assert out[3].blockers[0].startswith("no confirmation page seen within ")
     assert out[3].blockers[0].endswith(" min of the last activity")
-    marker = lambda pid: json.loads(submit.marker_path(root, pid).read_text())  # noqa: E731
+    marker = lambda pid: json.loads(submit.marker_path(root, pid).read_text(encoding="utf-8"))  # noqa: E731
     assert marker(1)["status"] == "confirmed"
     assert marker(2)["status"] == "handed_off" and "page closed" in marker(2)["reason"]
     assert marker(3)["status"] == "handed_off" and "last activity" in marker(3)["reason"]
@@ -2074,7 +2074,7 @@ def test_await_handoffs_never_raises_and_marks_everything_unresolved_handed_off(
     assert {o.status for o in out.values()} == {"handed_off"}
     for pid in (1, 2, 3):
         assert "RuntimeError: browser exploded" in out[pid].blockers[0]
-        data = json.loads(submit.marker_path(root, pid).read_text())
+        data = json.loads(submit.marker_path(root, pid).read_text(encoding="utf-8"))
         assert data["status"] == "handed_off"
         assert "browser exploded" in data["reason"]
 
@@ -2242,7 +2242,7 @@ def test_write_drafts_records_posting_company_question_and_answer_in_the_run_dir
     path = submit.write_drafts(rig.audit_root, rig.digest, "Acme Corp")
 
     assert path == rig.audit_root / "runs" / date.today().isoformat() / "drafts.md"
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     assert f"## #{rig.pid} Acme Corp (" in text
     assert "Question: Why Acme?\nStatus: typed into the form\n\nBecause of the work." in text
     assert "Question: Cover letter\nStatus: NOT typed into the form\n\nA letter." in text
@@ -2258,7 +2258,7 @@ def test_write_drafts_appends_for_each_posting_and_writes_nothing_without_drafts
     second = submit.write_drafts(rig.audit_root, rig.digest, "Globex")
 
     assert first == second
-    text = first.read_text()
+    text = first.read_text(encoding="utf-8")
     assert text.index(f"## #{rig.pid} Acme") < text.index("## #4242 Globex")
 
 
@@ -2353,7 +2353,7 @@ def test_notify_runs_osascript_and_never_raises(monkeypatch):
 
 def test_live_existing_unconfirmed_marker_blocks_without_clicking(rig):
     _write_marker(rig)
-    before = rig.marker.read_text()
+    before = rig.marker.read_text(encoding="utf-8")
 
     outcome = rig.submit(live=True)
 
@@ -2361,7 +2361,7 @@ def test_live_existing_unconfirmed_marker_blocks_without_clicking(rig):
     assert _has(outcome.blockers, "already attempted")
     assert _has(outcome.blockers, "unconfirmed")
     assert rig.page.clicks == 0
-    assert rig.marker.read_text() == before
+    assert rig.marker.read_text(encoding="utf-8") == before
 
 
 def test_live_after_a_confirmed_submit_a_second_run_never_clicks(rig):
@@ -2541,10 +2541,10 @@ def test_marker_create_is_atomic_and_exclusive(tmp_path):
 
     submit._create_marker(marker, {"posting_id": 7, "status": "clicking"})
 
-    assert json.loads(marker.read_text()) == {"posting_id": 7, "status": "clicking"}
+    assert json.loads(marker.read_text(encoding="utf-8")) == {"posting_id": 7, "status": "clicking"}
     with pytest.raises(FileExistsError):
         submit._create_marker(marker, {"posting_id": 7, "status": "other"})
-    assert json.loads(marker.read_text())["status"] == "clicking"
+    assert json.loads(marker.read_text(encoding="utf-8"))["status"] == "clicking"
     assert [p.name for p in marker.parent.iterdir()] == ["7.json"]  # no tmp leftovers
 
 
@@ -2555,7 +2555,7 @@ def test_marker_update_merges_and_leaves_no_temp_file(tmp_path):
     error = submit._update_marker(marker, status="confirmed", confirmation_ref="autoapply:7")
 
     assert error is None
-    data = json.loads(marker.read_text())
+    data = json.loads(marker.read_text(encoding="utf-8"))
     assert data["status"] == "confirmed"
     assert data["confirmation_ref"] == "autoapply:7"
     assert data["posting_id"] == 7
@@ -2657,7 +2657,7 @@ def test_what_the_guard_stopped_blocks_a_dry_run(rig, guard):
     assert outcome.blockers == [STOPPED]
     assert rig.page.clicks == 0
     assert not rig.marker.exists()
-    gate = json.loads((rig.audit_dir / "gate.json").read_text())
+    gate = json.loads((rig.audit_dir / "gate.json").read_text(encoding="utf-8"))
     assert gate["ok"] is False
     assert gate["blockers"] == [STOPPED]
     assert gate["live"] is False
@@ -2783,7 +2783,7 @@ def test_a_lift_that_raises_means_no_click_no_marker_and_an_error(rig, guard):
     assert not rig.marker.parent.exists()
     assert rig.application() is None or rig.application()["submitted_at"] is None
     # The audit was written before the lift, so the run still leaves its evidence.
-    assert json.loads((rig.audit_dir / "gate.json").read_text())["ok"] is True
+    assert json.loads((rig.audit_dir / "gate.json").read_text(encoding="utf-8"))["ok"] is True
     assert (rig.audit_dir / "pre_submit.png").exists()
 
 
@@ -2911,6 +2911,7 @@ def _probe_dom(*children) -> dict:
         input=json.dumps({"snapshot_js": submit._SNAPSHOT_JS, "dom": _node("body", children=children)}),
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=30,
         check=False,
     )
@@ -4349,7 +4350,7 @@ def test_real_browser_ashby_page_gates_the_posting_end_to_end(tmp_path, conn, pr
     assert dry.status == "dry_run_ok"
     assert dry.blockers == []
     assert rig.page.clicks == 0
-    raw = (rig.audit_dir / "gate.json").read_text()
+    raw = (rig.audit_dir / "gate.json").read_text(encoding="utf-8")
     audited = json.loads(raw)["required_questions"]
     assert [(q["label"], q["state"]) for q in audited] == [(label, "answered") for label in ASHBY_BASE]
     assert "Zq-private-city-91" not in raw  # labels only, never what was typed
@@ -4690,7 +4691,7 @@ def test_real_browser_greenhouse_country_and_phone_gate_the_posting_end_to_end(t
 
     assert dry.status == "dry_run_ok"
     assert dry.blockers == []
-    audited = json.loads((rig.audit_dir / "gate.json").read_text())["required_questions"]
+    audited = json.loads((rig.audit_dir / "gate.json").read_text(encoding="utf-8"))["required_questions"]
     assert [(q["label"], q["state"]) for q in audited] == [(GH_COUNTRY, "answered"), (GH_PHONE, "answered")]
 
 
@@ -4897,7 +4898,7 @@ def test_real_browser_lever_page_gates_the_posting_end_to_end(tmp_path, conn, pr
     # One ticked language box clears the group: Python and Rust are not flagged.
     assert dry.status == "dry_run_ok"
     assert dry.blockers == []
-    audited = json.loads((rig.audit_dir / "gate.json").read_text())["required_questions"]
+    audited = json.loads((rig.audit_dir / "gate.json").read_text(encoding="utf-8"))["required_questions"]
     assert [(q["label"], q["state"]) for q in audited] == [(label, "answered") for label in LEVER_BASE]
 
 

@@ -35,7 +35,7 @@ def test_scrub_rewrites_crashed_exit_type(tmp_path: Path) -> None:
 
     _scrub_crash_restore(tmp_path)
 
-    result = json.loads(prefs_path.read_text())
+    result = json.loads(prefs_path.read_text(encoding="utf-8"))
     assert result["profile"]["exit_type"] == "Normal"
     assert result["profile"]["exited_cleanly"] is True
     assert result["profile"]["name"] == "Person 1"
@@ -54,11 +54,11 @@ def test_scrub_leaves_clean_profile_alone(tmp_path: Path) -> None:
         }
     }
     prefs_path.write_text(json.dumps(prefs_data))
-    before = prefs_path.read_text()
+    before = prefs_path.read_text(encoding="utf-8")
 
     _scrub_crash_restore(tmp_path)
 
-    after = prefs_path.read_text()
+    after = prefs_path.read_text(encoding="utf-8")
     assert after == before
     assert not (tmp_path / "Default" / "Sessions").exists()
 
@@ -71,4 +71,4 @@ def test_scrub_survives_corrupt_preferences(tmp_path: Path) -> None:
 
     _scrub_crash_restore(tmp_path)  # must not raise
 
-    assert prefs_path.read_text() == "{not json"
+    assert prefs_path.read_text(encoding="utf-8") == "{not json"

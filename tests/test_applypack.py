@@ -422,6 +422,7 @@ def test_apply_packs_dir_is_gitignored():
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert result.returncode == 0, result.stderr
 
@@ -432,5 +433,6 @@ def test_answers_local_md_is_gitignored():
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert result.returncode == 0, result.stderr

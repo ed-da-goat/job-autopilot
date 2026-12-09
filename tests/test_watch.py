@@ -42,7 +42,7 @@ def test_first_tick_baselines_without_replaying_history(tmp_path):
     )
     assert result.new_postings == 0
     assert pusher.calls == []
-    assert json.loads((tmp_path / "s.json").read_text())["last_tick"] == now.isoformat()
+    assert json.loads((tmp_path / "s.json").read_text(encoding="utf-8"))["last_tick"] == now.isoformat()
 
 
 def test_second_tick_scores_and_pushes_only_new_once(tmp_path):
@@ -64,7 +64,7 @@ def test_second_tick_scores_and_pushes_only_new_once(tmp_path):
     assert len(pusher.calls) == 2
     assert pusher.calls[0][0].startswith("Acme: ")
     assert conn.execute("SELECT COUNT(*) FROM scores WHERE posting_id=?", (pid,)).fetchone()[0] == 1
-    assert str(pid) in json.loads(state.read_text())["notified"]
+    assert str(pid) in json.loads(state.read_text(encoding="utf-8"))["notified"]
 
     # a third tick with an overlapping window must not re-push the same ids
     pusher2 = _Pusher()

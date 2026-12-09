@@ -31,8 +31,8 @@ def test_digest_empty_state(client):
 def test_digest_renders_latest(client):
     http, digest_dir = client
     digest_dir.mkdir(parents=True, exist_ok=True)
-    (digest_dir / "2026-07-16.md").write_text("# Job Hunt Digest — 2026-07-16\n\nold\n")
-    (digest_dir / "2026-07-17.md").write_text("# Job Hunt Digest — 2026-07-17\n\nnewest\n")
+    (digest_dir / "2026-07-16.md").write_text("# Job Hunt Digest — 2026-07-16\n\nold\n", encoding="utf-8")
+    (digest_dir / "2026-07-17.md").write_text("# Job Hunt Digest — 2026-07-17\n\nnewest\n", encoding="utf-8")
 
     resp = http.get("/digest")
     assert resp.status_code == 200
@@ -44,7 +44,7 @@ def test_digest_renders_latest(client):
 def test_digest_by_date(client):
     http, digest_dir = client
     digest_dir.mkdir(parents=True, exist_ok=True)
-    (digest_dir / "2026-07-16.md").write_text("# Job Hunt Digest — 2026-07-16\n\nold content\n")
+    (digest_dir / "2026-07-16.md").write_text("# Job Hunt Digest — 2026-07-16\n\nold content\n", encoding="utf-8")
 
     resp = http.get("/digest/2026-07-16")
     assert resp.status_code == 200
