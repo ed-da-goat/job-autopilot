@@ -352,8 +352,11 @@ def test_a_dangling_soffice_is_not_a_converter(tmp_path, monkeypatch):
     broken.chmod(0o755)
     monkeypatch.setattr(docx_resume.shutil, "which", lambda name: str(broken))
     monkeypatch.setattr(docx_resume, "WORD_APP", tmp_path / "no-word.app")
+    from jobhunt.resume import chrome_pdf
+
+    monkeypatch.setattr(chrome_pdf, "chrome_available", lambda: False)
     assert docx_resume.pdf_converter() is None
-    with pytest.raises(docx_resume.PdfConverterMissing, match="install LibreOffice"):
+    with pytest.raises(docx_resume.PdfConverterMissing, match="install Google Chrome"):
         docx_resume.require_pdf_converter()
     broken.write_text("#!/bin/sh\necho LibreOffice 26.2\n")
     assert docx_resume.pdf_converter() == "libreoffice"
