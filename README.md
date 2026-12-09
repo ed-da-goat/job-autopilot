@@ -61,7 +61,23 @@ Prerequisites:
 
 ## Install as a program
 
-You can also install a built wheel instead of cloning the repo (`uv build --wheel`, then `uv tool install <wheel>`). Run `make ui-build` before building so the web UI is included. An installed `jobhunt` keeps your files in one folder: `$JOBHUNT_HOME` if set, otherwise `~/JobAutopilot`. The templates ship inside the package; `jobhunt init` copies them there. Use `jobhunt ui` to open the web UI and `jobhunt demo` to try it on synthetic data; neither needs `make`. In a git checkout nothing changes: the checkout is the home folder.
+Paste one line into a terminal. It installs everything it needs, puts the `jobhunt` command on your PATH and opens the app.
+
+Mac (Terminal):
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/ed-da-goat/job-autopilot/main/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/ed-da-goat/job-autopilot/main/install.ps1 | iex"
+```
+
+Until the first release is published these lines need `JOBAUTOPILOT_WHEEL` set to a built wheel (a file path or a URL). Update later with `jobhunt update`; on Windows it prints the line to paste again.
+
+An installed `jobhunt` keeps your files in one folder: `$JOBHUNT_HOME` if set, otherwise `~/JobAutopilot`. The templates ship inside the package; `jobhunt init` copies them there. Use `jobhunt ui` to open the web UI and `jobhunt demo` to try it on synthetic data; neither needs `make`. In a git checkout nothing changes: the checkout is the home folder. To build a wheel yourself: `make ui-build`, then `uv build --wheel`, then `uv tool install <wheel>`.
 
 ## Make it yours
 

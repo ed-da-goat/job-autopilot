@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import time
 from datetime import UTC, datetime, timedelta
@@ -260,6 +261,27 @@ def ui(
 ) -> None:
     """Serve the web UI over your job database and open it in the browser."""
     _serve(port, host, not no_open)
+
+
+@app.command()
+def update() -> None:
+    """Install the newest release of Job Autopilot."""
+    from jobhunt import release
+
+    if sys.platform == "win32":
+        # A running jobhunt.exe cannot replace itself, so hand over the line to paste instead.
+        typer.echo("To update, paste this line into PowerShell:\n\n  " + release.WINDOWS_UPDATE_LINE)
+        return
+    try:
+        wheel = release.latest_wheel_url()
+    except RuntimeError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    code = subprocess.call(["uv", "tool", "install", "--force", "--python", "3.12", wheel])
+    if code != 0:
+        typer.echo("The update did not finish. Try the install line from the README again.", err=True)
+        raise typer.Exit(1)
+    typer.echo("Updated.")
 
 
 @app.command()
