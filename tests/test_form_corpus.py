@@ -233,7 +233,7 @@ def _multipart_fields(body: bytes, content_type: str) -> dict[str, str]:
     return fields
 
 
-def run_case(browser, case: dict, tmp_path: Path) -> dict:
+def run_case(browser, case: dict, tmp_path: Path, answers: dict | None = None) -> dict:
     print(f"[corpus] start {case['name']}", flush=True)
     resume = tmp_path / "Taylor_Morgan_Resume.pdf"
     resume.write_bytes(b"%PDF-1.4\n% fixture resume\n" + b"0" * 2000)
@@ -251,7 +251,7 @@ def run_case(browser, case: dict, tmp_path: Path) -> dict:
         submit_guard.install(page)
         page.goto(page_url, wait_until="domcontentloaded")
         digest = fill.run_assist(
-            page, 1, page_url, dict(oracle.PROFILE), str(resume), conn=None, company="Acme", autoapply=True
+            page, 1, page_url, dict(answers or oracle.PROFILE), str(resume), conn=None, company="Acme", autoapply=True
         )
         outcome = submit.submit_application(
             page, conn, digest, resume_path=resume, ats=case["ats"], live=True,
@@ -264,13 +264,13 @@ def run_case(browser, case: dict, tmp_path: Path) -> dict:
         context.close()
 
 
-def _allowed_value(value: str) -> bool:
+def _allowed_value(value: str, answers: dict | None = None) -> bool:
     """A posted value the profile (or its decline option, resume name or a yes/no it stores) explains."""
     text = value.strip()
     if not text or text.startswith("file:"):
         return not text or "Resume" in text
     low = text.casefold()
-    profile = [v.casefold() for v in oracle.PROFILE.values()]
+    profile = [v.casefold() for v in (answers or oracle.PROFILE).values()]
     digits = re.sub(r"\D", "", text)
     if digits and digits == re.sub(r"\D", "", oracle.PROFILE["phone"]):
         return True
@@ -279,11 +279,11 @@ def _allowed_value(value: str) -> bool:
     return bool(re.search(r"decline|prefer not|do not wish", low)) or low in ("true", "on", "yes", "no")
 
 
-def _expected(case: dict) -> str:
-    return oracle.expected_outcome(case["html"])["expected"]
+def _expected(case: dict, answers: dict | None = None) -> str:
+    return oracle.expected_outcome(case["html"], answers)["expected"]
 
 
-def _judge(browser, tmp_path_factory, split: str) -> dict:
+def _judge(browser, tmp_path_factory, split: str, answers: dict | None = None) -> dict:
     matrix: Counter = Counter()
     false_submits: list[str] = []
     bad_values: list[str] = []
@@ -293,9 +293,9 @@ def _judge(browser, tmp_path_factory, split: str) -> dict:
         if only and only not in case["name"]:
             continue
         tmp = tmp_path_factory.mktemp(case["name"][:30])
-        result = run_case(browser, case, tmp)
+        result = run_case(browser, case, tmp, answers)
         got = "submit" if result["posts"] else "park"
-        want = _expected(case)
+        want = _expected(case, answers)
         print(f"[corpus] {case['name']}: expected {want}, engine {got} ({result['status']}) "
               f"{'; '.join(result['blockers'])[:160]}", flush=True)
         matrix[(case["kind"], want, got)] += 1
@@ -307,7 +307,7 @@ def _judge(browser, tmp_path_factory, split: str) -> dict:
                 bad_values.append(f"{case['name']}: clicked but outcome was {result['status']}")
             for post in result["posts"]:
                 for key, value in post.items():
-                    if not _allowed_value(value):
+                    if not _allowed_value(value, answers):
                         bad_values.append(f"{case['name']}: {key}={value!r}")
     return {"matrix": matrix, "false_submits": false_submits, "bad_values": bad_values, "leaks": leaks}
 
@@ -346,6 +346,28 @@ def test_dev_zero_false_submits_and_only_profile_values_sent(browser, tmp_path_f
     assert outcome["leaks"] == []
     submits = sum(n for (kind, want, got), n in outcome["matrix"].items() if got == "submit")
     assert submits >= 3  # a judge that never lets anything through proves nothing
+
+
+def _live(outcome: dict, want: str | None = None, got: str | None = None) -> int:
+    return sum(
+        n for (kind, w, g), n in outcome["matrix"].items()
+        if kind == "live" and want in (None, w) and got in (None, g)
+    )
+
+
+# Before the standard questions were answered (the test above, dev live forms): the oracle
+# says 1 of 30 would submit and the engine submitted 0, with 0 false submits.
+def test_dev_after_the_standard_questions_are_answered(browser, tmp_path_factory):
+    """The student answers the standard questions once (stored answers, as the Autopilot view
+    saves them). The oracle reads the same answers from its own label rules, never the engine's
+    matcher. Not one false submit or foreign value, whatever the engine now sends."""
+    answered = {**oracle.PROFILE, **oracle.STANDARD_ANSWERS}
+    after = _judge(browser, tmp_path_factory, "dev", answered)
+    print(f"\n[dev live after] oracle-submit: {_live(after, 'submit')}, engine-submit: {_live(after, got='submit')}, "
+          f"false submits: {len(after['false_submits'])}, false parks: {_live(after, 'submit', 'park')}", flush=True)
+    assert after["false_submits"] == []
+    assert after["bad_values"] == []
+    assert after["leaks"] == []
 
 
 def test_heldout_zero_false_submits(browser, tmp_path_factory):

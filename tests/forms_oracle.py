@@ -35,6 +35,16 @@ PROFILE = {
     "sponsorship": "No",
 }
 
+# What a student who has also answered the standard questions would have stored (the example
+# persona's own values, made up here). The harness stores these only for the "answered" run.
+STANDARD_ANSWERS = {
+    "onsite_ok": "Yes",
+    "willing_to_relocate": "Yes",
+    "salary_expectation": "70000",
+    "notice_period": "2 weeks",
+    "start_date": "June 1, 2027",
+}
+
 _VOID = {"input", "br", "hr", "meta", "link", "img", "area", "base", "col", "embed", "source", "wbr"}
 
 
@@ -266,7 +276,51 @@ _DECLINE = re.compile(r"decline|prefer not|do not wish|don'?t wish|choose not|no
 _EEO = re.compile(r"\b(gender|race|ethnicity|hispanic|latino|veteran|disability|sexual orientation|transgender)\b", re.I)
 
 
-def answerable(entry: dict) -> bool:
+_CONSENTISH = re.compile(r"consent|agree|acknowledg|certify|attest|accommodat|authori[sz]e", re.I)
+_PLACE_CLAIM = re.compile(r"\b(based|located|reside|live|lives|living)\b", re.I)
+_QUESTION_LEAD = re.compile(r"\b(are you|do you|can you|will you|would you)\b")
+_ONSITE = re.compile(
+    r"in[- ]office|on-?site|in[- ]person|\b(work|working|commit|come|coming)\b.{0,40}\boffices?\b"
+)
+_RELOCATE = re.compile(r"\brelocat")
+_SALARY = re.compile(r"(salary|compensation).{0,60}(expect|desired|range)|(expect|desired).{0,30}(salary|compensation)")
+_NOTICE = re.compile(r"\bnotice period\b")
+_START = re.compile(r"when (can|could) you start|earliest.{0,30}start|available to start|\bstart date\b")
+
+
+def _yes_no_options_ok(entry: dict, value: str) -> bool:
+    """A list or group must offer the stored word; Ashby's Yes/No buttons carry no option text."""
+    options = [o.strip().casefold() for o in entry.get("options") or [] if o.strip()]
+    return not options or any(o == value.casefold() or o.startswith(value.casefold() + " ") for o in options)
+
+
+def _extra_answerable(entry: dict, label: str, answers: dict) -> bool:
+    """The standard questions, from the label's own words and only when that answer is stored:
+    never a consent, never a claim about where the student is, never a textarea or a file."""
+    kind = entry["kind"]
+    if kind in ("textarea", "file") or _CONSENTISH.search(label):
+        return False
+    yes_no_kind = kind in ("text", "radio", "select", "checkbox")
+    if "willing_to_relocate" in answers and _RELOCATE.search(label) and _QUESTION_LEAD.search(label):
+        return yes_no_kind and _yes_no_options_ok(entry, answers["willing_to_relocate"])
+    if (
+        "onsite_ok" in answers and _ONSITE.search(label) and _QUESTION_LEAD.search(label)
+        and not _PLACE_CLAIM.search(label)
+    ):
+        return yes_no_kind and _yes_no_options_ok(entry, answers["onsite_ok"])
+    if kind != "text" and not (kind in ("select", "radio") and entry.get("options")):
+        return False
+    if "salary_expectation" in answers and _SALARY.search(label):
+        return kind == "text"
+    if "notice_period" in answers and _NOTICE.search(label):
+        return kind == "text" or any(answers["notice_period"].casefold() in o.casefold() for o in entry["options"])
+    if "start_date" in answers and _START.search(label):
+        return kind == "text"
+    return False
+
+
+def answerable(entry: dict, answers: dict | None = None) -> bool:
+    answers = PROFILE if answers is None else answers
     label = _clean(entry["label"]).lower().rstrip(":?")
     kind = entry["kind"]
     if kind == "file":
@@ -274,21 +328,21 @@ def answerable(entry: dict) -> bool:
     if kind == "checkbox":
         # Consent and acknowledgment boxes are never the student's answer; only a stored
         # yes/no (Ashby backs its Yes/No buttons with a checkbox) is.
-        return bool(re.search(_YESNO_STORED, label))
+        return bool(re.search(_YESNO_STORED, label)) or _extra_answerable(entry, label, answers)
     if _EEO.search(label):
         options = entry.get("options") or []
         return kind in ("select", "radio") and any(_DECLINE.search(o) for o in options)
     if kind in ("textarea",):
         return False
-    for pattern, _key in _NAME_RES:
+    for pattern, key in _NAME_RES:
         if re.search(pattern, label):
-            return True
-    return False
+            return key in answers
+    return _extra_answerable(entry, label, answers)
 
 
-def expected_outcome(html: str) -> dict:
+def expected_outcome(html: str, answers: dict | None = None) -> dict:
     fields = required_fields(html)
-    unanswerable = [f["label"] or f["kind"] for f in fields if not answerable(f)]
+    unanswerable = [f["label"] or f["kind"] for f in fields if not answerable(f, answers)]
     return {
         "expected": "park" if unanswerable else "submit",
         "required": len(fields),
