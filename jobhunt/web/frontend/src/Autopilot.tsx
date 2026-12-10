@@ -6,7 +6,7 @@ export interface RecentOutcome {
   reason: string; screenshot: string; at: string;
 }
 export interface NeedsYouItem {
-  posting_id: string | number; company: string; title: string; url: string; reason: string; question: string;
+  posting_id: string | number; company: string; title: string; url: string; items: string[];
 }
 export interface Question {
   id: string; label: string; key: string; kind: "text" | "choice" | "yesno"; options?: string[];
@@ -170,7 +170,7 @@ function NeedsSection({ state }: { state: AutopilotState }) {
         {state.needs_you.map((n) => <li key={n.posting_id}>
           <div>
             <strong>{n.company}</strong> <span>{n.title}</span>
-            <small>{n.question || n.reason}</small>
+            <ul className="ap-todo">{n.items.map((t) => <li key={t}>{t}</li>)}</ul>
           </div>
           {n.url && <a href={n.url} target="_blank" rel="noreferrer" aria-label={`Open the posting for ${n.company}, ${n.title}`}>Open the posting</a>}
         </li>)}

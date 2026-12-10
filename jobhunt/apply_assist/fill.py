@@ -183,7 +183,7 @@ __IS_VISIBLE__
       const sameName = document.querySelectorAll(`[name="${CSS.escape(el.name)}"]`);
       if (sameName.length === 1) return `[name="${CSS.escape(el.name)}"]`;
       const idx = Array.prototype.indexOf.call(sameName, el);
-      return `[name="${CSS.escape(el.name)}"]:nth-of-type(${idx + 1})`;
+      return `[name="${CSS.escape(el.name)}"] >> nth=${idx}`;
     }
     return null;
   }
@@ -291,7 +291,7 @@ __IS_VISIBLE__
       const sameName = document.querySelectorAll(`[name="${CSS.escape(el.name)}"]`);
       if (sameName.length === 1) return `[name="${CSS.escape(el.name)}"]`;
       const idx = Array.prototype.indexOf.call(sameName, el);
-      return `[name="${CSS.escape(el.name)}"]:nth-of-type(${idx + 1})`;
+      return `[name="${CSS.escape(el.name)}"] >> nth=${idx}`;
     }
     return null;
   }
