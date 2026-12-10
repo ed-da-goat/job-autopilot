@@ -185,8 +185,7 @@ def _open_context_via_persistent() -> tuple[Any, Any, bool]:
                 "Could not launch a visible browser. "
                 f"{channel} channel failed: {channel_exc}; "
                 f"bundled Chromium failed: {exc}. "
-                "If neither browser is installed, run "
-                "`uv run playwright install chromium` and try again."
+                "Install Google Chrome and try again."
             ) from exc
     return pw, context, False
 

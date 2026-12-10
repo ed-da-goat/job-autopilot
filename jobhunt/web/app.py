@@ -169,8 +169,7 @@ def spa_home() -> FileResponse:
         raise HTTPException(
             status_code=503,
             detail=(
-                "The web UI files are missing. In a source checkout run `make ui-build`, then reload; "
-                "if you installed the program, reinstall it from a release that includes the UI."
+                "The web page files are missing from this install. Run `jobhunt update` in a terminal, then reload."
             ),
         )
     if DEMO_MODE:

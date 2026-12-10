@@ -195,7 +195,7 @@ def build_digest(
     snapshot = _eligibility_snapshot(conn)
     if snapshot is not None:
         lines.append("## Open the OS")
-        lines.append("- Today view: http://127.0.0.1:8787 (`make ui` if not running)")
+        lines.append("- Today view: http://127.0.0.1:8787 (`jobhunt ui` if not running)")
         lines.append(
             f"- Eligible: {snapshot['eligible']} · review: {snapshot['review']} · "
             f"blocked: {snapshot['blocked']} (active postings, "
