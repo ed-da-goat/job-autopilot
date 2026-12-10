@@ -61,9 +61,7 @@ _FIXED = (
 
 
 def _clean(label: str) -> str:
-    text = " ".join(label.split())
-    text = re.sub(r"\s*\*+\s*$", "", text)
-    return text.strip()
+    return qa.clean_label(label)
 
 
 def _question_line(label: str) -> str:
@@ -72,6 +70,8 @@ def _question_line(label: str) -> str:
         return FALLBACK
     if qa._CONSENT.search(label):
         return f"Agree or decline on the form: {label}"
+    if qa.is_company_dependent(label):
+        return f"Answer on the form: {label}"
     return f"Answer: {label}"
 
 
