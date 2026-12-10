@@ -387,12 +387,24 @@ def _pdf_converter_check() -> Check:
     return Check("pdf converter", "warn", f"{docx_resume.NO_CONVERTER_HELP}; autoapply cannot tailor a resume without one")
 
 
+def _installed() -> bool:
+    """True when running as an installed program (no source checkout): speak to a student."""
+    return paths.checkout_root() is None
+
+
+SETUP_PAGE_HINT = "open the setup page with `jobhunt ui`"
+
+
 def _answers_check(root: Path) -> Check:
     """application_answers must hold every required_application_fields key, or the unattended
     lane skips each posting as not_ready:missing_required_answer:<key>."""
     from jobhunt.apply_assist.profile_store import answer_for_preference
 
-    fix = "run `uv run python -m jobhunt init`, which loads data/answers.local.md; fill any [FILL] first"
+    fix = (
+        "finish the setup page (`jobhunt ui`)"
+        if _installed()
+        else "run `uv run python -m jobhunt init`, which loads data/answers.local.md; fill any [FILL] first"
+    )
     db = root / DB_RELATIVE
     stored: dict[str, str] = {}
     if db.is_file():
@@ -446,6 +458,8 @@ def _resume_mode_check(root: Path) -> Check:
     if mode == "base":
         if (root / base_pdf).is_file():
             return Check("resume mode", "ok", f"base: uploads {base_pdf} as it is, no AI needed")
+        if _installed():
+            return Check("resume mode", "warn", "base: no resume yet; upload it on the setup page (`jobhunt ui`)")
         return Check("resume mode", "warn", f"base: {base_pdf} is missing; add your resume PDF there")
     if claude_cli.cli_found():
         return Check("resume mode", "ok", "tailor: claude CLI found (AI tailoring on)")
@@ -467,46 +481,95 @@ def _claude_cli_check() -> Check:
     )
 
 
+def _installed_files_check(root: Path) -> Check:
+    """Only what the setup page needs; the developer-only files are never mentioned."""
+    from jobhunt import eligibility
+
+    needed = {
+        ANSWERS_LOCAL: "your profile and answers",
+        PREFS_LOCAL: "your search preferences",
+        BASE_PDF_RELATIVE: "your resume",
+    }
+    try:
+        if eligibility.user_preferences().resume.mode == "tailor":  # only when asked for by name
+            needed["data/apply_packs/finai/master.rm.json"] = "your master resume"
+    except (OSError, ValueError, KeyError):
+        pass
+    missing = [label for rel, label in needed.items() if not (root / rel).is_file()]
+    if missing:
+        return Check("local files", "warn", f"not set up yet: {SETUP_PAGE_HINT}", missing)
+    return Check("local files", "ok", "set up")
+
+
 def run_doctor(root: Path) -> list[Check]:
+    installed = _installed()
     checks: list[Check] = []
 
-    required = [dst for _src, dst in (*TEMPLATE_COPIES, *EXAMPLE_COPIES)]
-    missing = [rel for rel in required if not (root / rel).is_file()]
-    checks.append(
-        Check("local files", "fail", f"{len(missing)} of {len(required)} missing", missing)
-        if missing
-        else Check("local files", "ok", f"all {len(required)} present")
-    )
+    if installed:
+        checks.append(_installed_files_check(root))
+    else:
+        required = [dst for _src, dst in (*TEMPLATE_COPIES, *EXAMPLE_COPIES)]
+        missing = [rel for rel in required if not (root / rel).is_file()]
+        checks.append(
+            Check("local files", "fail", f"{len(missing)} of {len(required)} missing", missing)
+            if missing
+            else Check("local files", "ok", f"all {len(required)} present")
+        )
 
     holes = _placeholders(root)
-    checks.append(
-        Check("placeholders", "fail", f"{len(holes)} [FILL] left", holes)
-        if holes
-        else Check("placeholders", "ok", "no [FILL] left")
-    )
+    if installed:
+        checks.append(
+            Check("placeholders", "warn", "some answers are still blank: finish the setup page (`jobhunt ui`)")
+            if holes
+            else Check("placeholders", "ok", "no blank answers left")
+        )
+    else:
+        checks.append(
+            Check("placeholders", "fail", f"{len(holes)} [FILL] left", holes)
+            if holes
+            else Check("placeholders", "ok", "no [FILL] left")
+        )
 
     stale = _example_persona_left(root)
-    checks.append(
-        Check("example data", "warn", "example persona still in use", stale)
-        if stale
-        else Check("example data", "ok", "none of the example persona is left")
-    )
+    if installed:
+        checks.append(
+            Check("example data", "warn", "example values are still in place: finish the setup page (`jobhunt ui`)")
+            if stale
+            else Check("example data", "ok", "none of the example persona is left")
+        )
+    else:
+        checks.append(
+            Check("example data", "warn", "example persona still in use", stale)
+            if stale
+            else Check("example data", "ok", "none of the example persona is left")
+        )
 
     absent = [m for m in REQUIRED_MODULES if importlib.util.find_spec(m) is None]
     checks.append(
-        Check("python deps", "fail", "not importable: " + ", ".join(absent) + " (run `uv sync`)")
+        Check(
+            "python deps",
+            "fail",
+            "not importable: " + ", ".join(absent) + (" (run `jobhunt update`)" if installed else " (run `uv sync`)"),
+        )
         if absent
         else Check("python deps", "ok", "importable")
     )
 
-    node = shutil.which("node")
     spa = paths.PACKAGE_DIR / "web" / "static" / "spa" / "index.html"
-    if not node:
-        checks.append(Check("node", "warn", "not found; install Node.js to build the web UI"))
-    elif not spa.is_file():
-        checks.append(Check("node", "ok", f"{node} (UI not built yet: run `make ui-build`)"))
+    if installed:
+        checks.append(
+            Check("web page", "ok", "built in")
+            if spa.is_file()
+            else Check("web page", "warn", "missing from this install: run `jobhunt update`")
+        )
     else:
-        checks.append(Check("node", "ok", f"{node} (UI built)"))
+        node = shutil.which("node")
+        if not node:
+            checks.append(Check("node", "warn", "not found; install Node.js to build the web UI"))
+        elif not spa.is_file():
+            checks.append(Check("node", "ok", f"{node} (UI not built yet: run `make ui-build`)"))
+        else:
+            checks.append(Check("node", "ok", f"{node} (UI built)"))
 
     chrome = chrome_path()
     checks.append(
@@ -515,13 +578,22 @@ def run_doctor(root: Path) -> list[Check]:
         else Check(
             "chrome",
             "warn",
-            'not found (the apply driver uses playwright channel "chrome"); install Chrome, '
+            'not found (the apply driver uses playwright channel "chrome"); install Chrome'
+            if installed
+            else 'not found (the apply driver uses playwright channel "chrome"); install Chrome, '
             "or run `uv run playwright install chromium` for the fallback",
         )
     )
 
     seeded, detail = _db_state(root)
-    checks.append(Check("database", "ok" if seeded else "warn", detail if seeded else f"not seeded: {detail}"))
+    if installed:
+        checks.append(
+            Check("database", "ok", detail)
+            if seeded
+            else Check("database", "warn", 'no jobs yet: use "Find jobs" on the setup page')
+        )
+    else:
+        checks.append(Check("database", "ok" if seeded else "warn", detail if seeded else f"not seeded: {detail}"))
     checks.append(_pdf_converter_check())
     checks.append(_claude_cli_check())
     mode_check = _resume_mode_check(root)
@@ -535,11 +607,31 @@ def run_doctor(root: Path) -> list[Check]:
         ]
     checks.append(mode_check)
     checks.append(_answers_check(root))
-    checks.append(_resume_variant_check(root))
+    if not installed:  # the setup page does not register variants; an installed user cannot act on it
+        checks.append(_resume_variant_check(root))
     return checks
 
 
+def _installed_next_commands(checks: list[Check]) -> list[str]:
+    by_name = {c.name: c for c in checks}
+    steps = []
+    if by_name["python deps"].status == "fail" or by_name["web page"].status != "ok":
+        steps.append("jobhunt update        # reinstalls the newest release")
+    unfinished = ("local files", "placeholders", "example data", "database", "answers")
+    if any(by_name[n].status != "ok" for n in unfinished):
+        steps.append("jobhunt ui            # opens the setup page: fill in each step, then Find jobs")
+    else:
+        steps.append("jobhunt ui            # your jobs, http://127.0.0.1:8787")
+    if by_name["chrome"].status != "ok":
+        steps.append("install Google Chrome")
+    if by_name["claude cli"].status != "ok":
+        steps.append("install Claude Code (https://claude.com/claude-code) for auto-apply tailoring")
+    return steps
+
+
 def next_commands(checks: list[Check]) -> list[str]:
+    if any(c.name == "web page" for c in checks):
+        return _installed_next_commands(checks)
     by_name = {c.name: c for c in checks}
     steps = []
     if by_name["python deps"].status == "fail":
