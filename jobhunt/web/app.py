@@ -93,7 +93,7 @@ def get_db_path() -> Path:
 
 
 def get_conn(db_path: Path = Depends(get_db_path)):
-    conn = db_module.connect(db_path)
+    conn = db_module.connect(db_path, check_same_thread=False)
     try:
         yield conn
     finally:
