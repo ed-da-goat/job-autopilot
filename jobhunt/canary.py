@@ -56,6 +56,11 @@ STANDARD_VALUES = {
     "salary_expectation": "70000",
     "notice_period": "2 weeks",
     "start_date": "June 1, 2027",
+    "address_street": "1 Example Street",
+    "address_city": "Atlanta",
+    "address_state": "GA",
+    "address_zip": "30332",
+    "custom:are you at least 18 years old": "Yes",
 }
 
 _EARLY = re.compile(

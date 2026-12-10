@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -67,18 +68,43 @@ def engine_status(conn: sqlite3.Connection) -> dict:
 
 
 def recent_outcomes(conn: sqlite3.Connection, limit: int = 50) -> list[dict]:
-    return autoapply.recent_outcomes(conn, limit=limit, root=_root())
+    """The ledger's newest outcomes. A stopped or parked one carries `items`, the same plain
+    to-do lines Needs you shows; the raw reason stays beside it for the log."""
+    rows = autoapply.recent_outcomes(conn, limit=limit, root=_root())
+    for row in rows:
+        if row.get("outcome") in ("parked", "blocked") and row.get("reason"):
+            row["items"] = needs_you_text.plain_items({"reason": row["reason"]})
+    return rows
+
+
+def _remaining(item: dict, answers: dict[str, str]) -> list[str]:
+    """The item's blockers that a stored answer has not settled since: an answered question
+    leaves the list, whatever stays (a consent, a question about the company, a clipped label)
+    is for the student to do on the form."""
+    out = []
+    for blocker in qa.blockers_of(item):
+        q = qa.storable_question(blocker)
+        if q is not None and _answered(answers, q["id"]):
+            continue
+        out.append(blocker)
+    return out
 
 
 def needs_you(conn: sqlite3.Connection) -> list[dict]:
     """The items for the view: plain to-do lines instead of the engine's raw reason, which
-    stays in the ledger for debugging and is never sent to the page."""
+    stays in the ledger for debugging and is never sent to the page. A practice run that was
+    blocked is here too, as a click-mode park is: its entry is written by the same engine path."""
+    answers = profile_store.get_answers(conn)
     out = []
     for item in autoapply.needs_you(conn, root=_root(), detail=True):
+        listed = qa.blockers_of(item)
+        left = _remaining(item, answers)
+        if listed and not left:
+            continue  # every question it waited on has an answer now
         out.append({
             "posting_id": item["posting_id"], "company": item.get("company", ""),
             "title": item.get("title", ""), "url": item.get("url", ""),
-            "items": needs_you_text.plain_items(item),
+            "items": needs_you_text.plain_items({**item, "blockers": left}),
         })
     return out
 
@@ -101,6 +127,65 @@ def _write_run(**changes: object) -> dict:
     return data
 
 
+# Why the engine passed a posting over (autoapply _skip_reason), in the words a student reads.
+_SKIP_WORDS = {
+    "already_dry_run": "already practised",
+    "dry_company_cap": "already practised at that company",
+    "dry_ats_limit": "enough practised on that job site already",
+    "blocked_recently": "waiting on your answers",
+    "company_cap": "applied to that company already",
+    "company_blocked_this_run": "that company's form was already blocked in this run",
+    "company_attempts_this_run": "that company was already tried in this run",
+    "hand_worked": "you already worked on it yourself",
+    "submitted_marker": "already sent",
+    "already_submitted": "already sent",
+    "not_active": "no longer open",
+    "ats_not_allowed": "job site not supported",
+}
+_MORE_JOBS = "Find more jobs or widen your cities to practise more."
+
+
+def _skip_phrase(reason: str) -> str:
+    if reason.startswith("hard_req:"):
+        return "asks for more than your resume shows"
+    if reason.startswith("not_ready:"):
+        return "not ready yet (resume or review missing)"
+    return _SKIP_WORDS.get(reason, "not eligible")
+
+
+def practice_report(log_text: str, done: int, needed: int) -> str:
+    """One plain line for a finished practice run, read from the engine's summary in the log:
+    how many forms it filled, how many postings it passed over and why, and what to do next.
+    The caps stay as they are; this only says what they did."""
+    ran = re.search(r"(\d+) reached the browser", log_text)
+    stop = re.search(r"^stopped: (.*)$", log_text, re.M)
+    skipped_line = re.search(r"^skipped: (.*)$", log_text, re.M)
+    skips: dict[str, int] = {}
+    for part in (skipped_line.group(1).split(", ") if skipped_line else []):
+        name, _, count = part.rpartition(" ")
+        if name and count.isdigit():
+            skips[name] = int(count)
+    n = int(ran.group(1)) if ran else 0
+    out = [f"Ran {n}."]
+    if skips:
+        phrases: list[str] = []
+        for name in sorted(skips, key=lambda k: -skips[k]):
+            phrase = _skip_phrase(name)
+            if phrase not in phrases:
+                phrases.append(phrase)
+        out.append(f"{sum(skips.values())} skipped: {', '.join(phrases)}.")
+    reason = stop.group(1).strip() if stop else ""
+    if done >= needed:
+        out.append(f"All {needed} practice runs are done.")
+    else:
+        out.append(f"{done} of {needed} practice runs done.")
+        if reason.startswith("pool exhausted") or (n < PRACTICE_LIMIT and not reason.startswith("limit")):
+            out.append(_MORE_JOBS)
+        if reason and not reason.startswith(("pool exhausted", "limit reached", "dry run complete")):
+            out.append("It stopped early. Check Needs you, then try again.")
+    return " ".join(out)
+
+
 def _refresh_run(conn: sqlite3.Connection) -> dict:
     """Current run record; settles a run whose process ended."""
     job = _read_json(_home() / RUN_STATE_REL)
@@ -118,11 +203,14 @@ def _refresh_run(conn: sqlite3.Connection) -> dict:
         code = None
     if code == 0:
         info = engine_status(conn)
-        text = (
-            f"Practice finished: {info['dry_runs_done']} of {info['dry_runs_needed']} practice runs done."
-            if kind == "practice"
-            else "The run finished. Check the list below for anything that needs you."
-        )
+        if kind == "practice":
+            try:
+                log = (_home() / RUN_LOG_REL).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                log = ""
+            text = practice_report(log, info["dry_runs_done"], info["dry_runs_needed"])
+        else:
+            text = "The run finished. Check the list below for anything that needs you."
         return _write_run(state="done", finished_at=_now(), message=text)
     return _write_run(
         state="failed", finished_at=_now(),
@@ -295,7 +383,7 @@ def _all_questions(conn: sqlite3.Connection) -> list[dict]:
     for key, wording in qa.STANDARD.items():
         if key in found or _answered(answers, key) or standing.get(key):
             continue
-        found[key] = {"id": key, "label": wording, "key": key, "kind": qa.kind_of(key),
+        found[key] = {"id": key, "label": wording, "key": key, "kind": qa.kind_of(key, wording),
                       "blocks": 0, "companies": [], "postings": []}
     return sorted(found.values(), key=lambda r: (-r["blocks"], r["label"].casefold()))
 
@@ -324,6 +412,8 @@ def answer_question(conn: sqlite3.Connection, qid: object, value: object) -> dic
     if row is None and not qid.startswith(qa.CUSTOM_PREFIX) and qid not in qa.SENSITIVE_KEYS | qa.POSTING_DERIVED_KEYS:
         raise SetupError("That question is not in the list.", 400)
     why = qa.refusal(qid, label)
+    if not why and qid.startswith(qa.CUSTOM_PREFIX) and qa.is_company_dependent(label):
+        why = "answer this one on the form yourself: it is about the company, so one answer cannot fit every form."
     if why:
         raise SetupError(why[0].upper() + why[1:], 400)
     if row is None:
@@ -347,7 +437,7 @@ def answer_question(conn: sqlite3.Connection, qid: object, value: object) -> dic
     by_posting = {i["posting_id"]: i for i in autoapply.needs_you(conn, root=_root(), detail=True)}
     for pid in blocked_ids:
         item = by_posting.get(pid)
-        if item is not None and all(_answered(answers, q["id"]) for q in qa.questions_of(item)):
+        if item is not None and not _remaining(item, answers):
             settled.append(pid)
     autoapply.requeue_blocked(_root(), blocked_ids, settled=settled)
     return get_state(conn)

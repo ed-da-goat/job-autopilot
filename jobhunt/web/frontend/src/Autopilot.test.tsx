@@ -144,4 +144,36 @@ describe("Autopilot", () => {
     expect(screen.queryByRole("button", { name: /practice applications/ })).not.toBeInTheDocument();
     expect(screen.getByText("10 of 10 practice runs done")).toBeInTheDocument();
   });
+
+  it("shows a blocked practice run as a short plain list, not the engine's reason", async () => {
+    const raw = "required field needs a human: Current Street Address \u2731 (no stored answer for 'address_street')";
+    const items = ["Answer: Current Street Address", "Answer on the form: Have you ever worked at Gopuff?"];
+    const state = { ...base, recent: [{ posting_id: 5, company: "Gopuff", title: "Associate", outcome: "parked" as const, reason: raw, items, screenshot: "", at: "2026-12-02" }] };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, state)));
+    render(<Autopilot/>);
+    expect(await screen.findByText("Answer on the form: Have you ever worked at Gopuff?")).toBeInTheDocument();
+    expect(screen.getByText("Answer: Current Street Address")).toBeInTheDocument();
+    expect(screen.queryByText(/no stored answer/)).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("\u2731");
+  });
+
+  it("caps a long check-its-work list at five lines", async () => {
+    const items = ["a", "b", "c", "d", "e", "f", "g"].map((x) => `Answer: question ${x}`);
+    const state = { ...base, recent: [{ posting_id: 6, company: "Big", title: "Role", outcome: "parked" as const, reason: "x", items, screenshot: "", at: "2026-12-02" }] };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, state)));
+    render(<Autopilot/>);
+    expect(await screen.findByText("Answer: question e")).toBeInTheDocument();
+    expect(screen.queryByText("Answer: question f")).not.toBeInTheDocument();
+    expect(screen.getByText("and 2 more")).toBeInTheDocument();
+  });
+
+  it("shows one line when practice finishes, and says how many ran and why it stopped", async () => {
+    const message = "Ran 1. 4 skipped: already practised at that company. 1 of 10 practice runs done. Find more jobs or widen your cities to practise more.";
+    const done = { ...base, run: { ...base.run, state: "done" as const, kind: "practice" as const, message } };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, done)));
+    render(<Autopilot/>);
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.queryByText("Practice finished.")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("status")[0].querySelectorAll("p")).toHaveLength(1);
+  });
 });

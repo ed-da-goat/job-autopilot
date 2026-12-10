@@ -4,6 +4,7 @@ export interface RecentOutcome {
   posting_id: string | number; company: string; title: string;
   outcome: "dry_run" | "submitted" | "handed_off" | "parked" | "blocked";
   reason: string; screenshot: string; at: string;
+  items?: string[];
 }
 export interface NeedsYouItem {
   posting_id: string | number; company: string; title: string; url: string; items: string[];
@@ -50,6 +51,8 @@ const OUTCOMES: Record<RecentOutcome["outcome"], string> = {
   blocked: "Stopped",
 };
 
+const MAX_ITEMS = 5;
+
 const HOW: Record<string, string> = {
   launchd: "Scheduled with macOS",
   "task-scheduler": "Scheduled with Windows Task Scheduler",
@@ -93,9 +96,8 @@ function PracticeSection({ state, onState }: { state: AutopilotState; onState: (
     {(running || state.run.state === "failed" || state.run.state === "done") && state.run.kind === "practice" &&
       <div className="jobs-status" role="status" aria-live="polite">
         {running && <p>Practice is running. This can take a few minutes. Chrome may open by itself.</p>}
-        {state.run.state === "done" && <p>Practice finished.</p>}
+        {state.run.state === "done" && <p>{state.run.message || "Practice finished."}</p>}
         {state.run.state === "failed" && <p className="error-text">Practice stopped before it finished. You can try again.</p>}
-        {state.run.message && <p>{state.run.message}</p>}
       </div>}
   </Section>;
 }
@@ -108,7 +110,11 @@ function CheckSection({ state }: { state: AutopilotState }) {
         {state.recent.map((r) => <li key={`${r.posting_id}-${r.at}-${r.outcome}`}>
           <div>
             <strong>{r.company}</strong> <span>{r.title}</span>
-            <small>{OUTCOMES[r.outcome] ?? r.outcome}{r.reason ? `. ${r.reason}` : ""}</small>
+            <small>{OUTCOMES[r.outcome] ?? r.outcome}{!r.items?.length && r.reason ? `. ${r.reason}` : ""}</small>
+            {r.items && r.items.length > 0 && <ul className="ap-todo">
+              {r.items.slice(0, MAX_ITEMS).map((line) => <li key={line}>{line}</li>)}
+              {r.items.length > MAX_ITEMS && <li>and {r.items.length - MAX_ITEMS} more</li>}
+            </ul>}
           </div>
           {r.outcome === "dry_run" && r.screenshot &&
             <a href={screenshotUrl(r.screenshot)} target="_blank" rel="noreferrer"

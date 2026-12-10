@@ -27,6 +27,8 @@ _LABEL_CHARS = 60  # a label up to this long is its own id; a longer one keeps t
 _HASH_CHARS = 12
 _CLIP_AT = 120  # submit._clip: a gate blocker clips a longer label to 117 characters plus "..."
 
+AGE_18_ID = "custom:are you at least 18 years old"
+
 # Questions most forms ask that the student's basic profile does not already settle, counted
 # over the required questions of the 30 saved dev forms (tests/fixtures/forms/dev) as the
 # number of forms asking each (canonical key from keys.classify): sponsorship 19,
@@ -45,13 +47,18 @@ STANDARD: dict[str, str] = {
     "salary_expectation": "What are your salary expectations?",
     "notice_period": "What is your notice period?",
     "start_date": "When is the earliest you could start?",
+    "address_street": "What is your street address?",
+    "address_city": "Which city do you live in?",
+    "address_state": "Which state do you live in?",
+    "address_zip": "What is your postal code?",
+    # No classifier key for the age question: it is stored under its own whole-label id, like
+    # any question the classifier names nothing for, and fills a later form that asks it so.
+    AGE_18_ID: "Are you at least 18 years old?",
 }
 # Keys a parked form may also name; they get the same single-wording treatment.
 OTHER_WORDING: dict[str, str] = {
     "school": "Which school do you attend?",
     "degree": "What degree are you earning or have you earned?",
-    "address_state": "Which state do you live in?",
-    "address_city": "Which city do you live in?",
     "current_company": "Who is your current or most recent employer?",
     "current_title": "What is your current or most recent job title?",
     "github": "What is your GitHub profile link?",
@@ -70,16 +77,31 @@ _ESSAY = re.compile(
     r"|cover letter|what interests|what excites|what motivates|elaborate)",
     re.I,
 )
+# "Have you ever worked at <company>?", "Do you currently work for <company>?": the answer is
+# about the company, so one stored answer can never serve the next form. Over-matching is safe:
+# the student answers on the form.
+_COMPANY_DEPENDENT = re.compile(
+    r"\b(?:(?:ever|currently|previously|formerly|already)\s+(?:been\s+)?(?:work(?:ed)?|employed|"
+    r"interned|applied|interviewed)|work(?:s|ed)?\s+(?:for|at|with)|employed\s+(?:by|at|with)|"
+    r"(?:an?\s+)?(?:current|former)\s+(?:employee|intern))\b",
+    re.I,
+)
 _FOLLOW_UP = re.compile(r"^(if|please)\b.*\b(explain|specify|describe|elaborate|list)\b", re.I)
 _YES_NO_LEAD = re.compile(
     r"^(are|do|does|did|have|has|had|will|would|can|could|is|were|was)\b", re.I
 )
 
 
+# Required-marker glyphs a form draws beside a label: asterisk, heavy asterisk (U+2731), low
+# asterisk (U+204E), full-width asterisk (U+FF0A), asterisk operator (U+2217), small asterisk.
+REQUIRED_MARKS = "*\u2731\u204e\uff0a\u2217\ufe61\u2732\u2733"
+_MARKS = re.compile(f"[{REQUIRED_MARKS}]")
+
+
 def clean_label(label: str) -> str:
-    text = " ".join(str(label or "").replace("✱", " ").split())
-    text = re.sub(r"\(\s*required\s*\)", " ", text, flags=re.I)
-    return " ".join(text.replace("*", " ").split())
+    """The label as the student reads it: no required marker, no "(required)"."""
+    text = re.sub(r"[\(\[]\s*required\s*[\)\]]", " ", str(label or ""), flags=re.I)
+    return " ".join(_MARKS.sub(" ", text).split())
 
 
 def norm_label(label: str) -> str:
@@ -107,6 +129,10 @@ def custom_key(label: str) -> str:
 
 def is_custom(key: str) -> bool:
     return str(key).startswith(CUSTOM_PREFIX) and len(key) > len(CUSTOM_PREFIX)
+
+
+def is_company_dependent(label: str) -> bool:
+    return bool(_COMPANY_DEPENDENT.search(clean_label(label)))
 
 
 def is_consent_option(option: str) -> bool:
@@ -162,20 +188,39 @@ def question_from_blocker(blocker: str) -> tuple[str, str] | None:
     return None
 
 
+def storable_question(blocker: str) -> dict | None:
+    """{id, label, key, kind} when one stored answer could settle this gate blocker, else None."""
+    parsed = question_from_blocker(blocker)
+    if parsed is None:
+        return None
+    label, key = parsed
+    if not key and is_clipped(label):
+        return None  # cut short by the gate: a later form's whole label could never match
+    qid = key or (custom_key(label) if norm_label(label) else "")
+    if not qid or refusal(qid, label) or (is_custom(qid) and is_company_dependent(label)):
+        return None  # about the company: never offered, never stored from the questions list
+    shown = WORDING.get(qid) or label
+    return {"id": qid, "label": shown, "key": key, "kind": kind_of(qid, shown)}
+
+
+_REASON_TAILS = {"answer it yourself", "never clicked a second time"}
+
+
+def blockers_of(item: dict) -> list[str]:
+    """The item's blockers; an item with none lists its reason's parts (the reason joins them
+    with "; ", which leaves the tails of two blockers loose: those are dropped)."""
+    listed = [str(b) for b in (item.get("blockers") or []) if str(b).strip()]
+    if listed:
+        return listed
+    return [p for p in str(item.get("reason") or "").split("; ")
+            if p.strip() and p.strip().lower() not in _REASON_TAILS]
+
+
 def questions_of(item: dict) -> list[dict]:
     """The storable questions one needs-you item is waiting on: {id, label, key, kind}."""
-    blockers = item.get("blockers") or [p for p in str(item.get("reason") or "").split("; ") if p]
     found: dict[str, dict] = {}
-    for blocker in blockers:
-        parsed = question_from_blocker(blocker)
-        if parsed is None:
-            continue
-        label, key = parsed
-        if not key and is_clipped(label):
-            continue  # cut short by the gate: a later form's whole label could never match
-        qid = key or (custom_key(label) if norm_label(label) else "")
-        if not qid or qid in found or refusal(qid, label):
-            continue
-        shown = WORDING.get(qid) or label
-        found[qid] = {"id": qid, "label": shown, "key": key, "kind": kind_of(qid, shown)}
+    for blocker in blockers_of(item):
+        q = storable_question(blocker)
+        if q is not None and q["id"] not in found:
+            found[q["id"]] = q
     return list(found.values())
