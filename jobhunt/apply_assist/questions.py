@@ -17,12 +17,15 @@ are never stored: the student answers those on the form.
 
 from __future__ import annotations
 
+import hashlib
 import re
 
 from jobhunt.apply_assist.keys import POSTING_DERIVED_KEYS, SENSITIVE_KEYS, YES_NO_KEYS
 
 CUSTOM_PREFIX = "custom:"
-_LABEL_CHARS = 60  # a clipped label ("...") and the whole label must give one id
+_LABEL_CHARS = 60  # a label up to this long is its own id; a longer one keeps this much plus a hash
+_HASH_CHARS = 12
+_CLIP_AT = 120  # submit._clip: a gate blocker clips a longer label to 117 characters plus "..."
 
 # Questions most forms ask that the student's basic profile does not already settle, counted
 # over the required questions of the 30 saved dev forms (tests/fixtures/forms/dev) as the
@@ -80,16 +83,35 @@ def clean_label(label: str) -> str:
 
 
 def norm_label(label: str) -> str:
+    """The whole label, lower-cased, words only. Never clipped: two questions that share their
+    first words and differ at the end are two questions (a wrong reuse is a false submit)."""
     words = re.sub(r"[^a-z0-9]+", " ", clean_label(label).casefold()).split()
-    return " ".join(words)[:_LABEL_CHARS].strip()
+    return " ".join(words)
+
+
+def is_clipped(label: str) -> bool:
+    """True for a label the gate blocker cut short ("..."): the whole question is not known."""
+    text = clean_label(label)
+    return len(text) >= _CLIP_AT - 2 and text.endswith("...")
 
 
 def custom_key(label: str) -> str:
-    return CUSTOM_PREFIX + norm_label(label)
+    """custom:<whole normalised label>; a label past 60 characters keeps its first 47, then a
+    hash of the whole, so the key stays short and still tells the full text apart."""
+    words = norm_label(label)
+    if len(words) <= _LABEL_CHARS:
+        return CUSTOM_PREFIX + words
+    digest = hashlib.sha256(words.encode("utf-8")).hexdigest()[:_HASH_CHARS]
+    return f"{CUSTOM_PREFIX}{words[:47].rstrip()}~{digest}"
 
 
 def is_custom(key: str) -> bool:
     return str(key).startswith(CUSTOM_PREFIX) and len(key) > len(CUSTOM_PREFIX)
+
+
+def is_consent_option(option: str) -> bool:
+    """An option that says the student agrees to, certifies or consents to something."""
+    return bool(_CONSENT.search(str(option or "")))
 
 
 def refusal(question_id: str, label: str = "") -> str:
@@ -99,6 +121,8 @@ def refusal(question_id: str, label: str = "") -> str:
     if not is_custom(question_id):
         return "" if question_id in WORDING else "answer this one on the form yourself."
     text = clean_label(label) or question_id[len(CUSTOM_PREFIX):]
+    if is_clipped(text):
+        return "answer this one on the form yourself: the question is too long to tell it apart."
     if _CONSENT.search(text):
         return "answer this one on the form yourself: it is a consent or legal statement."
     if _ESSAY.search(text) or _FOLLOW_UP.search(text):
@@ -147,6 +171,8 @@ def questions_of(item: dict) -> list[dict]:
         if parsed is None:
             continue
         label, key = parsed
+        if not key and is_clipped(label):
+            continue  # cut short by the gate: a later form's whole label could never match
         qid = key or (custom_key(label) if norm_label(label) else "")
         if not qid or qid in found or refusal(qid, label):
             continue

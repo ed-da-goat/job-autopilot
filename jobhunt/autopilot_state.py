@@ -338,6 +338,11 @@ def answer_question(conn: sqlite3.Connection, qid: object, value: object) -> dic
     profile_store.set_answer(conn, qid, value)
     answers = profile_store.get_answers(conn)
     blocked_ids = [int(p) for p in row["postings"] if isinstance(p, int)]
+    sent = {
+        r["posting_id"]
+        for r in conn.execute("SELECT posting_id FROM applications WHERE submitted_at IS NOT NULL")
+    }
+    blocked_ids = [p for p in blocked_ids if p not in sent]  # never reopen one already sent
     settled = []
     by_posting = {i["posting_id"]: i for i in autoapply.needs_you(conn, root=_root(), detail=True)}
     for pid in blocked_ids:

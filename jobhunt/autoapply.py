@@ -413,6 +413,19 @@ def load_blocked(root: Path = DEFAULT_ROOT) -> dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
+def _clicked_ids(root: Path) -> set[int]:
+    """Posting ids whose outcome ledger says a click went out (submitted, unconfirmed,
+    handed_off), even if the marker file is gone: answering a question must never reopen one."""
+    found: set[int] = set()
+    for row in _read_lines(Path(root) / LEDGER_FILE):
+        if isinstance(row, dict) and row.get("status") in CLICKED_STATUSES:
+            try:
+                found.add(int(row.get("posting_id")))
+            except (TypeError, ValueError):
+                continue
+    return found
+
+
 def requeue_blocked(root: Path, posting_ids: list[int], *, settled: list[int]) -> list[int]:
     """Clear the park marker (blocked.json) of each posting so the next run opens it again,
     and return the ids cleared. A posting with a submit marker is never touched: a click may
@@ -421,15 +434,16 @@ def requeue_blocked(root: Path, posting_ids: list[int], *, settled: list[int]) -
     root = Path(root)
     blocked = load_blocked(root)
     cleared: list[int] = []
+    clicked = _clicked_ids(root)
     for pid in posting_ids:
-        if _marker_path(root, pid).exists():
+        if _marker_path(root, pid).exists() or pid in clicked:
             continue
         if blocked.pop(str(pid), None) is not None:
             cleared.append(pid)
     if cleared:
         _write_json(root / BLOCKED_FILE, blocked)
     for pid in settled:
-        if not _marker_path(root, pid).exists():
+        if not _marker_path(root, pid).exists() and pid not in clicked:
             _append(root / NEEDS_YOU_LEDGER, json.dumps(
                 {"posting_id": pid, "status": "requeued", "at": _stamp(_now())}) + "\n")
     return cleared

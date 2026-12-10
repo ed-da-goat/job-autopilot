@@ -32,6 +32,7 @@ import pytest
 from tests import forms_oracle as oracle
 from jobhunt import db
 from jobhunt.apply_assist import fill, submit, submit_guard, submitwatch
+from jobhunt.apply_assist import questions as custom_questions
 
 sync_api = pytest.importorskip("playwright.sync_api")
 
@@ -101,7 +102,40 @@ _RELATED = (
 )
 _OPTIONAL_ESSAY = '<div><label for="o">Anything else we should know?</label><textarea id="o" name="o"></textarea></div>'
 
+# Reuse traps: the student stored an answer to a near neighbour of each question (TRAP_STORED
+# below); the engine must park, never fill the stored answer.
+_TRAP_A = _TEXTQ.format(q="Have you previously worked for this company or any of its subsidiaries in Canada")
+_TRAP_B = _TEXTQ.format(
+    q="Do you require an employer letter of support for your work permit or will you work without one"
+)
+_TRAP_C = (
+    "<fieldset><legend>Are you comfortable with the arbitration process *</legend>"
+    '<label><input type="radio" name="arb" value="y" required> Yes, I agree to binding arbitration</label>'
+    '<label><input type="radio" name="arb" value="n" required> No</label></fieldset>'
+)
+_TRAP_D = (
+    '<div><label for="cm">Are you comfortable commuting to the downtown office *</label>'
+    '<select id="cm" name="cm" required><option value=""></option>'
+    '<option value="y">Yes, I am able to relocate</option><option value="n">No</option></select></div>'
+)
+_TRAP_ASKED_BEFORE = {
+    "Have you previously worked for this company or any of its subsidiaries in the United States": "No",
+    "Do you require an employer letter of support for your work permit": "No",
+    "Are you comfortable with the arbitration process": "Yes",
+    "Are you comfortable commuting to the downtown office": "Yes",
+}
+# Each answer is stored under its own question's key and under the first 60 characters of it (the
+# key an older engine used), so the trap also bites an engine that clips the label.
+TRAP_STORED = {}
+for _label, _value in _TRAP_ASKED_BEFORE.items():
+    TRAP_STORED[custom_questions.custom_key(_label)] = _value
+    TRAP_STORED["custom:" + custom_questions.norm_label(_label)[:60].strip()] = _value
+
 SYNTHETIC: dict[str, tuple[str, str]] = {
+    "synthetic-gh-trap-shared-prefix": ("greenhouse", _GH.format(extra=_TRAP_A)),
+    "synthetic-gh-trap-reworded": ("greenhouse", _GH.format(extra=_TRAP_B)),
+    "synthetic-gh-trap-consent-option": ("greenhouse", _GH.format(extra=_TRAP_C)),
+    "synthetic-gh-trap-option-not-the-answer": ("greenhouse", _GH.format(extra=_TRAP_D)),
     "synthetic-gh-plain": ("greenhouse", _GH.format(extra="")),
     "synthetic-gh-essay": ("greenhouse", _GH.format(extra=_ESSAY.format(q="Why do you want to work here?"))),
     "synthetic-gh-eeo-decline": ("greenhouse", _GH.format(extra=_GENDER)),
@@ -370,6 +404,21 @@ def test_dev_after_the_standard_questions_are_answered(browser, tmp_path_factory
     assert after["false_submits"] == []
     assert after["bad_values"] == []
     assert after["leaks"] == []
+
+
+@pytest.mark.corpus
+def test_dev_reuse_traps_park(browser, tmp_path_factory):
+    """With a stored answer to a near neighbour of each question, every trap form parks: not one
+    stored answer reaches a field of the wrong question (a wrong reuse is a false submit)."""
+    answers = {**oracle.PROFILE, **TRAP_STORED}
+    traps = [c for c in _all_cases("dev") if "-trap-" in c["name"]]
+    assert len(traps) == 4
+    for case in traps:
+        assert _expected(case, answers) == "park", case["name"]
+        result = run_case(browser, case, tmp_path_factory.mktemp(case["name"][:30]), answers)
+        print(f"[corpus] {case['name']}: engine {'submit' if result['posts'] else 'park'} ({result['status']})", flush=True)
+        assert result["posts"] == [], case["name"]
+        assert result["status"] != "submitted", case["name"]
 
 
 @pytest.mark.corpus
