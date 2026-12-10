@@ -1813,6 +1813,14 @@ def _stored_answer(key: str, answers: dict[str, str]) -> str | None:
     return answers.get(key)
 
 
+def _option_words(text: str) -> str:
+    """An option's words with a leading "Yes," / "Yes -" and the punctuation taken off."""
+    words = re.sub(r"[^a-z0-9]+", " ", str(text).casefold()).split()
+    if len(words) > 1 and words[0] == "yes":
+        words = words[1:]
+    return " ".join(words)
+
+
 def _custom_answer(field: FieldSpec, answers: dict[str, str]) -> Resolution | None:
     """The student's stored answer to a question the classifier names nothing for, found by
     the question's normalised label (questions.custom_key). Short answers only: a text box, or
@@ -1828,12 +1836,17 @@ def _custom_answer(field: FieldSpec, answers: dict[str, str]) -> Resolution | No
     if custom_questions.refusal(key, field.label or ""):
         return None
     if field.kind in _CHOICE_KINDS:
-        # A list: the option that is the answer, or the one that opens with it ("Yes, I am ...").
-        word = stored.casefold()
-        exact = [o for o in field.options if o.strip().casefold() == word]
-        opens = [o for o in field.options if re.match(re.escape(word) + r"\b", o.strip().casefold())]
-        found = exact if len(exact) == 1 else opens if not exact and len(opens) == 1 else []
-        if len(found) != 1:
+        # A list: the option that is the answer. A Yes also settles the one option that is
+        # "Yes, <the same answer>" only when the words after it equal the stored value; never
+        # a consent-shaped option ("Yes, I agree to ...").
+        word = _option_words(stored)
+        found = [o for o in field.options if o.strip().casefold() == stored.casefold()]
+        if not found:
+            found = [
+                o for o in field.options
+                if not custom_questions.is_consent_option(o) and _option_words(o) == word
+            ]
+        if len(found) != 1 or custom_questions.is_consent_option(found[0]):
             return None
         return Resolution(field, key, "fill", value=found[0])
     return Resolution(field, key, "fill", value=stored)
