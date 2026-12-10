@@ -26,7 +26,7 @@ def _now() -> str:
 
 
 def _validate_key(key: str) -> None:
-    if key not in SEMANTIC_KEYS:
+    if key not in SEMANTIC_KEYS and not (key.startswith("custom:") and 8 < len(key) <= 80):
         raise ValueError(f"unknown semantic key: {key!r}")
 
 

@@ -413,6 +413,28 @@ def load_blocked(root: Path = DEFAULT_ROOT) -> dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
+def requeue_blocked(root: Path, posting_ids: list[int], *, settled: list[int]) -> list[int]:
+    """Clear the park marker (blocked.json) of each posting so the next run opens it again,
+    and return the ids cleared. A posting with a submit marker is never touched: a click may
+    have gone out. `settled` are the ones with nothing left to answer; their needs-you entry
+    is closed with a "requeued" line. Never fills or submits anything."""
+    root = Path(root)
+    blocked = load_blocked(root)
+    cleared: list[int] = []
+    for pid in posting_ids:
+        if _marker_path(root, pid).exists():
+            continue
+        if blocked.pop(str(pid), None) is not None:
+            cleared.append(pid)
+    if cleared:
+        _write_json(root / BLOCKED_FILE, blocked)
+    for pid in settled:
+        if not _marker_path(root, pid).exists():
+            _append(root / NEEDS_YOU_LEDGER, json.dumps(
+                {"posting_id": pid, "status": "requeued", "at": _stamp(_now())}) + "\n")
+    return cleared
+
+
 def _blocked_recently(blocked: dict[str, Any], posting_id: int, now: datetime) -> bool:
     entry = blocked.get(str(posting_id))
     if not isinstance(entry, dict):
@@ -1459,9 +1481,9 @@ class _Run:
         elif status in ("blocked", "unconfirmed", "not_submitted", "handed_off") or (
             status == "submitted" and blockers
         ):
-            self._needs_you(cand, status, reason, also_guard=bool(stops))
+            self._needs_you(cand, status, reason, also_guard=bool(stops), blockers=blockers)
         elif status == "error" and marked:
-            self._needs_you(cand, status, reason, also_guard=bool(stops))
+            self._needs_you(cand, status, reason, also_guard=bool(stops), blockers=blockers)
         if stops and not self.fatal:
             # A form that tried to submit during a fill is a bug in the fill or in the guard,
             # in dry and live mode alike. Whatever else the outcome says, no further posting
@@ -1471,7 +1493,7 @@ class _Run:
 
     def _needs_you(
         self, cand: _Candidate, status: str, reason: str, *, todo: str | None = None,
-        also_guard: bool = False,
+        also_guard: bool = False, blockers: list[str] | None = None,
     ) -> None:
         """One entry per posting. `also_guard` adds the guard's stop to an entry that has its own
         instructions, so a click beside a guard blocker is still one entry that says both."""
@@ -1488,6 +1510,7 @@ class _Run:
                 "posting_id": cand.posting_id, "company": cand.company, "title": cand.title,
                 "url": detect_module.application_url(cand.url), "status": status,
                 "reason": reason, "question": _question_of(reason),
+                "blockers": [_one_line(b, 400) for b in (blockers or [])],
                 "at": _stamp(_now()),
             }) + "\n",
         )
@@ -1681,7 +1704,7 @@ def recent_outcomes(
 
 
 def needs_you(
-    conn: sqlite3.Connection | None = None, root: Path = DEFAULT_ROOT
+    conn: sqlite3.Connection | None = None, root: Path = DEFAULT_ROOT, *, detail: bool = False
 ) -> list[dict[str, Any]]:
     """Postings waiting on the student: posting_id, company, title, url, reason, question.
     The newest entry per posting; one the student has since applied to (the database says
@@ -1691,17 +1714,22 @@ def needs_you(
         latest[row.get("posting_id")] = row
     out = []
     for pid, row in latest.items():
+        if row.get("status") == "requeued":
+            continue  # the student answered what blocked it; the next run opens it again
         if conn is not None and isinstance(pid, int):
             done = conn.execute(
                 "SELECT submitted_at FROM applications WHERE posting_id = ?", (pid,)
             ).fetchone()
             if done is not None and done["submitted_at"]:
                 continue
-        out.append({
+        entry = {
             "posting_id": pid, "company": row.get("company") or "", "title": row.get("title") or "",
             "url": row.get("url") or "", "reason": row.get("reason") or "",
             "question": row.get("question") or "",
-        })
+        }
+        if detail:  # what the questions list needs; the contract's items stay as they were
+            entry |= {"status": row.get("status") or "", "blockers": list(row.get("blockers") or [])}
+        out.append(entry)
     return out
 
 

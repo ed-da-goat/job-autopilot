@@ -17,6 +17,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from jobhunt import autoapply, eligibility, paths, procutil, schedule, setup_state
+from jobhunt.apply_assist import profile_store, provenance
+from jobhunt.apply_assist import questions as qa
 from jobhunt.setup_state import SetupError, SetupInputError
 
 RUN_STATE_REL = "data/autopilot_run.state.json"
@@ -251,7 +253,90 @@ def get_state(conn: sqlite3.Connection) -> dict:
         "schedule": read_schedule(),
         "recent": recent_outcomes(conn),
         "needs_you": needs_you(conn),
+        "questions": questions(conn),
     }
+
+
+# --- questions holding up applications ---------------------------------------------------------
+
+
+def _answered(answers: dict[str, str], qid: str) -> bool:
+    return bool(str(answers.get(qid) or "").strip())
+
+
+def _all_questions(conn: sqlite3.Connection) -> list[dict]:
+    """Every unanswered storable question: the ones parked forms wait on (with how many and
+    which companies), then the standard questions nobody has been asked yet (blocks 0).
+    Sorted by blocks, most first."""
+    answers = profile_store.get_answers(conn)
+    standing = provenance._standing_values()
+    found: dict[str, dict] = {}
+    for item in autoapply.needs_you(conn, root=_root(), detail=True):
+        if item.get("status") not in ("blocked", None, ""):
+            continue
+        for q in qa.questions_of(item):
+            if _answered(answers, q["id"]):
+                continue
+            row = found.setdefault(q["id"], {**q, "blocks": 0, "companies": [], "postings": []})
+            row["blocks"] += 1
+            row["postings"].append(item["posting_id"])
+            company = str(item.get("company") or "")
+            if company and company not in row["companies"]:
+                row["companies"].append(company)
+    for key, wording in qa.STANDARD.items():
+        if key in found or _answered(answers, key) or standing.get(key):
+            continue
+        found[key] = {"id": key, "label": wording, "key": key, "kind": qa.kind_of(key),
+                      "blocks": 0, "companies": [], "postings": []}
+    return sorted(found.values(), key=lambda r: (-r["blocks"], r["label"].casefold()))
+
+
+def questions(conn: sqlite3.Connection) -> list[dict]:
+    out = []
+    for row in _all_questions(conn):
+        shown = {k: row[k] for k in ("id", "label", "key", "kind", "blocks", "companies")}
+        out.append(shown)
+    return out
+
+
+def answer_question(conn: sqlite3.Connection, qid: object, value: object) -> dict:
+    """Store the student's answer to one question and put the postings it blocked back in the
+    queue (their park marker only). Nothing is filled or submitted here."""
+    if not isinstance(qid, str) or not isinstance(value, str):
+        raise SetupError("Choose a question and type an answer.", 400)
+    value = " ".join(value.split())
+    if not value:
+        raise SetupError("Type an answer first.", 400)
+    if len(value) > 300:
+        raise SetupError("That answer is too long. Keep it to a short line.", 400)
+    rows = {r["id"]: r for r in _all_questions(conn)}
+    row = rows.get(qid)
+    label = row["label"] if row else qid
+    if row is None and not qid.startswith(qa.CUSTOM_PREFIX) and qid not in qa.SENSITIVE_KEYS | qa.POSTING_DERIVED_KEYS:
+        raise SetupError("That question is not in the list.", 400)
+    why = qa.refusal(qid, label)
+    if why:
+        raise SetupError(why[0].upper() + why[1:], 400)
+    if row is None:
+        raise SetupError("That question is not in the list.", 400)
+    if _refresh_run(conn).get("state") == "running":
+        raise SetupError("A run is going. Save your answer when it finishes.", 409)
+    if row["kind"] == "yesno":
+        word = value.casefold().rstrip(".")
+        if word not in ("yes", "no"):
+            raise SetupError("Answer Yes or No.", 400)
+        value = "Yes" if word == "yes" else "No"
+    profile_store.set_answer(conn, qid, value)
+    answers = profile_store.get_answers(conn)
+    blocked_ids = [int(p) for p in row["postings"] if isinstance(p, int)]
+    settled = []
+    by_posting = {i["posting_id"]: i for i in autoapply.needs_you(conn, root=_root(), detail=True)}
+    for pid in blocked_ids:
+        item = by_posting.get(pid)
+        if item is not None and all(_answered(answers, q["id"]) for q in qa.questions_of(item)):
+            settled.append(pid)
+    autoapply.requeue_blocked(_root(), blocked_ids, settled=settled)
+    return get_state(conn)
 
 
 # --- actions ----------------------------------------------------------------------------------

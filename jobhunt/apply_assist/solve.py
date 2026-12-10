@@ -27,6 +27,7 @@ from jobhunt.apply_assist.keys import (
     names_company_site,
     years_at_least,
 )
+from jobhunt.apply_assist import questions as custom_questions
 from jobhunt.apply_assist.mapper import fingerprint
 from jobhunt.apply_assist.schema import FieldSpec, Resolution
 
@@ -1643,6 +1644,8 @@ def _resolve_one(
                 resolution = _autoapply_question(field, answers)
             if resolution is None:
                 resolution = _factual_question(field, answers, company, education)
+            if resolution is None:
+                resolution = _custom_answer(field, answers)
             if resolution is not None:
                 return resolution
         return Resolution(field, key, "ask", reason="unrecognized field")
@@ -1808,6 +1811,32 @@ def _stored_answer(key: str, answers: dict[str, str]) -> str | None:
     if key == "preferred_name" and not str(answers.get(key) or "").strip():
         return answers.get("first_name")
     return answers.get(key)
+
+
+def _custom_answer(field: FieldSpec, answers: dict[str, str]) -> Resolution | None:
+    """The student's stored answer to a question the classifier names nothing for, found by
+    the question's normalised label (questions.custom_key). Short answers only: a text box, or
+    a list that has exactly one matching option. Never a textarea, a checkbox or a file."""
+    if field.kind not in ("text", "email", "tel", "url", "number", "select", "radio"):
+        return None
+    key = custom_questions.custom_key(field.label or "")
+    if not custom_questions.is_custom(key):
+        return None
+    stored = str(answers.get(key) or "").strip()
+    if not stored:
+        return None
+    if custom_questions.refusal(key, field.label or ""):
+        return None
+    if field.kind in _CHOICE_KINDS:
+        # A list: the option that is the answer, or the one that opens with it ("Yes, I am ...").
+        word = stored.casefold()
+        exact = [o for o in field.options if o.strip().casefold() == word]
+        opens = [o for o in field.options if re.match(re.escape(word) + r"\b", o.strip().casefold())]
+        found = exact if len(exact) == 1 else opens if not exact and len(opens) == 1 else []
+        if len(found) != 1:
+            return None
+        return Resolution(field, key, "fill", value=found[0])
+    return Resolution(field, key, "fill", value=stored)
 
 
 def _ordinary_answer(

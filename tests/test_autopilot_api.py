@@ -44,7 +44,7 @@ def home_of(http):
 
 def test_get_state_shape(http):
     body = http.get("/api/autopilot").json()
-    assert set(body) == {"armed", "armed_at", "submit", "dry_runs", "caps", "today", "run", "schedule", "recent", "needs_you"}
+    assert set(body) == {"armed", "armed_at", "submit", "dry_runs", "caps", "today", "run", "schedule", "recent", "needs_you", "questions"}
     assert body["armed"] is False
     assert body["dry_runs"] == {"done": 0, "needed": 10}
     assert body["caps"] == {"daily": 25, "per_company_30d": 3, "max_daily": 100}
@@ -203,7 +203,7 @@ def test_state_uses_the_engine_functions(http, monkeypatch):
 
     monkeypatch.setattr(autopilot_state.autoapply, "status_summary", status_summary)
     monkeypatch.setattr(autopilot_state.autoapply, "recent_outcomes", lambda conn, limit=50, root=None: [{"posting_id": 1, "outcome": "submitted"}])
-    monkeypatch.setattr(autopilot_state.autoapply, "needs_you", lambda conn, root=None: [{"posting_id": 2, "question": "Why?"}])
+    monkeypatch.setattr(autopilot_state.autoapply, "needs_you", lambda conn, root=None, detail=False: [{"posting_id": 2, "question": "Why?"}])
     body = http.get("/api/autopilot").json()
     # `submit` is the preference this home's UI wrote, not the engine's import-time reading of it.
     assert body["dry_runs"]["done"] == 7 and body["submit"] == "handoff"

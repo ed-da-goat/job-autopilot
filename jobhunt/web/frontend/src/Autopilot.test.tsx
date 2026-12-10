@@ -103,4 +103,44 @@ describe("Autopilot", () => {
     expect(link).toHaveAttribute("href", "/api/autopilot/screenshot?path=" + encodeURIComponent("data/autoapply/shots/a b.png"));
     await waitFor(() => expect(screen.getAllByRole("link", { name: /See the filled form/ })).toHaveLength(1));
   });
+
+  it("lists questions, saves an answer with the contract body and shows the new state", async () => {
+    const withQ: AutopilotState = { ...base, questions: [
+      { id: "onsite_ok", label: "Are you open to working in person in an office?", key: "onsite_ok", kind: "yesno", blocks: 2, companies: ["Acme", "Beta"] },
+      { id: "notice_period", label: "What is your notice period?", key: "notice_period", kind: "text", blocks: 0, companies: [] },
+    ] };
+    const fetchMock = vi.fn((url: string, _init?: RequestInit) => Promise.resolve(
+      url === "/api/autopilot/answer" ? json(200, { ...withQ, questions: [withQ.questions![1]] }) : json(200, withQ)));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Autopilot/>);
+    expect(await screen.findByText("Holding up 2 applications: Acme, Beta")).toBeInTheDocument();
+    expect(screen.getByText("Many forms ask this")).toBeInTheDocument();
+    const yes = screen.getByLabelText("Are you open to working in person in an office?");
+    const save = screen.getAllByRole("button", { name: "Save" })[0];
+    expect(save).toBeDisabled();
+    fireEvent.change(yes, { target: { value: "Yes" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.queryByText(/Are you open to working in person/)).not.toBeInTheDocument());
+    const call = fetchMock.mock.calls.find((c) => c[0] === "/api/autopilot/answer")!;
+    expect(JSON.parse((call[1] as RequestInit).body as string)).toEqual({ id: "onsite_ok", value: "Yes" });
+  });
+
+  it("shows a refusal from the server beside the question", async () => {
+    const withQ: AutopilotState = { ...base, questions: [
+      { id: "custom:do you hold a clearance", label: "Do you hold a clearance?", key: "", kind: "yesno", blocks: 1, companies: ["Acme"] }] };
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(
+      url === "/api/autopilot/answer" ? json(400, { error: "Answer this one on the form yourself: it is a consent or legal statement." }) : json(200, withQ))));
+    render(<Autopilot/>);
+    fireEvent.change(await screen.findByLabelText("Do you hold a clearance?"), { target: { value: "No" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("on the form yourself");
+  });
+
+  it("hides the practice button while auto-send is armed", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, { ...ready, armed: true, submit: "click" })));
+    render(<Autopilot/>);
+    expect(await screen.findByRole("button", { name: "Turn off" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /practice applications/ })).not.toBeInTheDocument();
+    expect(screen.getByText("10 of 10 practice runs done")).toBeInTheDocument();
+  });
 });
