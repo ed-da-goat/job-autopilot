@@ -203,13 +203,15 @@ def test_state_uses_the_engine_functions(http, monkeypatch):
 
     monkeypatch.setattr(autopilot_state.autoapply, "status_summary", status_summary)
     monkeypatch.setattr(autopilot_state.autoapply, "recent_outcomes", lambda conn, limit=50, root=None: [{"posting_id": 1, "outcome": "submitted"}])
-    monkeypatch.setattr(autopilot_state.autoapply, "needs_you", lambda conn, root=None, detail=False: [{"posting_id": 2, "question": "Why?"}])
+    monkeypatch.setattr(autopilot_state.autoapply, "needs_you", lambda conn, root=None, detail=False: [{"posting_id": 2, "question": "Why?", "reason": "raw engine words"}])
     body = http.get("/api/autopilot").json()
     # `submit` is the preference this home's UI wrote, not the engine's import-time reading of it.
     assert body["dry_runs"]["done"] == 7 and body["submit"] == "handoff"
     assert body["today"] == {"submitted": 3, "parked": 2}
     assert body["recent"] == [{"posting_id": 1, "outcome": "submitted"}]
-    assert body["needs_you"] == [{"posting_id": 2, "question": "Why?"}]
+    assert body["needs_you"] == [
+        {"posting_id": 2, "company": "", "title": "", "url": "", "items": ["Open the posting and finish it by hand"]}
+    ]
 
 
 def test_state_reads_the_engine_files(http):
@@ -225,4 +227,36 @@ def test_state_reads_the_engine_files(http):
     body = http.get("/api/autopilot").json()
     assert body["dry_runs"]["done"] == 3
     assert len(body["recent"]) == 3 and body["recent"][0]["outcome"] == "dry_run"
-    assert body["needs_you"] == [{k: ask[k] for k in ("posting_id", "company", "title", "url", "reason", "question")}]
+    assert body["needs_you"] == [{
+        **{k: ask[k] for k in ("posting_id", "company", "title", "url")},
+        "items": ["Open the posting and finish it by hand"],
+    }]
+    assert "needs a human" not in json.dumps(body["needs_you"])  # the raw reason never reaches the page
+
+
+def test_needs_you_shows_plain_items_and_never_the_raw_reason(http):
+    root = home_of(http) / "data" / "autoapply"
+    root.mkdir(parents=True, exist_ok=True)
+    reason = (
+        "required field needs a human: Are you open to working in-person at our office? "
+        "(no stored answer for 'onsite_ok'); required field needs a human: Do you hold an active "
+        "security clearance? * (unrecognized field); required field needs a human: Do you hold an "
+        "active security clearance? * (unrecognized field); required checkbox is unchecked "
+        "(consent, certification and acknowledgment boxes are never auto-checked): I consent to "
+        "the storage of my data *; bot challenge: reCAPTCHA; sign-in wall: a visible password "
+        "field is on the page; no confirmation page within 30s of the click; something new"
+    )
+    ask = {"posting_id": 9, "company": "Acme", "title": "Intern", "url": "https://x.test/9",
+           "status": "blocked", "reason": reason, "question": "", "blockers": []}
+    (root / "needs-you.jsonl").write_text(json.dumps(ask) + "\n", encoding="utf-8")
+    [item] = http.get("/api/autopilot").json()["needs_you"]
+    assert item["items"] == [
+        "Answer: Are you open to working in-person at our office?",
+        "Answer: Do you hold an active security clearance?",
+        "Agree or decline on the form: I consent to the storage of my data",
+        "Solve the CAPTCHA on the form",
+        "Sign in on the company site",
+        "Check the thank-you page: we clicked Send but saw no confirmation",
+        "Open the posting and finish it by hand",
+    ]
+    assert set(item) == {"posting_id", "company", "title", "url", "items"}

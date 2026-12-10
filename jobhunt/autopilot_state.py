@@ -16,7 +16,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from jobhunt import autoapply, eligibility, paths, procutil, schedule, setup_state
+from jobhunt import autoapply, eligibility, needs_you_text, paths, procutil, schedule, setup_state
 from jobhunt.apply_assist import profile_store, provenance
 from jobhunt.apply_assist import questions as qa
 from jobhunt.setup_state import SetupError, SetupInputError
@@ -71,7 +71,16 @@ def recent_outcomes(conn: sqlite3.Connection, limit: int = 50) -> list[dict]:
 
 
 def needs_you(conn: sqlite3.Connection) -> list[dict]:
-    return autoapply.needs_you(conn, root=_root())
+    """The items for the view: plain to-do lines instead of the engine's raw reason, which
+    stays in the ledger for debugging and is never sent to the page."""
+    out = []
+    for item in autoapply.needs_you(conn, root=_root(), detail=True):
+        out.append({
+            "posting_id": item["posting_id"], "company": item.get("company", ""),
+            "title": item.get("title", ""), "url": item.get("url", ""),
+            "items": needs_you_text.plain_items(item),
+        })
+    return out
 
 
 # --- run tracking -----------------------------------------------------------------------------

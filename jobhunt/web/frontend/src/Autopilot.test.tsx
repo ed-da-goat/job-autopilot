@@ -13,7 +13,7 @@ const base: AutopilotState = {
     { posting_id: 1, company: "Acme", title: "Analyst intern", outcome: "dry_run", reason: "", screenshot: "data/autoapply/shots/a b.png", at: "2026-12-01" },
     { posting_id: 2, company: "Globex", title: "Designer", outcome: "submitted", reason: "", screenshot: "", at: "2026-12-02" },
   ],
-  needs_you: [{ posting_id: 3, company: "Initech", title: "Intern", url: "https://example.com/p", reason: "", question: "Do you have a driver license?" }],
+  needs_you: [{ posting_id: 3, company: "Initech", title: "Intern", url: "https://example.com/p", items: ["Answer: Do you have a driver license?", "Solve the CAPTCHA on the form"] }],
 };
 const ready: AutopilotState = { ...base, dry_runs: { done: 10, needed: 10 } };
 const json = (status: number, body: unknown) => ({ ok: status < 400, status, json: async () => body });
@@ -28,7 +28,8 @@ describe("Autopilot", () => {
     expect(screen.getByText("Acme")).toBeInTheDocument();
     expect(screen.getByText("Practice: filled, not sent")).toBeInTheDocument();
     expect(screen.getByText("Sent")).toBeInTheDocument();
-    expect(screen.getByText("Do you have a driver license?")).toBeInTheDocument();
+    expect(screen.getByText("Answer: Do you have a driver license?")).toBeInTheDocument();
+    expect(screen.getByText("Solve the CAPTCHA on the form")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Open the posting/ })).toHaveAttribute("href", "https://example.com/p");
     expect(screen.getByText(/Your computer must be on and awake/)).toBeInTheDocument();
   });

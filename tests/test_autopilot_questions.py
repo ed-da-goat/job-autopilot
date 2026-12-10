@@ -121,3 +121,37 @@ def test_custom_key_is_stored_by_profile_store(tmp_path):
     profile_store.set_answer(conn, "custom:some question here", "x")
     with pytest.raises(ValueError):
         profile_store.set_answer(conn, "not a key", "x")
+
+
+def test_every_engine_reason_has_a_plain_line():
+    from jobhunt.needs_you_text import FALLBACK, plain_items
+
+    cases = {
+        "required field was skipped: Resume (unsupported kind)": "Answer: Resume",
+        "required field failed to fill: Phone (boom)": "Answer: Phone",
+        "required field did not stick after filling: Spanish (SPA)": "Answer: Spanish (SPA)",
+        "required question is unanswered: Why us? *": "Answer: Why us?",
+        "required question the gate cannot read: Pick one": "Answer: Pick one",
+        "AI-drafted answer is never auto-submitted: Why us?": "Answer: Why us?",
+        'honesty gate: no answer from you stands behind "Do you hold a clearance?" '
+        "(source: none recorded); answer it yourself": "Answer: Do you hold a clearance?",
+        "bot challenge: reCAPTCHA": "Solve the CAPTCHA on the form",
+        "human check after the click, not interacted with: reCAPTCHA":
+            "Finish the human check on the form (CAPTCHA or emailed code), then send it",
+        "sign-in / create-account wall: page says \"Create account\"": "Sign in on the company site",
+        "already attempted: marker /x exists (status clicking); never clicked a second time":
+            "Check whether you already applied, and mark it in the app if you did",
+        "resume upload failed (Resume): nope": "Attach your resume on the form",
+        "no resume upload was recorded: the form's resume input was never filled":
+            "Attach your resume on the form",
+        "the application WAS submitted but the DB record failed (X: y): fix the DB record by hand":
+            "Mark it as applied in the app: the site took it",
+        "no confirmation page seen within 10 min of the handoff":
+            "Check whether you sent it: the form was handed to you and no confirmation was seen",
+        "ATS 'workday' is not one of greenhouse": "This job site is not supported yet: apply by hand",
+        "fill error: boom": FALLBACK,
+        "Error: browser crashed": FALLBACK,
+    }
+    for reason, want in cases.items():
+        assert plain_items({"reason": reason}) == [want], reason
+    assert plain_items({}) == [FALLBACK]
