@@ -17,7 +17,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
 
@@ -28,7 +28,20 @@ jobs:
 
       - run: uv sync
 
-      - run: uv run pytest -q
+      - run: uv run pytest -q -m "not corpus"
+
+  # The saved-form judge (zero false submits on dev and held-out forms). It tests engine
+  # logic, not the OS, so it runs once, on Linux.
+  corpus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv sync
+      - run: uv run pytest -q -m corpus tests/test_form_corpus.py
 
   ui:
     runs-on: ubuntu-latest

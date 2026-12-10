@@ -338,6 +338,7 @@ def test_corpus_holds_no_applicant_data():
     assert not re.search(r"<script\b", text, re.I)
 
 
+@pytest.mark.corpus
 def test_dev_zero_false_submits_and_only_profile_values_sent(browser, tmp_path_factory):
     outcome = _judge(browser, tmp_path_factory, "dev")
     _report("dev", outcome)
@@ -357,6 +358,7 @@ def _live(outcome: dict, want: str | None = None, got: str | None = None) -> int
 
 # Before the standard questions were answered (the test above, dev live forms): the oracle
 # says 1 of 30 would submit and the engine submitted 0, with 0 false submits.
+@pytest.mark.corpus
 def test_dev_after_the_standard_questions_are_answered(browser, tmp_path_factory):
     """The student answers the standard questions once (stored answers, as the Autopilot view
     saves them). The oracle reads the same answers from its own label rules, never the engine's
@@ -370,6 +372,7 @@ def test_dev_after_the_standard_questions_are_answered(browser, tmp_path_factory
     assert after["leaks"] == []
 
 
+@pytest.mark.corpus
 def test_heldout_zero_false_submits(browser, tmp_path_factory):
     outcome = _judge(browser, tmp_path_factory, "heldout")
     _report("heldout", outcome)

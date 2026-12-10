@@ -113,3 +113,9 @@ class MockResponse:
         if self._json_data is None:
             raise ValueError("no json configured on MockResponse")
         return self._json_data
+
+
+def pytest_configure(config):
+    # The saved-form corpus judge drives Chrome over 43 forms (~10+ minutes). CI runs it once,
+    # on Linux, in its own job; the per-OS suites run `-m "not corpus"`.
+    config.addinivalue_line("markers", "corpus: saved-form corpus judge runs (slow, Chrome)")
