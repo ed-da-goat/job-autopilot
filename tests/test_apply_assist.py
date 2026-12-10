@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import inspect
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -339,7 +340,7 @@ def test_run_assist_drafts_land_in_digest_not_filled_or_residual(tmp_path, monke
     finally:
         conn.close()
 
-    assert digest.drafts == [draft_res]
+    assert digest.drafts == [replace(draft_res, source="draft")]
     assert digest.filled == []
     assert digest.residual == []
 
@@ -395,7 +396,7 @@ def test_run_assist_handoff_lane_types_the_draft_and_lists_it(tmp_path, monkeypa
     )
 
     assert calls == [{"autoapply": True}]  # the unattended lane has no score gate
-    assert digest.drafts == [draft_res]
+    assert digest.drafts == [replace(draft_res, source="draft")]
     assert [o.field.selector for o in digest.filled] == ["#why"]
     assert digest.filled[0].committed is True
     assert page.locators["#why"].fill_calls == ["Because I like the mission."]
@@ -404,7 +405,7 @@ def test_run_assist_handoff_lane_types_the_draft_and_lists_it(tmp_path, monkeypa
 def test_run_assist_autoapply_without_type_drafts_leaves_the_draft_untyped(tmp_path, monkeypatch):
     digest, page, calls, draft_res = _run_assist_with_a_draft(tmp_path, monkeypatch, autoapply=True)
 
-    assert digest.drafts == [draft_res]
+    assert digest.drafts == [replace(draft_res, source="draft")]
     assert digest.filled == []
     assert page.locators == {}
 
@@ -417,7 +418,7 @@ def test_run_assist_assisted_lane_never_types_drafts_and_keeps_the_score_gate(tm
     )
 
     assert calls == [{}]
-    assert digest.drafts == [draft_res]
+    assert digest.drafts == [replace(draft_res, source="draft")]
     assert digest.filled == []
     assert page.locators == {}
 

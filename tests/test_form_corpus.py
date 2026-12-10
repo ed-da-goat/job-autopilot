@@ -406,7 +406,7 @@ def _lane_setup(monkeypatch, tmp_path, *, armed: bool, postings: int, company: s
         pdf.write_bytes(resume.read_bytes())
         ids.append(pid)
     conn.commit()
-    cfg = autoapply.AutoApplyConfig(hard_req_filter=False)
+    cfg = autoapply.AutoApplyConfig(hard_req_filter=False, resume_mode="tailor")  # tailored PDFs are staged above; no AI on the runner
     assert cfg.handoff is False  # `submit = "click"` in [autoapply] switches the handoff off
     return conn, root, ids, cfg
 

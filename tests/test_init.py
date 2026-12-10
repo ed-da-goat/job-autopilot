@@ -319,9 +319,15 @@ def test_doctor_warns_answers_and_variant_on_a_tree_with_no_database(root):
 
 
 def test_doctor_reports_a_missing_pdf_converter(root, monkeypatch):
+    from jobhunt import eligibility
     from jobhunt.resume import docx_resume
 
-    monkeypatch.setattr(docx_resume, "pdf_converter", lambda: None)
+    # Tailor mode: in base mode (what a machine without the claude CLI gets) a missing converter is "not needed".
+    tailor = dataclasses.replace(
+        eligibility.user_preferences(), resume=eligibility.ResumeConfig(mode="tailor")
+    )
+    monkeypatch.setattr(eligibility, "user_preferences", lambda: tailor)
+    monkeypatch.setattr(docx_resume, "pdf_converter", lambda: None)  # none at all: LibreOffice, Word, Chrome
     check = {c.name: c for c in sw.run_doctor(root)}["pdf converter"]
     assert check.status == "warn" and "brew install --cask libreoffice" in check.detail
     monkeypatch.setattr(docx_resume, "pdf_converter", lambda: "word")

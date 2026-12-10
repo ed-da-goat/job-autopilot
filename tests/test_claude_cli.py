@@ -23,6 +23,10 @@ FAKE_CLAUDE = textwrap.dedent(
     """\
     #!{python}
     import json, os, sys, time
+    # The product speaks UTF-8 to every CLI; a Windows console default (cp1252) would mangle it.
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     scn = json.load(open(os.environ["FAKE_CLAUDE_SCENARIO"]))
     rec = {{
         "argv": sys.argv[1:],

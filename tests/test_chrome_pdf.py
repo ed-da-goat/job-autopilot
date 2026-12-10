@@ -26,6 +26,12 @@ def _world(monkeypatch, tmp_path, *, soffice: bool, word: bool, chrome: bool):
     fake.write_text("#!/bin/sh\necho LibreOffice 1\n" if soffice else "#!/bin/sh\nexit 127\n")
     fake.chmod(0o755)
     monkeypatch.setattr(docx_resume.shutil, "which", lambda name: str(fake) if soffice else None)
+    # The `soffice --version` probe: a shell-script stand-in cannot run on Windows, so answer it here.
+    monkeypatch.setattr(
+        docx_resume.subprocess,
+        "run",
+        lambda argv, **kw: subprocess.CompletedProcess(argv, 0 if soffice else 127, b"", b""),
+    )
     monkeypatch.setattr(docx_resume, "SOFFICE", str(tmp_path / "missing-soffice"))
     monkeypatch.setattr(docx_resume, "WORD_APP", tmp_path if word else tmp_path / "no-word.app")
     monkeypatch.setattr(chrome_pdf, "chrome_available", lambda: chrome)
@@ -117,7 +123,9 @@ def test_chrome_renders_the_example_resume_to_one_page(tmp_path):
     assert pdf.read_bytes().startswith(b"%PDF")
     assert docx_resume.pdf_page_count(pdf) == 1
     if shutil.which("pdftotext"):
-        text = subprocess.run(["pdftotext", str(pdf), "-"], capture_output=True, text=True, encoding="utf-8", check=True).stdout
+        txt = tmp_path / "resume.txt"
+        subprocess.run(["pdftotext", "-enc", "UTF-8", str(pdf), str(txt)], capture_output=True, check=True)
+        text = txt.read_text(encoding="utf-8")
         assert "ALEX RIVERA" in text and "Operations Analyst" in text
 
 

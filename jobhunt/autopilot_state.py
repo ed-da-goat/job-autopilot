@@ -2,14 +2,12 @@
 
 Every function returns the full AutopilotState (see get_state). The submit engine lives in
 jobhunt/autoapply.py; the three read functions (status_summary, recent_outcomes, needs_you) are
-called through the adapters below, which fall back to reading the engine's files when a function
-is missing or has an older shape. Runs are serialised: one run at a time across practice, real
-and find-jobs, tracked in data/autopilot_run.state.json and the find-jobs state file.
+called through the thin wrappers below, with this home's autoapply folder. Runs are serialised:
+one run at a time across practice, real and find-jobs, tracked in data/autopilot_run.state.json and the find-jobs state file.
 """
 
 from __future__ import annotations
 
-import inspect
 import json
 import os
 import sqlite3
@@ -17,7 +15,6 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 from jobhunt import autoapply, eligibility, paths, procutil, schedule, setup_state
 from jobhunt.setup_state import SetupError, SetupInputError
@@ -48,95 +45,31 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-# --- engine adapters --------------------------------------------------------------------------
-
-
-def _call(name: str, conn: sqlite3.Connection, **extra: Any) -> Any:
-    """Call autoapply.<name> in either shape: (conn, ...) for the new engine, (root, conn=) for today's."""
-    func = getattr(autoapply, name, None)
-    if func is None:
-        raise AttributeError(name)
-    params = list(inspect.signature(func).parameters)
-    if params and params[0] == "conn":
-        return func(conn, **extra)
-    return func(_root(), conn=conn, **extra) if "conn" in params else func(_root(), **extra)
-
-
-def _engine_state() -> dict:
-    return autoapply.load_state(_root())
+# --- engine reads -----------------------------------------------------------------------------
+# The engine (jobhunt/autoapply.py) owns the files; these pass it this home's autoapply folder,
+# because its DEFAULT_ROOT is relative to the working directory.
 
 
 def engine_status(conn: sqlite3.Connection) -> dict:
     """{armed, armed_at, dry_runs_done, dry_runs_needed, submit_mode, today_submitted, today_parked}."""
-    try:
-        raw = _call("status_summary", conn)
-        if not isinstance(raw, dict):
-            raise TypeError("status_summary")
-    except Exception:
-        raw = {}
-    state = _engine_state()
-    done = raw.get("dry_runs_done", raw.get("dry_runs"))
-    if isinstance(done, bool) or not isinstance(done, int):
-        done = autoapply._dry_counts(state, conn)[0]
-    submitted = raw.get("today_submitted", raw.get("submitted_today", 0))
-    parked = raw.get("today_parked", raw.get("needs_you", 0))
+    raw = autoapply.status_summary(_root(), conn=conn)
     return {
-        "armed": bool(raw.get("armed", bool(state["armed_at"]))),
-        "armed_at": str(raw.get("armed_at") or state["armed_at"] or ""),
-        "dry_runs_done": done,
-        "dry_runs_needed": int(raw.get("dry_runs_needed") or DRY_RUNS_NEEDED),
+        "armed": bool(raw["armed"]),
+        "armed_at": str(raw["armed_at"] or ""),
+        "dry_runs_done": int(raw["dry_runs_done"]),
+        "dry_runs_needed": int(raw["dry_runs_needed"] or DRY_RUNS_NEEDED),
         "submit_mode": raw.get("submit_mode"),
-        "today_submitted": int(submitted or 0),
-        "today_parked": int(parked or 0),
+        "today_submitted": int(raw["today_submitted"] or 0),
+        "today_parked": int(raw["today_parked"] or 0),
     }
 
 
-_OUTCOME_FROM_STATUS = {"dry_run_ok": "dry_run", "blocked": "blocked"}
-
-
 def recent_outcomes(conn: sqlite3.Connection, limit: int = 50) -> list[dict]:
-    try:
-        rows = _call("recent_outcomes", conn, limit=limit)
-        if isinstance(rows, list):
-            return rows[:limit]
-    except Exception:
-        pass
-    out = []
-    for entry in reversed(_engine_state()["dry_runs"]):
-        pid = entry.get("posting_id")
-        row = conn.execute(
-            "SELECT company, title FROM postings WHERE id = ?", (pid,)
-        ).fetchone() if isinstance(pid, int) else None
-        out.append({
-            "posting_id": pid,
-            "company": row[0] if row else "",
-            "title": row[1] if row else "",
-            "outcome": _OUTCOME_FROM_STATUS.get(str(entry.get("status")), "parked"),
-            "reason": "",
-            "screenshot": "",
-            "at": str(entry.get("at") or ""),
-        })
-        if len(out) >= limit:
-            break
-    return out
+    return autoapply.recent_outcomes(conn, limit=limit, root=_root())
 
 
 def needs_you(conn: sqlite3.Connection) -> list[dict]:
-    try:
-        rows = _call("needs_you", conn)
-        if isinstance(rows, list):
-            return rows
-    except Exception:
-        pass
-    try:
-        text = (_root() / autoapply.NEEDS_YOU_FILE).read_text(encoding="utf-8")
-    except OSError:
-        return []
-    return [
-        {"posting_id": None, "company": line[3:].strip(), "title": "", "url": "", "reason": "", "question": ""}
-        for line in text.splitlines()
-        if line.startswith("## ")
-    ]
+    return autoapply.needs_you(conn, root=_root())
 
 
 # --- run tracking -----------------------------------------------------------------------------
@@ -304,7 +237,7 @@ def get_state(conn: sqlite3.Connection) -> dict:
     return {
         "armed": info["armed"],
         "armed_at": info["armed_at"],
-        "submit": info["submit_mode"] if info["submit_mode"] in SUBMIT_MODES else read_submit_mode(),
+        "submit": read_submit_mode(),
         "dry_runs": {"done": info["dry_runs_done"], "needed": info["dry_runs_needed"]},
         "caps": read_caps(),
         "today": {"submitted": info["today_submitted"], "parked": info["today_parked"]},

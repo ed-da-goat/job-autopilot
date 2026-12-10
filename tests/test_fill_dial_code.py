@@ -186,12 +186,14 @@ def test_the_pick_counts_for_a_combobox_only():
     assert fill._matches("United States", "+1", False) is False
 
 
-def test_picked_is_the_last_field_of_an_outcome_and_empty_by_default():
-    assert [f.name for f in dataclasses.fields(FillOutcome)][-1] == "picked"
+def test_picked_stays_in_place_and_source_is_appended_after_it_and_both_default_empty():
+    # Fields are append-only so positional callers keep working; `source` (provenance) was added after `picked`.
+    assert [f.name for f in dataclasses.fields(FillOutcome)][-2:] == ["picked", "source"]
     field = FieldSpec(selector="#country", kind="text", label="Country")
     outcome = FillOutcome(field, "country", "United States", "United States", True)
     assert outcome.picked == ""
     assert outcome.to_dict()["picked"] == ""
+    assert outcome.source == ""
 
 
 # --- the three call sites, without a browser -----------------------------------

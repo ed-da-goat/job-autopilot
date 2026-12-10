@@ -39,7 +39,7 @@ def parse_time(value: object) -> tuple[int, int]:
 def how() -> str:
     if sys.platform == "darwin":
         return "launchd"
-    if sys.platform.startswith("win") or os.name == "nt":
+    if sys.platform.startswith("win"):
         return "task-scheduler"
     return "cron"
 

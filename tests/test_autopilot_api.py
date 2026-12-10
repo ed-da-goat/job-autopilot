@@ -196,25 +196,33 @@ def test_cross_origin_post_blocked(http):
     assert r.status_code == 403
 
 
-def test_adapter_uses_new_engine_functions_when_present(http, monkeypatch):
-    def status_summary(conn):
+def test_state_uses_the_engine_functions(http, monkeypatch):
+    def status_summary(root, conn=None):
         return {"armed": False, "armed_at": "", "approved_text": "", "dry_runs_done": 7, "dry_runs_needed": 10,
                 "submit_mode": "click", "today_submitted": 3, "today_parked": 2, "caps": {}}
 
-    monkeypatch.setattr(autopilot_state.autoapply, "status_summary", status_summary, raising=False)
-    monkeypatch.setattr(autopilot_state.autoapply, "recent_outcomes", lambda conn, limit=50: [{"posting_id": 1, "outcome": "submitted"}], raising=False)
-    monkeypatch.setattr(autopilot_state.autoapply, "needs_you", lambda conn: [{"posting_id": 2, "question": "Why?"}], raising=False)
+    monkeypatch.setattr(autopilot_state.autoapply, "status_summary", status_summary)
+    monkeypatch.setattr(autopilot_state.autoapply, "recent_outcomes", lambda conn, limit=50, root=None: [{"posting_id": 1, "outcome": "submitted"}])
+    monkeypatch.setattr(autopilot_state.autoapply, "needs_you", lambda conn, root=None: [{"posting_id": 2, "question": "Why?"}])
     body = http.get("/api/autopilot").json()
-    assert body["dry_runs"]["done"] == 7 and body["submit"] == "click"
+    # `submit` is the preference this home's UI wrote, not the engine's import-time reading of it.
+    assert body["dry_runs"]["done"] == 7 and body["submit"] == "handoff"
     assert body["today"] == {"submitted": 3, "parked": 2}
     assert body["recent"] == [{"posting_id": 1, "outcome": "submitted"}]
     assert body["needs_you"] == [{"posting_id": 2, "question": "Why?"}]
 
 
-def test_adapter_falls_back_to_files(http):
+def test_state_reads_the_engine_files(http):
     seed_dry_runs(home_of(http), 3)
-    (home_of(http) / "data" / "autoapply" / "needs-you.md").write_text("# Needs you\n\n## Acme: Intern\n\nbody\n")
+    root = home_of(http) / "data" / "autoapply"
+    rows = [
+        {"posting_id": i, "company": "Co", "title": "Intern", "status": "dry_run_ok", "reason": "", "at": "2026-01-01T00:00:00Z"}
+        for i in range(3)
+    ]
+    (root / "outcomes.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    ask = {"posting_id": 7, "company": "Acme", "title": "Intern", "url": "https://x.test/7", "reason": "needs a human", "question": "Why us?"}
+    (root / "needs-you.jsonl").write_text(json.dumps(ask) + "\n", encoding="utf-8")
     body = http.get("/api/autopilot").json()
     assert body["dry_runs"]["done"] == 3
     assert len(body["recent"]) == 3 and body["recent"][0]["outcome"] == "dry_run"
-    assert body["needs_you"][0]["company"] == "Acme: Intern"
+    assert body["needs_you"] == [{k: ask[k] for k in ("posting_id", "company", "title", "url", "reason", "question")}]

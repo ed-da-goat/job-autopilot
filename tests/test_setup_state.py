@@ -181,7 +181,8 @@ def test_pdf_saved_under_a_fixed_name(home, conn):
     assert prefs["resume"] == {"base_pdf": "data/resume.pdf", "mode": "base"}
     row = conn.execute("SELECT * FROM resume_variants WHERE path = 'data/resume.pdf'").fetchone()
     assert row is not None and row["reviewed_at"]
-    assert not list((home / "data").glob("*Resume*"))
+    # case-sensitive on every OS: Windows globbing ignores case and would match the fixed `resume.pdf`
+    assert not [f for f in (home / "data").iterdir() if "Resume" in f.name]
 
 
 @pytest.mark.parametrize(

@@ -1665,8 +1665,10 @@ def test_a_missing_pdf_converter_stops_the_run_and_blocks_nothing(conn, root):
 
 def test_the_default_tailor_checks_for_a_converter_before_any_model_call(conn, monkeypatch):
     from jobhunt import autotailor
+    from jobhunt.connectors import ai
     from jobhunt.resume import docx_resume
 
+    monkeypatch.setattr(ai, "available", lambda: (True, ""))
     monkeypatch.setattr(docx_resume, "pdf_converter", lambda: None)
     monkeypatch.setattr(autotailor, "tailor_posting", lambda *a, **k: pytest.fail("model call before converter check"))
     with pytest.raises(docx_resume.PdfConverterMissing):
