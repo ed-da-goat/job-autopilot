@@ -401,7 +401,7 @@ def _answers_check(root: Path) -> Check:
     from jobhunt.apply_assist.profile_store import answer_for_preference
 
     fix = (
-        f"finish the setup page ({SETUP_PAGE_HINT})"
+        f"finish the setup page (`jobhunt ui`)"
         if _installed()
         else "run `uv run python -m jobhunt init`, which loads data/answers.local.md; fill any [FILL] first"
     )
@@ -459,7 +459,7 @@ def _resume_mode_check(root: Path) -> Check:
         if (root / base_pdf).is_file():
             return Check("resume mode", "ok", f"base: uploads {base_pdf} as it is, no AI needed")
         if _installed():
-            return Check("resume mode", "warn", f"base: no resume yet; upload it on the setup page ({SETUP_PAGE_HINT})")
+            return Check("resume mode", "warn", f"base: no resume yet; upload it on the setup page (`jobhunt ui`)")
         return Check("resume mode", "warn", f"base: {base_pdf} is missing; add your resume PDF there")
     if claude_cli.cli_found():
         return Check("resume mode", "ok", "tailor: claude CLI found (AI tailoring on)")
@@ -519,7 +519,7 @@ def run_doctor(root: Path) -> list[Check]:
     holes = _placeholders(root)
     if installed:
         checks.append(
-            Check("placeholders", "warn", f"some answers are still blank: finish the setup page ({SETUP_PAGE_HINT})")
+            Check("placeholders", "warn", f"some answers are still blank: finish the setup page (`jobhunt ui`)")
             if holes
             else Check("placeholders", "ok", "no blank answers left")
         )
@@ -533,7 +533,7 @@ def run_doctor(root: Path) -> list[Check]:
     stale = _example_persona_left(root)
     if installed:
         checks.append(
-            Check("example data", "warn", f"example values are still in place: finish the setup page ({SETUP_PAGE_HINT})")
+            Check("example data", "warn", f"example values are still in place: finish the setup page (`jobhunt ui`)")
             if stale
             else Check("example data", "ok", "none of the example persona is left")
         )
