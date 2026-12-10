@@ -602,6 +602,27 @@ def schedule_status() -> None:
     print(f"daily run: {'on' if info['installed'] else 'off'} ({info['how']})")
 
 
+@app.command(name="canary")
+def canary_cmd(
+    n: int = typer.Option(15, "--n", help="Live forms to judge, split evenly over Greenhouse, Lever and Ashby."),
+    out: str = typer.Option("canary", "--out", help="Folder for canary-report.json and canary-report.md."),
+    seed: str | None = typer.Option(None, "--seed", help="Selection seed (default: the ISO week)."),
+    max_boards: int = typer.Option(12, "--max-boards", help="Most boards fetched per ATS while choosing."),
+) -> None:
+    """Fill live public forms in dry mode and report how many would send. Never submits: it runs
+    the dry gate only and aborts any application POST or PUT at the browser. Exits 1 if one was tried."""
+    from jobhunt import canary as canary_module
+
+    seed = seed or canary_module.week_seed()
+    postings, shortfalls = canary_module.pick_live(n, seed, log=print, max_boards=max_boards)
+    print(f"chose {len(postings)} postings (seed {seed}); shortfall {shortfalls}")
+    report = canary_module.run_canary(postings, Path(out), shortfalls=shortfalls, log=print)
+    print(canary_module.render_markdown(report))
+    if report["summary"]["submit_attempts"]:
+        print("canary: an application submit was attempted and aborted", file=sys.stderr)
+        raise typer.Exit(code=1)
+
+
 @autoapply_app.command("run")
 def autoapply_run(
     limit: int | None = typer.Option(
