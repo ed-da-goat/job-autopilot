@@ -8,6 +8,10 @@ export interface RecentOutcome {
 export interface NeedsYouItem {
   posting_id: string | number; company: string; title: string; url: string; reason: string; question: string;
 }
+export interface Question {
+  id: string; label: string; key: string; kind: "text" | "choice" | "yesno"; options?: string[];
+  blocks: number; companies: string[];
+}
 export interface AutopilotState {
   armed: boolean; armed_at: string; submit: "handoff" | "click";
   dry_runs: { done: number; needed: number };
@@ -17,6 +21,7 @@ export interface AutopilotState {
   schedule: { enabled: boolean; time: string; installed: boolean; how: "launchd" | "task-scheduler" | "cron" | "" };
   recent: RecentOutcome[];
   needs_you: NeedsYouItem[];
+  questions?: Question[];
 }
 
 type Errors = Record<string, string>;
@@ -80,9 +85,9 @@ function PracticeSection({ state, onState }: { state: AutopilotState; onState: (
     intro="The tool fills in real applications but does not send them. That lets you check its work before you trust it.">
     <p className="step-note" id="ap-practice-count">{Math.min(done, needed)} of {needed} practice runs done</p>
     <div className="setup-actions">
-      <button type="button" className="primary" onClick={start} disabled={running || busy} aria-describedby="ap-practice-count">
+      {!state.armed && <button type="button" className="primary" onClick={start} disabled={running || busy} aria-describedby="ap-practice-count">
         {running ? "Practicing…" : "Run practice applications"}
-      </button>
+      </button>}
       <Message text={error}/>
     </div>
     {(running || state.run.state === "failed" || state.run.state === "done") && state.run.kind === "practice" &&
@@ -110,6 +115,51 @@ function CheckSection({ state }: { state: AutopilotState }) {
                aria-label={`See the filled form for ${r.company}, ${r.title}`}>See the filled form</a>}
         </li>)}
       </ul>}
+  </Section>;
+}
+
+function QuestionRow({ q, onState }: { q: Question; onState: (s: AutopilotState) => void }) {
+  const [value, setValue] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const options = q.kind === "yesno" ? ["Yes", "No"] : q.kind === "choice" ? q.options ?? [] : [];
+  const inputId = `ap-q-${q.id.replace(/[^a-z0-9]+/gi, "-")}`;
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true); setError("");
+    const r = await jsonPost("/api/autopilot/answer", { id: q.id, value });
+    setBusy(false);
+    if (r.ok) onState(r.state); else setError(r.message || Object.values(r.errors).join(" "));
+  }
+  const hold = q.blocks > 0
+    ? `Holding up ${q.blocks} ${q.blocks === 1 ? "application" : "applications"}${q.companies.length ? `: ${q.companies.slice(0, 3).join(", ")}${q.companies.length > 3 ? " and more" : ""}` : ""}`
+    : "Many forms ask this";
+  return <li>
+    <form onSubmit={save} noValidate className="ap-question">
+      <div>
+        <label htmlFor={inputId}><strong>{q.label}</strong></label>
+        <small>{hold}</small>
+      </div>
+      <div className="setup-actions">
+        {options.length > 0
+          ? <select id={inputId} value={value} onChange={(e) => setValue(e.target.value)}>
+              <option value="">Choose</option>
+              {options.map((o) => <option key={o} value={o}>{o}</option>)}
+            </select>
+          : <input id={inputId} type="text" value={value} maxLength={300} onChange={(e) => setValue(e.target.value)}/>}
+        <button type="submit" className="primary" disabled={busy || !value.trim()}>{busy ? "Saving…" : "Save"}</button>
+        <Message text={error}/>
+      </div>
+    </form>
+  </li>;
+}
+
+function QuestionsSection({ state, onState }: { state: AutopilotState; onState: (s: AutopilotState) => void }) {
+  const questions = state.questions ?? [];
+  return <Section id="ap-questions" title="Questions holding up applications"
+    intro="Answer a question once and every later application that asks it is filled in for you. Answers that are consent, legal or in your own words stay on the form.">
+    {questions.length === 0 ? <p className="step-note">No questions are holding anything up.</p> :
+      <ul className="ap-list">{questions.map((q) => <QuestionRow key={q.id} q={q} onState={onState}/>)}</ul>}
   </Section>;
 }
 
@@ -309,6 +359,7 @@ export function Autopilot() {
     {state && <div className="setup-steps">
       <PracticeSection state={state} onState={update}/>
       <CheckSection state={state}/>
+      <QuestionsSection state={state} onState={update}/>
       <NeedsSection state={state}/>
       <AutoSendSection key={state.armed ? "on" : "off"} state={state} onState={update}/>
       <LimitsSection state={state} onState={update}/>
