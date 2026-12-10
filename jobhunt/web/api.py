@@ -507,6 +507,11 @@ def create_api_router(get_conn: Callable) -> APIRouter:
     def api_autopilot_practice(conn: sqlite3.Connection = Depends(get_conn)):
         return autopilot_call(lambda: autopilot_state.start_practice(conn))
 
+    @router.post("/autopilot/answer")
+    def api_autopilot_answer(payload: Any = Body(None), conn: sqlite3.Connection = Depends(get_conn)):
+        body = payload if isinstance(payload, dict) else {}
+        return autopilot_call(lambda: autopilot_state.answer_question(conn, body.get("id"), body.get("value")))
+
     @router.post("/autopilot/run")
     def api_autopilot_run(conn: sqlite3.Connection = Depends(get_conn)):
         return autopilot_call(lambda: autopilot_state.start_real(conn))

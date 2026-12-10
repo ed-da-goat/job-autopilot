@@ -1,0 +1,155 @@
+"""The questions that park a form, grouped so the student answers each once.
+
+A parked posting's blockers name the form questions the stored answers did not cover. This
+module turns those blocker strings into questions with a stable id, decides which ones a
+stored answer may settle, and says which standard questions most forms ask.
+
+Two kinds of id:
+- a canonical key from keys.py ("onsite_ok"): the answer is stored under that key, exactly as
+  `apply-profile` would, so every later form the classifier names that key fills it;
+- "custom:<normalised label>": a question the classifier names nothing for. The answer is
+  stored under that id and solve._custom_answer fills a later field with the same label.
+
+The id is the only thing both sides share, so one normaliser serves the parser here and the
+resolver there. Consent, legal attestations, essays and questions that depend on the company
+are never stored: the student answers those on the form.
+"""
+
+from __future__ import annotations
+
+import re
+
+from jobhunt.apply_assist.keys import POSTING_DERIVED_KEYS, SENSITIVE_KEYS, YES_NO_KEYS
+
+CUSTOM_PREFIX = "custom:"
+_LABEL_CHARS = 60  # a clipped label ("...") and the whole label must give one id
+
+# Questions most forms ask that the student's basic profile does not already settle, counted
+# over the required questions of the 30 saved dev forms (tests/fixtures/forms/dev) as the
+# number of forms asking each (canonical key from keys.classify): sponsorship 19,
+# work_authorization 17, how_heard 9, country 8, onsite_ok 7, location 6,
+# willing_to_relocate 3, salary_expectation 3, notice_period 2, start_date 1.
+# Every key has one fixed wording and, for yes/no keys, one meaning: the stored Yes or No is
+# what the engine types on every later form that names the key.
+STANDARD: dict[str, str] = {
+    "sponsorship": "Will you now or in the future require visa sponsorship to work in the United States?",
+    "work_authorization": "Are you legally authorized to work in the United States?",
+    "how_heard": "How did you hear about us?",
+    "country": "Which country do you live in?",
+    "onsite_ok": "Are you open to working in person in an office?",
+    "location": "Where do you live (city and state)?",
+    "willing_to_relocate": "Are you willing to relocate for a job?",
+    "salary_expectation": "What are your salary expectations?",
+    "notice_period": "What is your notice period?",
+    "start_date": "When is the earliest you could start?",
+}
+# Keys a parked form may also name; they get the same single-wording treatment.
+OTHER_WORDING: dict[str, str] = {
+    "school": "Which school do you attend?",
+    "degree": "What degree are you earning or have you earned?",
+    "address_state": "Which state do you live in?",
+    "address_city": "Which city do you live in?",
+    "current_company": "Who is your current or most recent employer?",
+    "current_title": "What is your current or most recent job title?",
+    "github": "What is your GitHub profile link?",
+    "website": "What is your website or portfolio link?",
+}
+WORDING: dict[str, str] = {**STANDARD, **OTHER_WORDING}
+
+_CONSENT = re.compile(
+    r"\b(consent|agree|certify|certif|acknowledg|attest|affirm|declare|authori[sz]e us"
+    r"|authori[sz]e the company|background check|privacy|data (?:processing|protection)"
+    r"|terms|true and (?:complete|accurate)|i understand|under penalty|signature)",
+    re.I,
+)
+_ESSAY = re.compile(
+    r"\b(tell us|describe|why |explain|share an example|in your own words|walk us through"
+    r"|cover letter|what interests|what excites|what motivates|elaborate)",
+    re.I,
+)
+_FOLLOW_UP = re.compile(r"^(if|please)\b.*\b(explain|specify|describe|elaborate|list)\b", re.I)
+_YES_NO_LEAD = re.compile(
+    r"^(are|do|does|did|have|has|had|will|would|can|could|is|were|was)\b", re.I
+)
+
+
+def clean_label(label: str) -> str:
+    text = " ".join(str(label or "").replace("✱", " ").split())
+    text = re.sub(r"\(\s*required\s*\)", " ", text, flags=re.I)
+    return " ".join(text.replace("*", " ").split())
+
+
+def norm_label(label: str) -> str:
+    words = re.sub(r"[^a-z0-9]+", " ", clean_label(label).casefold()).split()
+    return " ".join(words)[:_LABEL_CHARS].strip()
+
+
+def custom_key(label: str) -> str:
+    return CUSTOM_PREFIX + norm_label(label)
+
+
+def is_custom(key: str) -> bool:
+    return str(key).startswith(CUSTOM_PREFIX) and len(key) > len(CUSTOM_PREFIX)
+
+
+def refusal(question_id: str, label: str = "") -> str:
+    """Why this question is not stored ("" when it may be). Plain words for the student."""
+    if question_id in SENSITIVE_KEYS or question_id in POSTING_DERIVED_KEYS:
+        return "answer this one on the form yourself: it depends on the company or on you alone."
+    if not is_custom(question_id):
+        return "" if question_id in WORDING else "answer this one on the form yourself."
+    text = clean_label(label) or question_id[len(CUSTOM_PREFIX):]
+    if _CONSENT.search(text):
+        return "answer this one on the form yourself: it is a consent or legal statement."
+    if _ESSAY.search(text) or _FOLLOW_UP.search(text):
+        return "answer this one on the form yourself: it needs your own words."
+    if len(norm_label(text).split()) < 3:
+        return "answer this one on the form yourself: the question is too short to tell what it asks."
+    return ""
+
+
+def kind_of(question_id: str, label: str = "") -> str:
+    if question_id in YES_NO_KEYS:
+        return "yesno"
+    if is_custom(question_id) and _YES_NO_LEAD.match(clean_label(label)):
+        return "yesno"
+    return "text"
+
+
+def question_from_blocker(blocker: str) -> tuple[str, str] | None:
+    """(label, key or "") for a gate blocker that a stored answer could settle, else None.
+    "required field needs a human: LABEL (no stored answer for 'K')" is keyed; "(unrecognized
+    field)" and "required question is unanswered: LABEL" are not."""
+    text = " ".join(str(blocker).split())
+    low = text.lower()
+    if low.startswith("required field needs a human:"):
+        body = text.split(":", 1)[1].strip()
+        if not body.endswith(")") or " (" not in body:
+            return None
+        label, why = body[:-1].rsplit(" (", 1)
+        found = re.fullmatch(r"no stored answer for '([a-z_]+)'", why.strip())
+        if found:
+            return clean_label(label), found.group(1)
+        if why.strip() == "unrecognized field":
+            return clean_label(label), ""
+        return None
+    if low.startswith("required question is unanswered:"):
+        return clean_label(text.split(":", 1)[1]), ""
+    return None
+
+
+def questions_of(item: dict) -> list[dict]:
+    """The storable questions one needs-you item is waiting on: {id, label, key, kind}."""
+    blockers = item.get("blockers") or [p for p in str(item.get("reason") or "").split("; ") if p]
+    found: dict[str, dict] = {}
+    for blocker in blockers:
+        parsed = question_from_blocker(blocker)
+        if parsed is None:
+            continue
+        label, key = parsed
+        qid = key or (custom_key(label) if norm_label(label) else "")
+        if not qid or qid in found or refusal(qid, label):
+            continue
+        shown = WORDING.get(qid) or label
+        found[qid] = {"id": qid, "label": shown, "key": key, "kind": kind_of(qid, shown)}
+    return list(found.values())
