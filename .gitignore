@@ -2,6 +2,7 @@
 data/*.db
 data/*.db-wal
 data/*.db-shm
+data/*.setup.lock
 data/*.sqlite3
 data/raw/
 data/apply_packs/

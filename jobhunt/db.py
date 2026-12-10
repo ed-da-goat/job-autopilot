@@ -379,23 +379,41 @@ def connect(db_path: Path | str = DEFAULT_DB_PATH) -> sqlite3.Connection:
     """Open a WAL-mode connection to the job-hunt DB, creating schema if needed."""
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    existing = path.exists() and path.stat().st_size > 0
     conn = sqlite3.connect(str(path))
     conn.execute("PRAGMA busy_timeout=15000")
-    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")  # WAL + NORMAL stays crash-safe; skips a per-commit fsync
     conn.execute("PRAGMA foreign_keys=ON")
     conn.row_factory = sqlite3.Row
-    version = conn.execute("PRAGMA user_version").fetchone()[0]
-    if existing and path.resolve() == DEFAULT_DB_PATH.resolve() and version < SCHEMA_VERSION:
-        _backup_before_migration(conn)
-    if version >= SCHEMA_VERSION:
-        # Already current: skip the CREATE IF NOT EXISTS script, which takes a write lock and
-        # would make every read wait behind a running harvest or score.
+    if _is_wal(conn) and _user_version(conn) >= SCHEMA_VERSION:
+        # Already set up: skip WAL switching and the CREATE IF NOT EXISTS script, which take a
+        # write lock and would make every read wait behind a running harvest or score.
         return conn
-    init_schema(conn)
-    _apply_migrations(conn, version)
+    # First run or an upgrade. Serialise it across threads and processes: on a brand-new
+    # install the web page fires several requests at once, and concurrent connections racing
+    # to switch a fresh file to WAL fail with "database is locked" (busy_timeout does not
+    # cover that switch).
+    from filelock import FileLock
+
+    with FileLock(str(path) + ".setup.lock", timeout=60):
+        existing = path.exists() and path.stat().st_size > 0
+        if not _is_wal(conn):
+            conn.execute("PRAGMA journal_mode=WAL")
+        version = _user_version(conn)  # re-read inside the lock: another opener may have finished
+        if version >= SCHEMA_VERSION:
+            return conn
+        if existing and path.resolve() == DEFAULT_DB_PATH.resolve():
+            _backup_before_migration(conn)
+        init_schema(conn)
+        _apply_migrations(conn, version)
     return conn
+
+
+def _is_wal(conn: sqlite3.Connection) -> bool:
+    return str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
+
+
+def _user_version(conn: sqlite3.Connection) -> int:
+    return int(conn.execute("PRAGMA user_version").fetchone()[0])
 
 
 def init_schema(conn: sqlite3.Connection) -> None:

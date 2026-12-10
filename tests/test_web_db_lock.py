@@ -49,3 +49,35 @@ def test_reads_do_not_block_while_writer_holds_exclusive_lock(locked_http):
         except sqlite3.OperationalError:
             pass
         writer.close()
+
+
+def test_first_run_concurrent_connects_to_a_fresh_db_never_report_locked(tmp_path):
+    """A new install's first page load opens several connections at once. Racing to switch a
+    fresh file to WAL used to fail one of them with 'database is locked' (a 500 toast)."""
+    import threading
+
+    from jobhunt import db as db_module
+
+    path = tmp_path / "fresh" / "jobhunt.db"
+    errors: list[BaseException] = []
+    start = threading.Barrier(8)
+
+    def open_one():
+        try:
+            start.wait()
+            conn = db_module.connect(path)
+            conn.execute("SELECT count(*) FROM postings").fetchone()
+            conn.close()
+        except BaseException as exc:  # noqa: BLE001 - collected and asserted below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=open_one) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert errors == []
+    conn = db_module.connect(path)
+    assert db_module._is_wal(conn)
+    assert db_module._user_version(conn) >= db_module.SCHEMA_VERSION
+    conn.close()
