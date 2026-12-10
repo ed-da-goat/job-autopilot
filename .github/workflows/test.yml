@@ -109,6 +109,14 @@ jobs:
           uv tool install "$(ls dist/*.whl)"
           uv tool dir --bin >> "$GITHUB_PATH"
 
+      # Every module must import with only the runtime dependencies. v0.1.2 shipped a module
+      # that imported httpx, a dev-only dependency, and `jobhunt update` crashed.
+      - name: Import every module inside the installed program
+        run: |
+          tooldir="$(uv tool dir)/job-hunt"
+          py="$tooldir/bin/python"; [ -x "$py" ] || py="$tooldir/Scripts/python.exe"
+          "$py" -c "import importlib, pkgutil, jobhunt; mods = [m.name for m in pkgutil.walk_packages(jobhunt.__path__, 'jobhunt.')]; [importlib.import_module(m) for m in mods]; print(len(mods), 'modules import')"
+
       - name: Run it from an empty folder
         run: |
           export JOBHUNT_HOME="$RUNNER_TEMP/jobautopilot-home"

@@ -1,4 +1,6 @@
 
+import json
+
 import pytest
 
 from jobhunt import release
@@ -25,28 +27,31 @@ def test_latest_wheel_url_reads_the_api(monkeypatch):
 
     def fake_get(url, **kwargs):
         seen.append(url)
-        return release.httpx.Response(200, json=PAYLOAD, request=release.httpx.Request("GET", url))
+        response = release.requests.Response()
+        response.status_code = 200
+        response._content = json.dumps(PAYLOAD).encode("utf-8")
+        return response
 
-    monkeypatch.setattr(release.httpx, "get", fake_get)
+    monkeypatch.setattr(release.requests, "get", fake_get)
     assert release.latest_wheel_url().endswith(".whl")
     assert seen == [release.LATEST_URL]
 
 
 def test_latest_wheel_url_does_not_depend_on_the_python_certificate_store():
     """v0.1.0/v0.1.1 used urllib, which fails on python.org macOS Python until its
-    "Install Certificates" step runs. The lookup must use httpx (certifi's bundle)."""
+    "Install Certificates" step runs. The lookup must use requests (certifi's bundle), a runtime dependency."""
     import inspect
 
     source = inspect.getsource(release)
     assert "import urllib" not in source and "urlopen(" not in source
-    assert "httpx.get(" in source
+    assert "requests.get(" in source and "import httpx" not in source
 
 
 def test_unreachable_github_is_a_plain_error(monkeypatch):
     def fail(url, **kwargs):
-        raise release.httpx.ConnectError("certificate verify failed")
+        raise release.requests.ConnectionError("certificate verify failed")
 
-    monkeypatch.setattr(release.httpx, "get", fail)
+    monkeypatch.setattr(release.requests, "get", fail)
     with pytest.raises(RuntimeError, match="Could not reach GitHub"):
         release.latest_wheel_url()
 
