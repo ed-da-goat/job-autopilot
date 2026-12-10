@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import json
-import urllib.request
+import httpx
 
 LATEST_URL = "https://api.github.com/repos/ed-da-goat/job-autopilot/releases/latest"
 WINDOWS_UPDATE_LINE = (
@@ -21,10 +20,18 @@ def wheel_url_from_release(release: dict) -> str:
 
 
 def latest_wheel_url(url: str = LATEST_URL) -> str:
-    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "jobhunt"})
+    # httpx carries its own certificate bundle (certifi). urllib relies on the Python build's
+    # OpenSSL store, which python.org's macOS Python leaves empty until its "Install
+    # Certificates" step runs, so `jobhunt update` failed there (v0.1.0/v0.1.1).
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            release = json.load(response)
-    except OSError as exc:
+        response = httpx.get(
+            url,
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "jobhunt"},
+            timeout=30,
+            follow_redirects=True,
+        )
+        response.raise_for_status()
+        release = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
         raise RuntimeError(f"Could not reach GitHub to look for a new version ({exc}).") from exc
     return wheel_url_from_release(release)
