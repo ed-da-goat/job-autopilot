@@ -1,0 +1,70 @@
+name: canary
+
+# A live judge that never submits: it fills 15 real public application forms in dry mode and
+# reports how many the tool would send. Weekly and by hand only, never on push.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 9 * * 1'
+
+permissions:
+  issues: write
+
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - run: uv sync
+
+      - name: Install Chrome
+        run: uv run playwright install --with-deps chrome
+
+      - name: Run the canary, dry mode, application POSTs aborted
+        run: uv run python -m jobhunt canary --n 15 --out canary
+
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f canary/canary-report.json ]; then
+            uv run python scripts/canary_report.py canary/canary-report.json | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: canary-report
+          path: |
+            canary/canary-report.json
+            canary/canary-report.md
+          if-no-files-found: warn
+
+      - name: Open or update the breakage issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          [ -f canary/canary-report.json ] || exit 0
+          errors=$(uv run python scripts/canary_report.py canary/canary-report.json --fill-errors)
+          if [ "$errors" -eq 0 ]; then
+            echo "No fill errors."
+            exit 0
+          fi
+          gh label create canary --description "Weekly live-form canary found fill errors" --color B60205 2>/dev/null || true
+          body="Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"$'\n\n'"$(uv run python scripts/canary_report.py canary/canary-report.json)"
+          existing=$(gh issue list --label canary --state open --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --label canary --title "Canary: fill errors on live forms" --body "$body"
+          fi
