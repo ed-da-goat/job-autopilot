@@ -725,3 +725,13 @@ def test_citizenship_wording_in_the_choices_is_left_for_the_student(monkeypatch,
     res = Resolution(field(label, "select", options), "work_authorization", "fill", value=options[0])
     _prefs(monkeypatch)
     assert provenance.source_of(res, {**EMPTY, "work_authorization": options[0]}, RESUME) == ""
+
+
+def test_derived_how_heard_synonym_passes_and_google_is_refused(monkeypatch):
+    menu = field("How did you hear about us?", "select", ["Career Page", "Google", "LinkedIn"])
+    said = {"how_heard": "Company website"}
+    args = ["Company website", "Coinbase"]
+    assert _derived(monkeypatch, menu, said) == ["Career Page"]
+    assert _forged(monkeypatch, menu, "how_heard", "Career Page", said, "how_heard_synonym", args) == "derived"
+    assert _forged(monkeypatch, menu, "how_heard", "Google", said, "how_heard_synonym", args) == ""
+    assert _forged(monkeypatch, menu, "how_heard", "Career Page", {"how_heard": "LinkedIn"}, "how_heard_synonym", args) == ""
