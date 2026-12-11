@@ -1835,6 +1835,8 @@ def _custom_answer(field: FieldSpec, answers: dict[str, str]) -> Resolution | No
         return None
     if custom_questions.refusal(key, field.label or ""):
         return None
+    if custom_questions.is_posting_specific(field.label or ""):
+        return None  # about this posting: an answer stored earlier never fills it
     if field.kind in _CHOICE_KINDS:
         # A list: the option that is the answer. A Yes also settles the one option that is
         # "Yes, <the same answer>" only when the words after it equal the stored value; never

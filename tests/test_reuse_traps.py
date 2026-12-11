@@ -127,3 +127,53 @@ def test_answering_requeues_a_posting_that_only_parked(tmp_path):
     root = _root_with_blocked(tmp_path, 9)
     (root / "outcomes.jsonl").write_text(json.dumps({"posting_id": 9, "status": "blocked"}) + "\n")
     assert autoapply.requeue_blocked(root, [9], settled=[9]) == [9]
+
+
+POSTING_SPECIFIC = [
+    'Do you meet all the essential qualifications that are listed under the "You\'ll Bring These Qualifications" section?',
+    "What is your top location preference?",
+    "Have you previously interviewed at Rocket Lab?",
+    "Do you meet the minimum qualifications listed above?",
+    "Can you perform the duties described in this job posting?",
+    "Which locations are you interested in?",
+    "Preferred office",
+    "Which team would you like to join?",
+    "Do you meet the requirements listed below?",
+    "This position requires a security clearance. Do you have one?",
+]
+REUSABLE = [
+    "What country do you live in?",
+    "How did you hear about us?",
+    "Are you willing to relocate?",
+    "Are you open to working in person or onsite?",
+    "Are you over 18 years of age?",
+    "What is your earliest start date?",
+    "What is your graduation date?",
+    "What is your end date month and year?",
+    "Are you legally authorized to work in this country?",
+    "Will you now or in the future require sponsorship?",
+    "What are your salary expectations?",
+    "What is your notice period?",
+    "What is your postal code?",
+    "What is your street address?",
+    "What is your GPA?",
+    "What degree are you pursuing?",
+]
+
+
+@pytest.mark.parametrize("label", POSTING_SPECIFIC)
+def test_posting_specific_labels_are_refused_for_reuse(label):
+    assert qa.is_company_dependent(label)
+    assert qa.storable_question(f"required question is unanswered: {label}") is None
+
+
+@pytest.mark.parametrize("label", REUSABLE)
+def test_reusable_labels_stay_accepted(label):
+    assert not qa.is_company_dependent(label)
+
+
+def test_stored_answer_for_essential_qualifications_parks_instead_of_filling():
+    label = POSTING_SPECIFIC[0]
+    answers = {qa.custom_key(label): "Yes"}
+    assert _actions([_pick(label, ["Yes", "No"])], answers) == [("ask", None)]
+    assert _actions([_text(POSTING_SPECIFIC[1])], {qa.custom_key(POSTING_SPECIFIC[1]): "Atlanta"}) == [("ask", None)]
