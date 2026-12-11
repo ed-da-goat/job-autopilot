@@ -45,11 +45,14 @@ POSTING = {
 }
 
 
-def _prefs(monkeypatch, **standing):
-    """Pin the preferences: the template's own, with ONLY the given standing answers."""
+def _prefs(monkeypatch, terms=None, seeking=None, **standing):
+    """Pin the preferences: the template's own, with ONLY the given standing answers (and,
+    when given, the search settings `terms` and `seeking`)."""
     base = eligibility.load_preferences()
+    search = {k: tuple(v) for k, v in (("terms", terms), ("seeking", seeking)) if v is not None}
     prefs = dataclasses.replace(
         base,
+        **search,
         standing_answers=eligibility.StandingAnswers(**standing),
         resume=dataclasses.replace(base.resume, base_pdf=RESUME),
     )
@@ -735,3 +738,36 @@ def test_derived_how_heard_synonym_passes_and_google_is_refused(monkeypatch):
     assert _forged(monkeypatch, menu, "how_heard", "Career Page", said, "how_heard_synonym", args) == "derived"
     assert _forged(monkeypatch, menu, "how_heard", "Google", said, "how_heard_synonym", args) == ""
     assert _forged(monkeypatch, menu, "how_heard", "Career Page", {"how_heard": "LinkedIn"}, "how_heard_synonym", args) == ""
+
+
+def test_derived_citizenship_us_person_category_list_and_a_tampered_pick_are_refused(monkeypatch):
+    ask = "Are you a US Person under ITAR (22 CFR §120.15)? Please select appropriate response:"
+    options = ["US citizen", "Lawful permanent resident (ie green card holder)",
+               "Other work authorization or visa status", "Not a US person"]
+    menu = field(ask, "select", options)
+    assert _derived(monkeypatch, menu, _EDU) == ["US citizen"]
+    assert _forged(monkeypatch, menu, "citizenship", "US citizen", _EDU) == "derived"
+    assert _forged(monkeypatch, menu, "citizenship", "Lawful permanent resident (ie green card holder)", _EDU) == ""
+    assert _forged(monkeypatch, menu, "citizenship", "Not a US person", _EDU) == ""
+    assert _forged(monkeypatch, menu, "citizenship", "US citizen", {}) == ""
+
+
+def test_derived_seeking_term_passes_and_a_tampered_answer_is_refused(monkeypatch):
+    summer = field("Are you seeking a Summer internship?", "radio", ["Yes", "No"])
+    fall_coop = field("Are you seeking a Fall co-op?", "radio", ["Yes", "No"])
+    both = {"terms": ["summer"], "seeking": ["internship"]}
+    assert _derived(monkeypatch, summer, {}, **both) == ["Yes"]
+    assert _derived(monkeypatch, fall_coop, {}, **both) == ["No"]
+    assert _forged(monkeypatch, summer, "seeking_term", "Yes", {}, **both) == "derived"
+    assert _forged(monkeypatch, summer, "seeking_term", "No", {}, **both) == ""
+    assert _forged(monkeypatch, fall_coop, "seeking_term", "Yes", {}, **both) == ""
+    box_ = field("Are you seeking a Summer internship?", "text")  # a react-select
+    assert _forged(monkeypatch, box_, "seeking_term", "Yes", {}, "yes_no", ["Yes"], **both) == "derived"
+    assert _forged(monkeypatch, box_, "seeking_term", "No", {}, "yes_no", ["No"], **both) == ""
+    # terms unset, or internships not sought: nothing derived
+    assert _derived(monkeypatch, summer, {}, seeking=["internship"]) == []
+    assert _derived(monkeypatch, summer, {}, terms=["summer"], seeking=["new_grad"]) == []
+    assert _forged(monkeypatch, summer, "seeking_term", "Yes", {}, seeking=["internship"]) == ""
+    # a label naming no term is not this question
+    plain = field("Are you seeking an internship?", "radio", ["Yes", "No"])
+    assert _derived(monkeypatch, plain, {}, **both) == []
