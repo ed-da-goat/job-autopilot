@@ -1,0 +1,255 @@
+"""Voluntary self-identification questions answered from the student's own choices.
+
+Setup stores five optional answers (gender, race_ethnicity, hispanic_latino, veteran_status,
+disability_status). Each defaults to "Decline", stored as no row at all, and the unattended
+lane then declines as it always did (solve._decline_demographic). When the student chose a
+real answer, this module names the ONE option of the form's list whose meaning equals it.
+
+Rules, all strict (zero or several matches means None and the caller declines):
+
+  * gender: whole-option equality ("Male"/"Man", "Female"/"Woman", "Non-binary"). Never a
+    bare Yes/No, never a transgender or sexual-orientation question.
+  * race_ethnicity: whole-option equality on the category. A list that spells "Not Hispanic
+    or Latino" into any option needs a stored hispanic_latino; the "(Not Hispanic or Latino)"
+    options match only a stored No.
+  * hispanic_latino: a bare Yes/No list, only behind a Hispanic/Latino label.
+  * veteran_status: an option that says "protected veteran" outright, or "not a protected
+    veteran". "I am not a veteran" is a different fact and is never picked for it.
+  * disability_status: an option that opens "No"/"Yes" or "I do (not) have" and names a
+    disability. A bare Yes/No is never picked (it may be an accommodation question).
+
+Pure: no DB, no network. Checkbox groups are not handled here.
+"""
+
+from __future__ import annotations
+
+import re
+
+from jobhunt.apply_assist.schema import FieldSpec, Resolution
+
+RULE = "self_id"
+KEYS = frozenset({"gender", "race_ethnicity", "veteran_status", "disability_status"})
+DECLINE = "Decline"
+
+GENDER_CHOICES = ("Male", "Female", "Non-binary")
+RACE_CHOICES = (
+    "American Indian or Alaska Native", "Asian", "Black or African American",
+    "Hispanic or Latino", "Native Hawaiian or Other Pacific Islander", "White",
+    "Two or more races",
+)
+HISPANIC_CHOICES = ("Yes", "No")
+VETERAN_CHOICES = ("Not a protected veteran", "Protected veteran")
+DISABILITY_CHOICES = ("No", "Yes")
+CHOICES = {
+    "gender": GENDER_CHOICES,
+    "race_ethnicity": RACE_CHOICES,
+    "hispanic_latino": HISPANIC_CHOICES,
+    "veteran_status": VETERAN_CHOICES,
+    "disability_status": DISABILITY_CHOICES,
+}
+
+_DECLINE_VERB = (
+    r"(?:answer|disclose|say|identify|self[\s-]*identify|respond|state|provide|specify"
+    r"|share|report|reply)"
+)
+_DECLINE_RE = re.compile(
+    r"\bdeclin(?:e[sd]?|ing)\b|\b(?:do\s+not|don't)\s+(?:wish|want|choose)\s+to\s+"
+    + _DECLINE_VERB
+    + r"|\b(?:prefer|choose|elect)\s+not\s+to\b|\brather\s+not\b"
+)
+# Labels that are about something else than the one fact a stored answer states.
+_OTHER_QUESTION_RE = re.compile(
+    r"transgender|\btrans\b|sexual|orientation|lgbt|pronoun|spouse|dependent|accommodat"
+    r"|family|partner"
+)
+_HISPANIC_LABEL_RE = re.compile(
+    r"^(?:are you |do you (?:identify as |consider yourself )?|is your ethnicity )?"
+    r"(?:of )?(?:hispanic|latin[oax])(?:\s*(?:/|or|,)\s*(?:hispanic|latin[oax]))?"
+    r"(?: (?:or|/) (?:spanish origin|latin[oax]))?(?: origin| descent| ethnicity)?\??$"
+)
+_NOT_HISPANIC_RE = re.compile(
+    r"\s*[\(\[,\-–—:]?\s*\(?\s*not\s+(?:of\s+)?hispanic(?:\s*(?:/|or)\s*latin[oax])?\s*\)?\]?\s*$"
+)
+_PRONOUN_PAREN_RE = re.compile(r"\s*\((?:he|she|they)\b[^)]*\)")
+
+_RACE_BASES = {
+    "American Indian or Alaska Native": re.compile(
+        r"(?:american indian|alaska(?:n)? native)(?:\s*(?:or|and|/|,)\s*(?:alaska(?:n)? native|american indian))?"
+    ),
+    "Asian": re.compile(r"asian"),
+    "Black or African American": re.compile(
+        r"black(?:\s*(?:or|/|and)\s*african[\s-]american)?|african[\s-]american"
+    ),
+    "Hispanic or Latino": re.compile(r"hispanic(?:\s*(?:or|/|and)\s*latin[oax])?|latin[oax]"),
+    "Native Hawaiian or Other Pacific Islander": re.compile(
+        r"native hawaiian(?:\s*(?:or|/|and)\s*(?:other\s*)?pacific islander)?|pacific islander"
+    ),
+    "White": re.compile(r"white|caucasian"),
+    "Two or more races": re.compile(
+        r"(?:two|2) or more(?: races| ethnicities)?|multi[\s-]?racial|more than one race"
+    ),
+}
+_GENDER_OPTIONS = {
+    "Male": re.compile(r"male|man"),
+    "Female": re.compile(r"female|woman"),
+    "Non-binary": re.compile(
+        r"non[\s-]?binary(?:\s*/\s*(?:genderqueer|gender non[\s-]?conforming))?"
+    ),
+}
+_NOT_PROTECTED_RE = re.compile(r"\bnot\s+(?:a\s+)?protected\s+veteran\b")
+_PROTECTED_RE = re.compile(
+    r"^(?:yes,?\s+)?(?:i\s+(?:am|identify\s+as)\s+(?:a\s+|an\s+|one\s+or\s+more\s+of\s+the\s+"
+    r"classifications\s+of\s+)?)?protected\s+veterans?$"
+)
+_DISABILITY_NO_RE = re.compile(r"^(?:no\b|i\s+(?:do\s+not|don't)\s+have)")
+_DISABILITY_YES_RE = re.compile(r"^(?:yes\b|i\s+(?:do\s+)?have\s+a\b)")
+_NEGATION_RE = re.compile(r"\bnot\b|n't\b|\bnever\b")
+
+
+def _plain(text: object) -> str:
+    plain = " ".join(str(text or "").casefold().replace("’", "'").split())
+    return plain.replace("*", " ").replace("✱", " ").strip(" .")
+
+
+def _split_race(option: str) -> tuple[str, str] | None:
+    """(category, "not" | "") of a race option, or None for one that is no single category."""
+    text = _plain(option)
+    qualifier = ""
+    if _NOT_HISPANIC_RE.search(text):
+        text, qualifier = _NOT_HISPANIC_RE.sub("", text).strip(" -–—,:()"), "not"
+    if "hispanic" in text and qualifier:
+        return None
+    for category, pattern in _RACE_BASES.items():
+        if pattern.fullmatch(text):
+            return category, qualifier
+    return None
+
+
+def _is_decline(option: str) -> bool:
+    return bool(_DECLINE_RE.search(_plain(option)))
+
+
+def _yes_no(options: list[str], word: str) -> str | None:
+    hits = [o for o in options if _plain(o) == word.casefold()]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _only_yes_no(options: list[str]) -> bool:
+    rest = [_plain(o) for o in options if not _is_decline(o)]
+    return sorted(rest) == ["no", "yes"]
+
+
+def _pick_gender(stored: str, options: list[str]) -> str | None:
+    wanted = _GENDER_OPTIONS.get(stored)
+    if wanted is None:
+        return None
+    hits = [o for o in options if wanted.fullmatch(_PRONOUN_PAREN_RE.sub("", _plain(o)))]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _pick_race(stored: str, hispanic: str, options: list[str]) -> str | None:
+    if stored not in RACE_CHOICES:
+        return None
+    parsed = [(o, _split_race(o)) for o in options if not _is_decline(o)]
+    bundled = any(p and p[1] == "not" for _, p in parsed)
+    if bundled and hispanic not in HISPANIC_CHOICES:
+        return None  # the list asks two things at once and only one is stored
+    if stored == "Hispanic or Latino" and hispanic == "No":
+        return None  # the stored answers disagree
+    hits = []
+    for option, split in parsed:
+        if split is None or split[0] != stored:
+            continue
+        if split[1] == "not" and hispanic != "No":
+            continue
+        hits.append(option)
+    return hits[0] if len(hits) == 1 else None
+
+
+def _pick_veteran(stored: str, options: list[str]) -> str | None:
+    hits = []
+    for option in options:
+        text = _plain(option)
+        if _is_decline(option):
+            continue
+        negated = bool(_NOT_PROTECTED_RE.search(text))
+        if stored == "Not a protected veteran" and negated:
+            hits.append(option)
+        elif stored == "Protected veteran" and not negated and _PROTECTED_RE.match(text):
+            hits.append(option)
+    return hits[0] if len(hits) == 1 else None
+
+
+def _pick_disability(stored: str, options: list[str]) -> str | None:
+    hits = []
+    for option in options:
+        text = _plain(option)
+        if _is_decline(option) or "disabilit" not in text:
+            continue
+        if stored == "No" and _DISABILITY_NO_RE.match(text):
+            hits.append(option)
+        elif stored == "Yes" and _DISABILITY_YES_RE.match(text) and not _NEGATION_RE.search(
+            text.split("disabilit")[0]
+        ):
+            hits.append(option)
+    return hits[0] if len(hits) == 1 else None
+
+
+def pick(key: str, stored: str, hispanic: str, label_hispanic: str, options: list[str]) -> str | None:
+    """The one option of `options` that says what the stored `key` answer says. None when
+    the options make no such unique pick (the caller then declines). `label_hispanic` is "1"
+    when the label is a Hispanic/Latino question, which a bare Yes/No list answers from the
+    stored hispanic_latino."""
+    if key == "race_ethnicity" and label_hispanic == "1" and _only_yes_no(options):
+        return _yes_no(options, hispanic.casefold()) if hispanic in HISPANIC_CHOICES else None
+    if key == "gender":
+        return _pick_gender(stored, options)
+    if key == "race_ethnicity":
+        return _pick_race(stored, hispanic, options)
+    if key == "veteran_status":
+        return _pick_veteran(stored, options)
+    if key == "disability_status":
+        return _pick_disability(stored, options)
+    return None
+
+
+def _stored(answers: dict[str, str], key: str) -> str:
+    """The student's stored value for `key` when it is one of the real choices, else ""
+    (Decline, missing, or anything the form could not have written)."""
+    text = str(answers.get(key) or "").strip()
+    for choice in CHOICES.get(key, ()):
+        if text.casefold() == choice.casefold():
+            return choice
+    return ""
+
+
+def answer(field: FieldSpec, key: str, answers: dict[str, str]) -> Resolution | None:
+    """The resolution that answers a voluntary self-identification question with the
+    student's own choice, or None (the caller declines as before) when no real choice is
+    stored, the label is another question, or the options do not name exactly one pick.
+    A react-select (kind text, options unseen) gets the rule `self_id`, applied to its menu
+    by fill.py, which falls back to the decline option when the rule names none."""
+    if key not in KEYS or field.kind not in ("select", "radio", "text"):
+        return None
+    label = _plain(f"{field.label} {field.placeholder}")
+    asks_hispanic = key == "race_ethnicity" and bool(_HISPANIC_LABEL_RE.match(_plain(field.label)))
+    hispanic = _stored(answers, "hispanic_latino")
+    race = _stored(answers, key)
+    if not label or _OTHER_QUESTION_RE.search(label) or not (hispanic if asks_hispanic else race):
+        return None
+    flag = "1" if asks_hispanic else "0"
+    value = hispanic if asks_hispanic else race
+    if field.kind == "text":
+        if field.options:
+            return None
+        return Resolution(
+            field, key, "fill", value=value, option_rule=RULE,
+            option_args=[key, race, hispanic, flag],
+            reason="your stored self-identification answer, chosen from the menu",
+        )
+    picked = pick(key, race, hispanic, flag, field.options)
+    if picked is None:
+        return None
+    return Resolution(
+        field, key, "fill", value=picked, reason="your stored self-identification answer"
+    )

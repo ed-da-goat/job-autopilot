@@ -57,6 +57,9 @@ SEMANTIC_KEYS: frozenset[str] = frozenset(
         "disability_status",
         "gender",
         "race_ethnicity",
+        # Stored by Setup only; no label is ever classified to it (the Hispanic/Latino
+        # question classifies as race_ethnicity and self_id reads this beside it).
+        "hispanic_latino",
         "willing_to_relocate",
         "preferred_name",
         "address_street",
@@ -104,7 +107,10 @@ POSTING_DERIVED_KEYS: frozenset[str] = frozenset(
 )
 
 SENSITIVE_KEYS: frozenset[str] = frozenset(
-    {"veteran_status", "disability_status", "gender", "race_ethnicity", "pronouns"}
+    {
+        "veteran_status", "disability_status", "gender", "race_ethnicity", "hispanic_latino",
+        "pronouns",
+    }
 )
 
 # (a) autocomplete attribute -> semantic key (exact, case-insensitive match)
