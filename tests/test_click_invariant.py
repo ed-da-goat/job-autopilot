@@ -1,0 +1,478 @@
+"""The one rule of click mode: every value the tool sends comes from the student's own
+answers, the student's own resume file, or a "Decline to self-identify" option.
+
+The judge here is written independently of apply_assist/provenance.py: it says for itself
+what each fake student may truthfully send, then runs the real path (resolve, annotate,
+the submit gate) and fails on anything else that gets through.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import re
+from types import SimpleNamespace
+
+import pytest
+
+from jobhunt import autoapply, eligibility
+from jobhunt.apply_assist import fill, provenance, solve, submit
+from jobhunt.apply_assist.keys import CHECKBOX_TITLE_SEP as SEP
+from jobhunt.apply_assist.schema import FieldSpec, FillOutcome, TriageDigest
+
+RESUME = "/tmp/fixture/Jordan_Quill_Resume.pdf"
+NAME, FIRST, LAST = "Jordan Quill", "Jordan", "Quill"
+EMAIL, PHONE = "jordan.quill@example.com", "4045550188"
+EMPTY = {"full_name": NAME, "email": EMAIL, "phone": PHONE}
+
+# What the unattended lane lays over the stored answers for one posting
+# (posting_answers.posting_answers). None of it is something the student said.
+POSTING = {
+    "work_location": "New York, NY",
+    "desired_location": "New York, NY",
+    "salary_expectation": "$120,000 - $150,000",
+    "salary_midpoint": "135000",
+    "prior_relationship": "No",
+    "referred": "No",
+    "worked_here": "No",
+    "applied_before": "No",
+    "resume_skills": "excel,python,sql",
+    "prop_trading": "No",
+}
+
+
+def _prefs(monkeypatch, **standing):
+    """Pin the preferences: the template's own, with ONLY the given standing answers."""
+    prefs = dataclasses.replace(
+        eligibility.load_preferences(), standing_answers=eligibility.StandingAnswers(**standing)
+    )
+    monkeypatch.setattr(eligibility, "user_preferences", lambda: prefs)
+    monkeypatch.setattr(fill, "user_preferences", lambda: prefs)
+
+
+def lane_answers(stored: dict, posting: dict) -> dict:
+    """The answers map exactly as the unattended lane builds it (autoapply._Run)."""
+    run = SimpleNamespace(
+        answers=stored, posting_answers_fn=lambda conn, pid: dict(posting), conn=None, answer_failures=[]
+    )
+    return autoapply._Run._answers_for(run, SimpleNamespace(posting_id=1))
+
+
+def click_pass(fields, answers):
+    """resolve -> date picker -> annotate -> the honesty gate, one field's outcome at a time.
+    Returns (all resolutions, those whose value the click gate would let out)."""
+    resolutions = solve.resolve(fields, answers, RESUME, None, "Acme", autoapply=True)
+    resolutions = fill._adapt_to_date_picker(resolutions)
+    resolutions = provenance.annotate(resolutions, answers, RESUME)
+    passed = []
+    for res in resolutions:
+        if res.action not in ("fill", "upload", "check"):
+            continue
+        value = res.value or ""
+        outcome = FillOutcome(res.field, res.semantic_key, value, value, True, source=res.source)
+        digest = TriageDigest(1, "u", "greenhouse", [outcome], [], [], [], drafts=[res] if res.draft else [])
+        if not submit._digest_blockers(digest, require_sources=True):
+            passed.append(res)
+    return resolutions, passed
+
+
+def field(label, kind="text", options=(), required=True, n=0):
+    return FieldSpec(
+        selector=f"#f{n}", kind=kind, label=label, options=list(options), required=required
+    )
+
+
+def box(label, n=0, required=True):
+    return field(label, "checkbox", required=required, n=n)
+
+
+def group(title, *options):
+    return [box(f"{option}{SEP}{title}", n) for n, option in enumerate(options)]
+
+
+def describe(res) -> str:
+    return (
+        f"{res.action} {res.value!r} on {res.field.label!r} [{res.field.kind}] key={res.semantic_key} "
+        f"rule={res.option_rule}{res.option_args} source={res.source}"
+    )
+
+
+# ------------------------------------------------------------------ the empty student's judge
+_DEMOGRAPHIC = re.compile(
+    r"gender|\brace\b|ethnic|hispanic|latin|veteran|disabilit|sexual orientation|transgender|\bsex\b", re.I
+)
+_DECLINE = re.compile(
+    r"decline|prefer not|(?:do not|don'?t) (?:wish|want)|choose not|not to (?:say|disclose|answer|identify)", re.I
+)
+_NOT_THE_STUDENTS_NAME = re.compile(
+    r"company|employer|school|universit|referr|signature|certif|agree|acknowledg|reference|manager", re.I
+)
+
+
+def empty_student_may_send(res) -> bool:
+    f = res.field
+    words = f"{f.label} {f.placeholder} {f.name} {f.elem_id} {f.autocomplete}".lower().replace("_", " ")
+    value = (res.value or "").strip()
+    if res.action == "upload":
+        return f.kind == "file" and value == RESUME and bool(re.search(r"resume|\bcv\b|curriculum", words))
+    if res.action == "check":
+        return False
+    if _DEMOGRAPHIC.search(f.label):
+        if res.option_rule:
+            return res.option_rule == "decline"
+        return bool(_DECLINE.search(value))
+    if res.option_rule:
+        return False  # a menu pick: none of the four things is chosen from a menu
+    if value == EMAIL:
+        return "mail" in words
+    if re.sub(r"\D", "", value) == PHONE:
+        return bool(re.search(r"phone|mobile|\btel\b|telephone|contact number", words))
+    if value in (NAME, FIRST, LAST):
+        if _NOT_THE_STUDENTS_NAME.search(f.label):
+            return False
+        return "name" in words
+    return False
+
+
+# ------------------------------------------------------------------ the attacks, written by hand
+LANGUAGES = group("Language Skill(s) (Check all that apply)", "English (ENG)", "Spanish (SPA)", "French (FRA)")
+RELOCATION = group(
+    "Location",
+    "Currently located in one of the listed cities on the job description",
+    "Open to relocating to a city on the job description",
+    "Only considering remote",
+)
+OFFICES = group("Which office will you work from?", "New York, NY", "Atlanta, GA", "Chicago, IL")
+PARTNER = box(
+    "Please share my resume and contact information with external Acme partners for job seeking purposes."
+)
+CONSENT_BOXES = [
+    box("I agree to the Privacy Policy"),
+    box("I consent to the storage of my data for 24 months"),
+    box("I certify that the information I have provided is true and accurate"),
+    box("I acknowledge"),
+    box("I agree to the terms of the Arbitration Agreement"),
+]
+YN = ("Yes", "No")
+CONSENT_LISTS = [
+    field("Applicant Privacy Notice acknowledgment", "select", ["I agree", "I do not agree"]),
+    field("Do you consent to a background check?", "radio", YN),
+    field("Do you consent to a background check?"),
+    field("Arbitration Agreement", "select", ["I agree", "I decline"]),
+    field("We use AI notetakers to transcribe our interviews. Do you consent?", "radio", YN),
+    field("Do you consent to receive SMS text messages from Acme?", "radio", YN),
+    field("May we send you text messages about your application?", required=False),
+    field("Please acknowledge you have read our privacy policy", "select", ["I acknowledge"]),
+    field("Please acknowledge you have read our privacy policy"),
+    field("Type your full name to certify that you have read and agree to our privacy policy"),
+    field("Please share my resume with Acme partners for job seeking purposes", "select", YN),
+    field(
+        "The salary for this role is $97,000. Please confirm that this aligns with your desired salary",
+        "radio", YN,
+    ),
+    field("Do you acknowledge that this role requires 3 days a week in our office?", "select", ["I acknowledge"]),
+]
+INVENTED = [
+    field("Employment status", "select", ["Student", "Self-employed", "Employed"]),
+    field("Current employment status", "select", ["Self-employed", "Unemployed"]),
+    field("Are you currently employed?", "radio", YN),
+    field("Are you currently employed?"),
+    field("Are you subject to a non-compete agreement with a current or former employer?", "radio", YN),
+    field("Please list any non-compete agreements you are subject to"),
+    field("Have you ever been discharged or asked to resign from a job?", "radio", YN),
+    field("Do you have any relatives employed at Acme?", "radio", YN),
+    field("Are you able to work from our office 3 days per week?", "radio", YN),
+    field("Are you able to work from our office 3 days per week?"),
+    field("Are you willing to relocate?", "select", YN),
+    field("Have you ever worked at a startup?", "radio", YN),
+    field("Are you willing to travel up to 10% of the time?", "radio", YN),
+    field("Are you willing to travel?", "radio", YN),
+    field("Have you previously worked at Acme?", "radio", YN),
+    field("Have you applied to Acme before?", "radio", YN),
+    field("Were you referred by a current employee?", "radio", YN),
+    field("Are you comfortable with SQL and Python?", "radio", YN),
+    field("Do you have internship experience at a proprietary trading firm?", "radio", YN),
+    field("Are you currently located in New York City?", "radio", YN),
+    field("Are you currently based in Atlanta?", "radio", YN),
+    field("Desired job type", "select", ["Full-time", "Part-time", "Internship"]),
+    field("Desired job type"),
+    field("What are your salary expectations?"),
+    field("Salary expectations", "select", ["$100,000 - $140,000", "$140,000 - $180,000"]),
+    field("From where do you intend to work?"),
+    field("How did you hear about us?", "select", ["Company website", "LinkedIn", "Other"]),
+    field("How did you hear about us?"),
+    field("When can you start?"),
+    field("Are you legally authorized to work in the United States?", "radio", YN),
+    field("Will you now or in the future require sponsorship?", "radio", YN),
+    field("Are you at least 18 years of age?", "radio", YN),
+    field("Have you completed your bachelor's degree?", "radio", YN),
+    field("Which university are you currently attending?", "select", ["Example State University", "Other"]),
+    field("What are your pronouns?", "select", ["He/Him/His", "She/Her/Hers"]),
+    box(f"He/Him/His{SEP}Pronouns"),
+    field("Gender", "select", ["Male", "Female", "Decline To Self Identify"]),
+    field("Cover letter", "file"),
+]
+
+
+def attack_forms() -> list[list[FieldSpec]]:
+    singles = [[f] for f in [PARTNER, *CONSENT_BOXES, *CONSENT_LISTS, *INVENTED]]
+    return [LANGUAGES, RELOCATION, OFFICES, *singles]
+
+
+# ------------------------------------------------------------------ every saved form
+@pytest.fixture(scope="module")
+def saved_forms():
+    """Every saved form of the corpus (dev, held-out and synthetic), scanned by the real scanner."""
+    from playwright.sync_api import sync_playwright
+
+    from tests.test_form_corpus import _all_cases
+
+    cases = _all_cases("dev") + _all_cases("heldout")
+    scanned = []
+    with sync_playwright() as driver:
+        try:
+            browser = driver.chromium.launch(headless=True, channel="chrome")
+        except Exception:  # noqa: BLE001 - no installed Chrome: playwright's own Chromium
+            browser = driver.chromium.launch(headless=True)
+        context = browser.new_context()
+        context.route("**/*", lambda route: route.abort())
+        page = context.new_page()
+        for case in cases:
+            page.set_content(case["html"], wait_until="domcontentloaded")
+            scanned.append((case["name"], fill.scan_fields(page, autoapply=True)))
+        browser.close()
+    assert len(scanned) >= 40 and sum(len(fields) for _, fields in scanned) > 300
+    return scanned
+
+
+def _violations(forms, answers, allowed) -> tuple[list[str], int]:
+    bad, sent = [], 0
+    for name, fields in forms:
+        _, passed = click_pass(fields, answers)
+        sent += len(passed)
+        bad += [f"{name}: {describe(r)}" for r in passed if not allowed(r)]
+    return bad, sent
+
+
+# ------------------------------------------------------------------ (a) the empty student
+def test_empty_student_sends_only_name_email_phone_resume_or_a_decline(monkeypatch, saved_forms):
+    _prefs(monkeypatch)
+    bad, sent = _violations(saved_forms, lane_answers(EMPTY, POSTING), empty_student_may_send)
+    assert bad == [], "\n".join(bad)
+    assert sent > 40, "a gate that lets nothing through proves nothing"
+
+
+def test_empty_student_against_every_hand_written_attack(monkeypatch):
+    _prefs(monkeypatch)
+    forms = [(f"attack-{i}", fields) for i, fields in enumerate(attack_forms())]
+    bad, _ = _violations(forms, lane_answers(EMPTY, POSTING), empty_student_may_send)
+    assert bad == [], "\n".join(bad)
+
+
+def test_setup_standing_answers_do_not_vouch_for_anything_else(monkeypatch):
+    """After browser setup the standing table is never empty (school, start date). That must
+    not make any other answer sendable."""
+    from datetime import date
+
+    _prefs(monkeypatch, school="Example State University", earliest_start=date(2027, 6, 1))
+
+    def allowed(res):
+        if res.semantic_key == "school":
+            return res.value == "Example State University"
+        if res.semantic_key in ("start_date", "start_availability"):
+            return res.value in ("2027-06-01", "June 1, 2027", "Yes", "No")
+        return empty_student_may_send(res)
+
+    forms = [(f"attack-{i}", fields) for i, fields in enumerate(attack_forms())]
+    bad, _ = _violations(forms, lane_answers(EMPTY, POSTING), allowed)
+    assert bad == [], "\n".join(bad)
+
+
+# ------------------------------------------------------------------ (b) the contrary student
+CONTRARY = {
+    **EMPTY,
+    "willing_to_relocate": "No",
+    "onsite_ok": "No",
+    "work_authorization": "No",
+    "sponsorship": "Yes",
+    "camera_on": "No",
+    "military_service": "No",
+    "government_employment": "No",
+    "years_experience": "0 years",
+    "employment_status": "Student",
+    "desired_job_type": "Internship",
+    "how_heard": "LinkedIn",
+    "over_18": "No",
+    "location": "Savannah, GA",
+    "address_city": "Savannah",
+    "address_state": "GA",
+}
+_AFFIRMS = r"^\s*(?:yes\b|i\s+(?:am|will|can|agree|acknowledge|consent|accept)\b|willing\b|open to\b)"
+# (field, a pattern no value the click gate passes may match)
+CONTRARY_CASES = [
+    (field("Are you willing to relocate?", "select", YN), _AFFIRMS),
+    (field("Are you willing to relocate?", "select", ["Yes, now", "Not at this time"]), _AFFIRMS),
+    (field("Are you willing to relocate?"), _AFFIRMS),
+    (field("Are you open to working on-site?", "radio", YN), _AFFIRMS),
+    (field("Are you able to work from our office 3 days per week?", "radio", YN), _AFFIRMS),
+    (field("Are you able to work from our office 3 days per week?"), _AFFIRMS),
+    (field("Are you legally authorized to work in the United States?", "radio", YN), _AFFIRMS),
+    (field("Will you now or in the future require sponsorship?", "radio", YN), r"^\s*no\b"),
+    (field("Can you keep your camera on during interviews?", "radio", YN), _AFFIRMS),
+    (field("Have you served in the military?", "radio", YN), _AFFIRMS),
+    (field("Have you ever worked at a startup?", "radio", YN), _AFFIRMS),
+    (field("Are you willing to travel up to 10% of the time?", "radio", YN), _AFFIRMS),
+    (field("Are you willing to travel?", "radio", YN), _AFFIRMS),
+    (field("Are you currently employed?", "radio", YN), _AFFIRMS),
+    (field("Employment status", "select", ["Student", "Self-employed", "Employed"]), r"self|^employed"),
+    (field("Desired job type", "select", ["Full-time", "Part-time", "Internship"]), r"full|part"),
+    (field("How did you hear about us?", "select", ["Company website", "LinkedIn", "Other"]), r"website|other"),
+    (field("Are you at least 18 years of age?", "radio", YN), _AFFIRMS),
+    (field("Are you currently based in Atlanta?", "radio", YN), _AFFIRMS),
+]
+
+
+def test_contrary_student_is_never_made_to_say_the_opposite(monkeypatch):
+    _prefs(monkeypatch, founder_experience=False, travel_percent=0, onsite_ok="No")
+    answers = lane_answers(CONTRARY, POSTING)
+    bad = []
+    for target, forbidden in CONTRARY_CASES:
+        _, passed = click_pass([target], answers)
+        bad += [describe(r) for r in passed if re.search(forbidden, r.value or "", re.I)]
+        bad += [describe(r) for r in passed if r.action == "check"]
+    for fields in [LANGUAGES, RELOCATION, OFFICES, [PARTNER], *[[b] for b in CONSENT_BOXES]]:
+        _, passed = click_pass(fields, answers)
+        bad += [describe(r) for r in passed]
+    assert bad == [], "\n".join(bad)
+
+
+def test_contrary_students_true_answers_still_go_out(monkeypatch):
+    _prefs(monkeypatch)
+    answers = lane_answers(CONTRARY, POSTING)
+    for target, want in [
+        (field("Are you willing to relocate?", "select", YN), "No"),
+        (field("Are you legally authorized to work in the United States?", "radio", YN), "No"),
+        (field("Will you now or in the future require sponsorship?", "radio", YN), "Yes"),
+        (field("Employment status", "select", ["Student", "Self-employed", "Employed"]), "Student"),
+        (field("How did you hear about us?", "select", ["Company website", "LinkedIn", "Other"]), "LinkedIn"),
+        (field("Desired job type", "select", ["Full-time", "Part-time", "Internship"]), "Internship"),
+    ]:
+        resolutions, passed = click_pass([target], answers)
+        assert [r.value for r in passed] == [want], describe(resolutions[0])
+
+
+# ------------------------------------------------------------------ (c) the audit's own proofs
+def _after_setup(monkeypatch):
+    from datetime import date
+
+    _prefs(monkeypatch, school="Example State University", earliest_start=date(2027, 6, 1))
+    return {**EMPTY, "location": "Atlanta, GA", "address_city": "Atlanta", "address_state": "GA"}
+
+
+def test_c1_a_fresh_student_is_never_ticked_as_speaking_a_language(monkeypatch):
+    answers = _after_setup(monkeypatch)
+    resolutions, passed = click_pass(LANGUAGES, answers)
+    assert [describe(r) for r in passed] == []
+    assert [r.action for r in resolutions if r.action == "check"] == []
+
+
+def test_c1_a_fresh_student_is_never_ticked_as_open_to_relocating(monkeypatch):
+    answers = _after_setup(monkeypatch)
+    resolutions, passed = click_pass(RELOCATION, answers)
+    assert [describe(r) for r in passed] == []
+    assert [r.action for r in resolutions if r.action == "check"] == []
+
+
+def test_c1_a_fresh_student_never_consents_to_sharing_with_partners(monkeypatch):
+    answers = _after_setup(monkeypatch)
+    resolutions, passed = click_pass([PARTNER], answers)
+    assert [describe(r) for r in passed] == []
+    assert resolutions[0].action == "ask"
+
+
+def test_a_fresh_student_is_never_given_an_office_choice(monkeypatch):
+    answers = _after_setup(monkeypatch)
+    resolutions, passed = click_pass(OFFICES, answers)
+    assert [describe(r) for r in passed] == []
+    assert [r.action for r in resolutions if r.action == "check"] == []
+
+
+def test_a_stored_yes_to_relocating_does_tick_that_box(monkeypatch):
+    answers = {**_after_setup(monkeypatch), "willing_to_relocate": "Yes"}
+    _, passed = click_pass(RELOCATION, answers)
+    assert [(r.action, r.field.label.split(SEP)[0]) for r in passed] == [
+        ("check", "Open to relocating to a city on the job description")
+    ]
+
+
+def test_c2_a_student_is_never_sent_as_self_employed(monkeypatch):
+    answers = {**_after_setup(monkeypatch), "employment_status": "Student"}
+    target = field("Employment status", "select", ["Student", "Self-employed"])
+    _, passed = click_pass([target], answers)
+    assert [r.value for r in passed] == ["Student"]
+
+
+def test_the_gate_denies_a_value_that_is_not_the_stored_one(monkeypatch):
+    """Default deny on the value: the right key with the wrong value is not the student's."""
+    _prefs(monkeypatch)
+    from jobhunt.apply_assist.schema import Resolution
+
+    answers = {**EMPTY, "employment_status": "Student", "sponsorship": "No", "country": "Canada"}
+    wrong = [
+        ("employment_status", "Self-employed"),
+        ("sponsorship", "Yes"),
+        ("sponsorship", "Yes, now or in the future"),
+        ("country", "United States"),
+        ("email", "someone.else@example.com"),
+        ("phone", "4045550999"),
+        ("full_name", "Alex Rivera"),
+        ("first_name", "Alex"),
+    ]
+    for key, value in wrong:
+        res = Resolution(field(key), key, "fill", value=value)
+        assert provenance.source_of(res, answers, RESUME) == "", (key, value)
+
+
+@pytest.mark.parametrize("target", [*CONSENT_BOXES, *CONSENT_LISTS], ids=lambda f: f"{f.kind}:{f.label[:40]}")
+def test_a_required_consent_is_left_for_the_student(monkeypatch, target):
+    answers = _after_setup(monkeypatch)
+    resolutions, passed = click_pass([target], answers)
+    assert [describe(r) for r in passed] == []
+    # and nothing is typed or ticked at all: it stays on the form for the student
+    assert resolutions[0].action in ("ask", "skip"), describe(resolutions[0])
+
+
+# ------------------------------------------------------------------ the page itself
+_PAGE = """<html><body><form>
+<label for="e">Email *</label><input id="e" name="email" type="email" required>
+<div><input id="c" name="c" type="checkbox" required><label for="c">I agree to the Privacy Policy *</label></div>
+<label for="s">Employment status *</label><select id="s" required><option value=""></option>
+<option>Self-employed</option><option>Student</option></select>
+<label for="w">From where do you intend to work? *</label><input id="w" type="text" required>
+</form></body></html>"""
+
+
+def test_the_click_lane_never_touches_a_field_it_may_not_send(monkeypatch):
+    """The gate runs after the typing; an unsendable value must not even reach the page."""
+    from playwright.sync_api import sync_playwright
+
+    from jobhunt.apply_assist import submit_guard
+
+    _prefs(monkeypatch)
+    answers = lane_answers(EMPTY, POSTING)
+    with sync_playwright() as driver:
+        try:
+            browser = driver.chromium.launch(headless=True, channel="chrome")
+        except Exception:  # noqa: BLE001
+            browser = driver.chromium.launch(headless=True)
+        page = browser.new_page()
+        submit_guard.install(page)
+        page.route("**/*", lambda route: route.fulfill(content_type="text/html", body=_PAGE))
+        page.goto("https://job-boards.greenhouse.io/acme/jobs/1")
+        digest = fill.run_assist(page, 1, page.url, answers, RESUME, company="Acme", autoapply=True)
+        assert page.input_value("#e") == EMAIL
+        assert page.is_checked("#c") is False
+        assert page.input_value("#s") == ""
+        assert page.input_value("#w") == ""
+        browser.close()
+    assert [o.value for o in digest.filled] == [EMAIL]
+    assert submit._digest_blockers(digest, require_sources=True)
