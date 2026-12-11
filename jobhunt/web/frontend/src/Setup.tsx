@@ -3,16 +3,19 @@ import { Check } from "lucide-react";
 
 export type WorkAuth = "citizen_or_pr" | "authorized_now_sponsor_later" | "needs_sponsorship";
 export interface Profile {
-  full_name: string; email: string; phone: string; city: string; state: string;
+  full_name: string; preferred_name: string; email: string; phone: string; city: string; state: string;
   school: string; degree: string; major: string;
   grad_month: number | null; grad_year: number | null; gpa: string; linkedin: string;
   work_authorization: WorkAuth | ""; earliest_start: string;
 }
+export type Term = "summer" | "fall" | "spring" | "winter";
+const TERMS: Array<[Term, string]> = [["summer", "Summer"], ["fall", "Fall"], ["spring", "Spring"], ["winter", "Winter"]];
 export interface Search {
   field: string;
   seeking: Array<"internship" | "new_grad">;
   locations: Array<{ city: string; state: string }>;
   remote_ok: boolean;
+  terms: Term[];
 }
 export interface SetupState {
   steps: { profile: boolean; resume: boolean; search: boolean; jobs: boolean };
@@ -118,7 +121,8 @@ function ProfileStep({ state, onState }: { state: SetupState; onState: (s: Setup
   return <StepCard n={1} title="About you" done={state.steps.profile} intro="This fills in application forms for you. It stays on this computer.">
     <form onSubmit={submit} noValidate>
       <div className="setup-grid">
-        {text("full_name", "Full name", { auto: "name" })}
+        {text("full_name", "Full name", { auto: "name", hint: "As on your ID" })}
+        {text("preferred_name", "Preferred first name", { optional: true, hint: "Only if you go by another name. Fills 'Preferred name' and 'Nickname' boxes; legal name boxes keep your full name above." })}
         {text("email", "Email", { type: "email", auto: "email" })}
         {text("phone", "Phone", { type: "tel", auto: "tel" })}
         {text("city", "City", { auto: "address-level2" })}
@@ -215,6 +219,10 @@ function SearchStep({ state, onState }: { state: SetupState; onState: (s: SetupS
   const toggle = (kind: "internship" | "new_grad") => setForm((f) => ({
     ...f, seeking: f.seeking.includes(kind) ? f.seeking.filter((k) => k !== kind) : [...f.seeking, kind],
   }));
+  // Nothing ticked means every term; the list sent is empty then.
+  const toggleTerm = (term: Term) => setForm((f) => ({
+    ...f, terms: f.terms.includes(term) ? f.terms.filter((t) => t !== term) : [...f.terms, term],
+  }));
   const addLocation = () => {
     if (!city.trim() || !region.trim()) return;
     setForm((f) => ({ ...f, locations: [...f.locations, { city: city.trim(), state: region.trim().toUpperCase() }] }));
@@ -246,6 +254,14 @@ function SearchStep({ state, onState }: { state: SetupState; onState: (s: SetupS
         <label className="choice"><input type="checkbox" checked={form.seeking.includes("new_grad")} onChange={() => toggle("new_grad")}/><span>New-grad full-time</span></label>
         <small>Pick at least one.</small>
         {err("seeking") && <small className="field-error" id="search-seeking-error">{err("seeking")}</small>}
+      </fieldset>
+      <fieldset className="setup-radios" aria-describedby={err("terms") ? "search-terms-error" : undefined}>
+        <legend>Internship or co-op term</legend>
+        {TERMS.map(([id, label]) => <label className="choice" key={id}>
+          <input type="checkbox" checked={form.terms.includes(id)} onChange={() => toggleTerm(id)}/><span>{label}</span>
+        </label>)}
+        <small>Leave all unticked to see every term. Posts that do not name a term always stay.</small>
+        {err("terms") && <small className="field-error" id="search-terms-error">{err("terms")}</small>}
       </fieldset>
       <fieldset className="setup-radios" aria-describedby={err("locations") ? "search-locations-error" : undefined}>
         <legend>Where you would work</legend>

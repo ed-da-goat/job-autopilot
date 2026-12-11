@@ -44,6 +44,7 @@ imports neither of them.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import weakref
 from dataclasses import dataclass, field
@@ -415,6 +416,30 @@ _GUARD_FN = (
     }
     return out;
   };
+  // A form that is provably not the application: it holds none of the
+  // application's inputs and is not an ancestor of them. Used only for the
+  // narrow LinkedIn-badge exemption below.
+  const APP_INPUT = "input[type=file], input[type=email], input[type=tel], textarea, " +
+    "input[name*=name i], input[name*=email i], input[name*=phone i], " +
+    "input[id*=name i], input[id*=email i], input[id*=phone i], " +
+    "input[autocomplete*=name], input[autocomplete*=email], input[autocomplete*=tel]";
+  const isForeignLinkedIn = (form) => {
+    try {
+      if (!form || form.tagName !== "FORM") return false;
+      if (form.querySelector(APP_INPUT)) return false;
+      for (const el of document.querySelectorAll(APP_INPUT)) {
+        if (form.contains(el)) return false;
+      }
+      let host = "";
+      try { host = new URL(form.getAttribute("action") || "", document.baseURI).hostname.toLowerCase(); } catch (e) { host = ""; }
+      const fromLinkedIn = host === "linkedin.com" || host.endsWith(".linkedin.com");
+      const stack = String(new Error().stack || "");
+      return fromLinkedIn || stack.indexOf("platform.linkedin.com") !== -1;
+    } catch (e) {
+      return false;  // any doubt: stop the run as before
+    }
+  };
+  let ignoredOnce = false;
   window.addEventListener("submit", (ev) => {
     if (off()) return;
     ev.preventDefault();
@@ -435,6 +460,14 @@ _GUARD_FN = (
       configurable: true, writable: true,
       value: function submit() {
         if (off()) return origSubmit.apply(this, arguments);
+        if (isForeignLinkedIn(this)) {
+          // Still never navigates; just not a stop. Reported once per page.
+          if (!ignoredOnce) {
+            ignoredOnce = true;
+            report("ignored", "ignored LinkedIn form.submit() (" + describe(this, null) + ")");
+          }
+          return;
+        }
         report("form.submit", "form.submit() stopped (" + describe(this, null) + ")");
       },
     });
@@ -492,6 +525,7 @@ class _State:
     registry is weak-keyed by page and must not keep it alive)."""
 
     events: list[str] = field(default_factory=list)
+    ignored: list[str] = field(default_factory=list)  # exempted LinkedIn calls, at most one
     dropped: int = 0
     # install progress, so a failed install can be retried step by step
     bound: bool = False
@@ -558,6 +592,14 @@ def _ingest(state: _State, payload: Any) -> None:
     """Record one report from the page. Anything else a page may send (a
     ping, junk) records nothing."""
     if not isinstance(payload, dict):
+        return
+    if payload.get("kind") == "ignored":
+        # Narrow exemption (2026-12-11): a foreign LinkedIn form calling submit().
+        # Blocked in the page, logged here once, never a blocker.
+        line = _clean(payload.get("detail") or "ignored LinkedIn form.submit()")
+        if not state.ignored and not state.lifted:
+            state.ignored.append(line)
+            logging.getLogger("jobhunt.submit_guard").info("submit_guard: %s", line)
         return
     if payload.get("kind") not in ("submit", "form.submit"):
         return
@@ -795,6 +837,13 @@ def _flush(page: Any, state: _State) -> list[str]:
             continue
         problems.extend(_flush_frames(other_frames, state, require_first=False))
     return problems
+
+
+def ignored(page: Any) -> list[str]:
+    """The LinkedIn form.submit() calls the guard blocked but did not count as a
+    stop (at most one line per page). [] when none or never installed."""
+    state = _get(page)
+    return list(state.ignored) if state is not None else []
 
 
 def blockers(page: Any) -> list[str]:

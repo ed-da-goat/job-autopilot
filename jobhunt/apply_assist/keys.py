@@ -702,7 +702,15 @@ _KEY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # Name" label can never be captured by a broader name pattern. It also
     # takes "Preferred First Name": left to first.?name below, the legal first
     # name was typed into a field that asks for the name the candidate goes by.
-    ("preferred_name", re.compile(r"preferred[ _-]?(?:first[ _-]?)?name")),
+    # "Nickname" is the same field. "Legal first name (not your preferred name)" is a
+    # legal box that names the other one to say it is not that: the "not" keeps it legal.
+    (
+        "preferred_name",
+        re.compile(
+            r"(?<!not )(?<!not your )(?<!not a )(?<!instead of )(?<!instead of your )"
+            r"(?:preferred[ _-]?(?:first[ _-]?)?name|nick[ _-]?name)"
+        ),
+    ),
     # "First and Last Name" (also "First & Last Name", "First Name / Last
     # Name") is one field that wants both names. Left to the patterns below it
     # hit last_name alone and typed only the surname into it, so this must

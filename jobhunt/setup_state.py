@@ -27,6 +27,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 from jobhunt import fields, paths, procutil
+from jobhunt import terms as terms_filter
 from jobhunt.gradwindow import degree_level_of
 
 MAX_RESUME_BYTES = 5 * 1024 * 1024
@@ -51,7 +52,7 @@ BASE_EXCLUDE_TERMS = ("senior", "sr", "staff", "principal", "lead", "contract", 
 # only if the student wrote it by hand.
 _FILE_TO_SEMANTIC = {"earliest_start": "start_date"}
 OWNED_ANSWER_KEYS = (
-    "full_name", "first_name", "last_name", "email", "phone", "location", "address_city",
+    "full_name", "first_name", "last_name", "preferred_name", "email", "phone", "location", "address_city",
     "address_state", "linkedin", "school", "degree", "field_of_study", "gpa", "earliest_start",
     "work_authorization", "sponsorship",
 )
@@ -75,7 +76,7 @@ MONTHS = (
 )
 
 _PROFILE_FIELDS = (
-    "full_name", "email", "phone", "city", "state", "school", "degree", "major", "grad_month",
+    "full_name", "preferred_name", "email", "phone", "city", "state", "school", "degree", "major", "grad_month",
     "grad_year", "gpa", "linkedin", "work_authorization", "earliest_start",
 )
 _REQUIRED = (
@@ -390,6 +391,7 @@ def read_profile() -> dict:
         city, state = answers.get("location", ""), ""
     return {
         "full_name": answers.get("full_name", ""),
+        "preferred_name": answers.get("preferred_name", ""),
         "email": answers.get("email", ""),
         "phone": answers.get("phone", ""),
         "city": city.strip(),
@@ -404,6 +406,14 @@ def read_profile() -> dict:
         "work_authorization": _auth_from_answers(answers),
         "earliest_start": answers.get("earliest_start", ""),
     }
+
+
+def _read_terms(prefs: dict) -> list[str]:
+    """The chosen internship terms; [] means every term."""
+    try:
+        return list(terms_filter.load_terms(prefs.get("terms")))
+    except ValueError:
+        return []
 
 
 def read_search() -> dict:
@@ -429,6 +439,7 @@ def read_search() -> dict:
         "seeking": seeking,
         "locations": locations,
         "remote_ok": bool(prefs.get("allow_us_remote", True)),
+        "terms": _read_terms(prefs),
     }
 
 
@@ -744,6 +755,7 @@ def save_profile(conn: sqlite3.Connection, payload: object) -> dict:
     auth = p["work_authorization"]
     owned: dict[str, str] = {
         "full_name": p["full_name"], "first_name": first, "last_name": last,
+        "preferred_name": p["preferred_name"],
         "email": p["email"], "phone": p["phone"], "location": location,
         "address_city": p["city"], "address_state": p["state"], "linkedin": p["linkedin"],
         "school": p["school"], "degree": p["degree"], "field_of_study": p["major"],
@@ -897,12 +909,21 @@ def validate_search(payload: object) -> dict:
                 errors["locations"] = "Each location needs a city name."
                 break
             locations.append({"city": city, "state": STATES.get(state.lower(), state.upper()) if state else ""})
+    terms: list[str] = []
+    raw_terms = payload.get("terms", [])
+    if not isinstance(raw_terms, list) or not all(
+        isinstance(t, str) and t in terms_filter.TERM_CHOICES for t in raw_terms
+    ):
+        errors["terms"] = "Pick from summer, fall, spring and winter."
+    else:
+        terms = list(terms_filter.load_terms(raw_terms))
     remote = payload.get("remote_ok", True)
     if not isinstance(remote, bool):
         errors["remote_ok"] = "Choose yes or no for remote jobs."
     if errors:
         raise SetupInputError(errors)
-    return {"field": field_id, "seeking": list(dict.fromkeys(seeking)), "locations": locations, "remote_ok": remote}
+    return {"field": field_id, "seeking": list(dict.fromkeys(seeking)), "locations": locations, "remote_ok": remote,
+            "terms": terms}
 
 
 def save_search(conn: sqlite3.Connection, payload: object) -> dict:
@@ -918,6 +939,7 @@ def save_search(conn: sqlite3.Connection, payload: object) -> dict:
         t = set_top_key(t, "field", _toml_string(s["field"]))
         t = set_top_key(t, "seeking", _toml_list(s["seeking"]))
         t = set_top_key(t, "allow_us_remote", "true" if s["remote_ok"] else "false")
+        t = set_top_key(t, "terms", _toml_list(s["terms"])) if s["terms"] else remove_top_key(t, "terms")
         t = replace_city_tiers(t, cities)
         # No cities named means anywhere in the U.S., not remote-only.
         t = set_top_key(t, "anywhere_in_us", "false" if cities else "true")

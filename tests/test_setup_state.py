@@ -17,6 +17,7 @@ from jobhunt.apply_assist.keys import SEMANTIC_KEYS
 
 STUDENT = {
     "full_name": "Jordan Quill",
+    "preferred_name": "",
     "email": "jordan.quill@mail.test",
     "phone": "614-555-0142",
     "city": "Columbus",
