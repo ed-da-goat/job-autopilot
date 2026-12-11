@@ -446,20 +446,30 @@ def _recomputed(res: Resolution, key: str, answers: dict[str, str], standing: An
 # "in your major" is a different number from the overall GPA setup stores. Only an answer the
 # student saved for this exact question counts.
 _ATTESTATION_RE = re.compile(
-    r"citizen|nationalit|foreign national|permanent[ -]resident|green[ -]?card|"
-    r"(?:u\.?\s?s\.?|united states)[ -]person|\bitar\b|\bear99\b|"
-    r"export[ -](?:control|licen[cs]e|regulation|compliance)",
+    r"citizen|nationalit|foreign national|\bnational of\b|permanent[ -]resident|green[ -]?card|"
+    r"(?:u\.?\s?s\.?|united states)\s*-?\s*person|\bitar\b|\bear99\b|controlled technology|"
+    r"export[ -](?:control|licen[cs]e|regulation|compliance|administration)",
+    re.I,
+)
+# A question that says what its own Yes or No means ("Select No if you require sponsorship")
+# can turn a true stored answer into a false one.
+_INSTRUCTED_RE = re.compile(
+    r"\b(?:select|answer|choose|mark|check|enter|respond|pick|say|indicate|put|click)\s+"
+    r"[\"'\u201c\u2018]?(?:yes|no)\b|\b(?:yes|no)[\"'\u201d\u2019]?\s*(?:=|means\b)",
     re.I,
 )
 _MAJOR_GPA_RE = re.compile(r"\bmajor\b.*\bgpa\b|\bgpa\b.*\bmajor\b", re.I | re.S)
 
 
 def _needs_the_student(res: Resolution, key: str) -> bool:
-    """Whether this field is one only the student may answer (see _ATTESTATION_RE)."""
+    """Whether this field is one only the student may answer: a citizenship or export-control
+    question (by its wording or its choices), one that redefines Yes and No, or a major GPA."""
     if key.startswith("custom:"):
         return False
     text = f"{res.field.label} {res.field.placeholder}"
-    if key == citizenship.KEY or _ATTESTATION_RE.search(text):
+    if key == citizenship.KEY or _INSTRUCTED_RE.search(text):
+        return True
+    if _ATTESTATION_RE.search(" ".join([text, *res.field.options])):
         return True
     return "gpa" in f"{key} {text}".lower() and bool(_MAJOR_GPA_RE.search(text))
 

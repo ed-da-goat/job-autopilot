@@ -690,3 +690,38 @@ def test_a_twisted_citizenship_question_is_left_for_the_student(monkeypatch, lab
 )
 def test_the_overall_gpa_is_never_sent_as_the_major_gpa(monkeypatch, target):
     assert _derived(monkeypatch, target, {"gpa": "3.17"}) == []
+
+
+# Each says what Yes or No means, so a stored answer can come out backwards.
+INSTRUCTED = [
+    "Will you require sponsorship? (Select No if you require sponsorship)",
+    "Would you need sponsorship now or later? Answer Yes if you are on F-1 OPT.",
+    'Do you require visa sponsorship? Please choose "No" if you will need it later.',
+    "Are you legally authorized to work in the United States? (No = I am authorized)",
+]
+
+
+@pytest.mark.parametrize("label", INSTRUCTED)
+def test_a_question_that_redefines_yes_and_no_is_left_for_the_student(monkeypatch, label):
+    answers = {"sponsorship": "No", "work_authorization": "Yes"}
+    for kind in ("select", "radio"):
+        assert _derived(monkeypatch, field(label, kind, ["Yes", "No"]), answers) == []
+
+
+def test_a_plain_sponsorship_question_still_goes_out(monkeypatch):
+    plain = field("Will you now or in the future require sponsorship?", "select", ["Yes", "No"])
+    assert _derived(monkeypatch, plain, {"sponsorship": "No"}) == ["No"]
+
+
+@pytest.mark.parametrize(
+    "label,options",
+    [
+        ("Which of these describes you?", ["U.S.A. citizen", "Other"]),
+        ("Please confirm your status", ["US  Person under the Export Administration Regulations", "No"]),
+        ("Are you authorized to access controlled technology?", ["Yes", "No"]),
+    ],
+)
+def test_citizenship_wording_in_the_choices_is_left_for_the_student(monkeypatch, label, options):
+    res = Resolution(field(label, "select", options), "work_authorization", "fill", value=options[0])
+    _prefs(monkeypatch)
+    assert provenance.source_of(res, {**EMPTY, "work_authorization": options[0]}, RESUME) == ""
