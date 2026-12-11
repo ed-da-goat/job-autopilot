@@ -71,15 +71,30 @@ _NOUN = (
     r"(?:gender(?: identity)?|sex|race(?: (?:and |or )?ethnicity)?|ethnicity"
     r"|(?:protected )?veteran(?: status)?|disability(?: status)?)"
 )
+_RACE_CAT = (
+    r"(?:american indian(?: or alaska native)?|alaska native|asian|black(?: or african american)?"
+    r"|african american|native hawaiian(?: or (?:other )?pacific islander)?|pacific islander"
+    r"|white|caucasian|hispanic(?: or latino)?|latino|latina|latinx|two or more races)"
+)
+# What may follow "identify as": a self-ID noun or category and nothing more.
+_IDENT = (
+    rf"(?:(?:an? )?(?:male|female|man|woman|non binary|nonbinary|spanish origin|{_RACE_CAT}"
+    r"|(?:protected )?veteran|person with a disability)"
+    rf"|having a disability|(?:a )?member of (?:the )?{_RACE_CAT})(?: optional)?"
+)
+# A placeholder that is only a prompt ("Select...") says nothing about who is asked about.
+_GENERIC_PLACEHOLDER_RE = re.compile(
+    r"(?:please )?(?:select|choose|pick)(?: one| an option| an answer)?|none|n a|optional"
+)
 _APPLICANT_LABEL_RE = re.compile(
     rf"(?:(?:please )?(?:select )?(?:voluntary )?(?:self identification )?(?:of )?(?:your )?{_NOUN}"
     r"(?: (?:voluntary|optional|required|self identification|one))*"
     r"|are you an? (?:protected )?veteran"
     r"|do you have an? disabilit(?:y|ies)"
-    r"|do you identify as [a-z ]+"
+    rf"|do you identify as {_IDENT}"
     r"|how do you identify"
     rf"|what is your {_NOUN}"
-    r"|i identify as [a-z ]+)"
+    rf"|i identify as {_IDENT})"
 )
 _YOUR_OTHER_RE = re.compile(rf"\byour\s+(?!{_NOUN}\b)")
 _HISPANIC_LABEL_RE = re.compile(
@@ -172,6 +187,15 @@ def _about_applicant(raw_label: str) -> bool:
     if _YOUR_OTHER_RE.search(words):
         return False
     return bool(_APPLICANT_LABEL_RE.fullmatch(words)) or bool(_HISPANIC_LABEL_RE.match(_plain(raw_label)))
+
+
+def _applicant_field(field: FieldSpec) -> bool:
+    """The label, and the placeholder when it says more than a prompt, both ask about the
+    applicant."""
+    if not _about_applicant(field.label):
+        return False
+    hint = " ".join(re.sub(r"[^a-z ]+", " ", str(field.placeholder or "").casefold()).split())
+    return not hint or bool(_GENERIC_PLACEHOLDER_RE.fullmatch(hint)) or _about_applicant(hint)
 
 
 def _split_race(option: str) -> tuple[str, str] | None:
@@ -294,7 +318,7 @@ def answer(field: FieldSpec, key: str, answers: dict[str, str]) -> Resolution | 
     race = _stored(answers, key)
     if _TWISTED_LABEL_RE.search(label):
         return None
-    if not label or _OTHER_QUESTION_RE.search(label) or not _about_applicant(field.label) or not (hispanic if asks_hispanic else race):
+    if not label or _OTHER_QUESTION_RE.search(label) or not _applicant_field(field) or not (hispanic if asks_hispanic else race):
         return None
     flag = "1" if asks_hispanic else "0"
     value = hispanic if asks_hispanic else race

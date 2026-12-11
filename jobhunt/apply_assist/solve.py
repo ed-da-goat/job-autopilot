@@ -1782,13 +1782,30 @@ _CONFIRM_RE = re.compile(
 )
 
 
+# A sentence about the role's own pay, a bare figure ("80k", "90000-110000") or a question
+# whether the student accepts the company's pay: never answered with the stored expectation.
+_PAY_STATEMENT_RE = re.compile(
+    r"(?:our|the pay|the salary|this role|compensation for this)\b"
+)
+_PAY_FIGURE_RE = re.compile(r"\d\s*k\b|\d\s*(?:-|\u2013|\u2014|to)\s*\$?\d")
+_PAY_ACCEPT_RE = re.compile(
+    r"\b(?:ok|okay|comfortable|fine|acceptable)\s+with\s+(?:this|that|it)\b"
+    r"|\bis\s+(?:this|that|it)\s+(?:ok|okay|acceptable|fine)\b"
+    r"|\b(?:will|does|would)\s+(?:this|that)\s+work\b"
+)
+
+
 def _salary_confirm_answer(field, key) -> Resolution | None:
     """A question that states the role's pay and asks whether they accept it ("... the
     salary for this role is $97,000. Please confirm that this aligns with your desired
     salary") is theirs: a stored expectation is not an agreement to a figure. None when
     the label is no such question."""
     text = f"{field.label} {field.placeholder}"
-    if not _DOLLARS_RE.search(text) or not _CONFIRM_RE.search(text.casefold()):
+    low = " ".join(text.casefold().split())
+    states_pay = bool(_PAY_STATEMENT_RE.match(low))
+    figure = bool(_DOLLARS_RE.search(text) or _PAY_FIGURE_RE.search(low))
+    asks_ok = bool(_PAY_ACCEPT_RE.search(low))
+    if not (states_pay or asks_ok or (figure and _CONFIRM_RE.search(low))):
         return None
     return Resolution(field, key, "ask", reason="agreeing to the posted pay — answer by hand")
 
