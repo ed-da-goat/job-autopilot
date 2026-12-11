@@ -84,7 +84,8 @@ def _setup(monkeypatch, tmp_path: Path, *, armed: bool, with_pdf: bool = True):
         (tmp_path / "data" / "resume.pdf").write_bytes(b"%PDF-1.4\n% brother resume\n" + b"0" * 2000)
     if armed:
         stamp = "2026-01-01T00:00:00+00:00"
-        runs = [{"posting_id": 9000 + i, "at": stamp, "status": "dry_run_ok", "ats": "greenhouse"} for i in range(10)]
+        runs = [{"posting_id": 9000 + i, "at": stamp, "status": "dry_run_ok", "reviewable": True,
+                 "ats": ("greenhouse", "lever", "ashby")[i % 3]} for i in range(10)]
         autoapply.save_state(root, {"dry_runs": runs, "armed_at": stamp, "armed_note": "test"})
     url = f"https://job-boards.greenhouse.io:{SERVER.port}/acme/jobs/1"
     conn.execute(

@@ -3,6 +3,7 @@ honesty gate, and the three read functions (status_summary, recent_outcomes, nee
 
 from __future__ import annotations
 
+import dataclasses
 import json
 
 import pytest
@@ -53,8 +54,15 @@ ANSWERS = {"first_name": "Taylor", "last_name": "Morgan", "email": "t@example.co
         (Resolution(_field("Mystery"), None, "fill", value="guess"), ""),
     ],
 )
-def test_provenance_names_the_source_or_nothing(res, want):
-    assert provenance.source_of(res, ANSWERS, "/r.pdf") == want
+def test_provenance_names_the_source_or_nothing(res, want, tmp_path, monkeypatch):
+    own = tmp_path / "r.pdf"
+    own.write_bytes(b"%PDF-1.4 own resume")
+    prefs = eligibility.user_preferences()
+    prefs = dataclasses.replace(prefs, resume=dataclasses.replace(prefs.resume, base_pdf=str(own)))
+    monkeypatch.setattr(eligibility, "user_preferences", lambda: prefs)
+    if res.value == "/r.pdf":
+        res = dataclasses.replace(res, value=str(own))
+    assert provenance.source_of(res, ANSWERS, str(own)) == want
 
 
 def _digest(*outcomes):

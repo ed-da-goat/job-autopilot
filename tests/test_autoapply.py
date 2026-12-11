@@ -69,6 +69,20 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(db_module, "connect", lambda *a, **k: REAL_CONNECT(tmp_path / "t.db"))
     # data/apply.lock, data/apply_packs/... and data/autoapply resolve under tmp_path.
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("JOBHUNT_HOME", str(tmp_path))
+    # Click mode uploads only the student's own file: there is one at the default path.
+    (tmp_path / "data").mkdir(exist_ok=True)
+    (tmp_path / "data" / "resume.pdf").write_bytes(b"%PDF-1.4\n% the student's own resume\n")
+
+
+@pytest.fixture(autouse=True)
+def tailoring_loop(monkeypatch):
+    """The tests in this file drive the run loop (caps, markers, tailor failures, aborts) through
+    the click path with a fake tailor and a fake submitter. In the product click mode never
+    tailors; that rule is tested with it left in place, in test_arm_gate.py."""
+    monkeypatch.setattr(
+        autoapply_module._Run, "_own_resume_only", lambda self: self.cfg.resume_mode == "base"
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -222,11 +236,19 @@ def write_state(root, dry_runs=(), armed_at=None, armed_note=""):
 
 
 def dry_entry(posting_id, status="dry_run_ok", ats="greenhouse"):
-    return {"posting_id": posting_id, "at": iso(), "status": status, "ats": ats}
+    return {"posting_id": posting_id, "at": iso(), "status": status, "ats": ats,
+            "reviewable": True}
+
+
+def quota_runs(count=10):
+    """`count` complete dry runs spread over the job sites, enough to arm at 10. The ids need not
+    exist: arm and status read the file only."""
+    sites = ("greenhouse", "lever", "ashby")
+    return [dry_entry(900_000 + i, ats=sites[i % 3]) for i in range(count)]
 
 
 def arm_now(root, dry_runs=()):
-    write_state(root, dry_runs, armed_at=iso(), armed_note="test arm")
+    write_state(root, [*dry_runs, *quota_runs()], armed_at=iso(), armed_note="test arm")
 
 
 def write_blocked(root, ages):
@@ -242,7 +264,9 @@ def read_json(path):
 
 
 def dry_runs_of(root):
-    return read_json(root / "state.json")["dry_runs"]
+    """The recorded dry runs, without the made-up ones `arm_now` puts there to arm the lane."""
+    runs = read_json(root / "state.json")["dry_runs"]
+    return [r for r in runs if not 900_000 <= r["posting_id"] < 901_000]
 
 
 def statuses(summary):
@@ -350,7 +374,12 @@ class Assist:
             raise self.fail[posting_id]
         plan = self.drafts.get(posting_id)
         if not plan:
-            return SimpleNamespace(posting_id=posting_id)
+            typed = FieldSpec(selector="#name", kind="text", label="Name")
+            return SimpleNamespace(
+                posting_id=posting_id, drafts=[],
+                filled=[FillOutcome(field=typed, semantic_key="full_name", value="A", readback="A",
+                                    committed=True)],
+            )
         fields = [FieldSpec(selector=sel, kind="textarea", label=question) for sel, question, _ in plan]
         return SimpleNamespace(
             posting_id=posting_id,
@@ -1621,7 +1650,7 @@ def test_an_http_error_page_is_an_error_not_a_dry_run(conn, root):
     assert reasons(summary) == {pid: "HTTP 404 on the application page; the posting may be closed"}
     assert rig.assist.calls == []
     assert str(pid) in autoapply_module.load_blocked(root)
-    assert autoapply_module.load_state(root)["dry_runs"] == []
+    assert [r for r in autoapply_module.load_state(root)["dry_runs"] if r["posting_id"] < 900_000] == []
     assert browser.context.pages[0].closed
 
 
@@ -2202,20 +2231,16 @@ def test_disarming_during_a_live_run_stops_it_before_the_next_posting(conn, root
 # --- arm, disarm and the state file ---------------------------------------------------------------
 
 
-def quota_runs(count=10):
-    """`count` recorded dry runs. The ids need not exist: arm and status read the file only."""
-    return [dry_entry(pid) for pid in range(1, count + 1)]
-
-
 def test_arm_refuses_until_the_dry_quota_is_met(root):
     runs = [
         dry_entry(1), dry_entry(2), dry_entry(3), dry_entry(4),
-        dry_entry(5, "blocked"), dry_entry(6, "blocked"), dry_entry(7, "blocked"),
-        dry_entry(8, "error"), dry_entry(9, "submitted"), "junk",
+        dry_entry(5, "blocked", "lever"), dry_entry(6, "blocked", "lever"),
+        dry_entry(7, "blocked", "lever"),
+        dry_entry(8, "error", "ashby"), dry_entry(9, "submitted", "ashby"), "junk",
     ]
     write_state(root, runs)
     before = (root / "state.json").read_text(encoding="utf-8")
-    with pytest.raises(autoapply_module.ArmError, match="only 7 of 10 dry runs recorded"):
+    with pytest.raises(autoapply_module.ArmError, match="only 7 of 10 practice runs count"):
         autoapply_module.arm(root, approved="reviewed the digest", cfg=AutoApplyConfig())
     assert (root / "state.json").read_text(encoding="utf-8") == before
     assert autoapply_module.load_state(root)["armed_at"] is None
@@ -2279,7 +2304,7 @@ def test_a_state_file_that_is_not_a_real_arm_record_reads_as_disarmed(conn, root
     assert [call["live"] for call in rig.submit.calls] == [False]
 
 
-def test_status_counts_dry_runs_by_ats_and_finds_a_missing_ats_in_the_db(conn, root):
+def test_status_counts_dry_runs_by_ats_and_ignores_one_with_no_ats(conn, root):
     lever = add(conn, ats="lever")
     write_state(root, [
         dry_entry(1, ats="greenhouse"),
@@ -2289,10 +2314,9 @@ def test_status_counts_dry_runs_by_ats_and_finds_a_missing_ats_in_the_db(conn, r
         dry_entry(4, "error", ats="ashby"),  # errors never count
     ])
     with_db = autoapply_module.status_summary(root, conn=conn)
-    assert with_db["dry_runs"] == 4
-    assert with_db["dry_runs_by_ats"] == {"greenhouse": 2, "lever": 1, "ashby": 1}
-    without_db = autoapply_module.status_summary(root)
-    assert without_db["dry_runs_by_ats"] == {"greenhouse": 2, "lever": 0, "ashby": 1, "unknown": 1}
+    assert with_db["dry_runs"] == 3
+    assert with_db["dry_runs_by_ats"] == {"greenhouse": 2, "lever": 0, "ashby": 1}
+    assert autoapply_module.status_summary(root)["dry_runs"] == 3
 
 
 def test_status_counts_only_todays_autoapply_submissions(conn, root):
@@ -2318,13 +2342,12 @@ def test_status_reports_the_kill_file_and_the_needs_you_entries(root):
 
 
 def test_format_status_lays_out_mode_quota_and_counters(root):
-    write_state(root, [dry_entry(1), dry_entry(2, ats="lever")], armed_at=iso(),
-                armed_note="reviewed")
+    write_state(root, quota_runs(), armed_at=iso(), armed_note="reviewed")
     lines = autoapply_module.format_status(autoapply_module.status_summary(root)).splitlines()
     assert lines[0].startswith("mode: live, armed ")
     assert lines[0].endswith("(reviewed)")
     assert lines[1:] == [
-        "dry runs: 2/10 (greenhouse 1/4, lever 1/4, ashby 0/4)",
+        "dry runs: 10/10 (greenhouse 4/4, lever 3/4, ashby 3/4)",
         "submitted today: 0/25",
         "KILL file: absent",
         "needs-you entries: 0",
@@ -2428,7 +2451,7 @@ def test_cli_arm_needs_approval_text_and_the_dry_quota():
     assert invoke("arm").exit_code == 2  # --approved is required
     refused = invoke("arm", "--approved", "reviewed digest")
     assert refused.exit_code == 1
-    assert "only 0 of 10 dry runs" in refused.output
+    assert "only 0 of 10 practice runs count" in refused.output
 
 
 def test_cli_arm_status_disarm_round_trip(root):
@@ -2734,7 +2757,8 @@ def test_any_other_attempt_status_ends_the_blocked_streak(conn, root, status, ar
         arm_now(root)
     plan = blocked_plan(ids)
     plan[ids[2]] = RuntimeError("boom") if status == "error" else status
-    cfg = AutoApplyConfig(max_consecutive_blocked=3, dry_run_quota=50, dry_run_per_ats=50)
+    quota = 10 if armed else 50  # armed: the quota the recorded runs meet; dry: never reached
+    cfg = AutoApplyConfig(max_consecutive_blocked=3, dry_run_quota=quota, dry_run_per_ats=50)
     summary = Rig(conn, root, cfg, submit=plan).run()
 
     # Two blocks, the other status, two more blocks: never three in a row.
@@ -2884,7 +2908,7 @@ def test_a_guard_that_will_not_install_stops_the_run_before_the_form_loads(conn,
     assert rig.browser.handle.stopped
     # The guard's fault, not the posting's: not blocked, and no dry run recorded for it.
     assert autoapply_module.load_blocked(root) == {}
-    assert autoapply_module.load_state(root)["dry_runs"] == []
+    assert [r for r in autoapply_module.load_state(root)["dry_runs"] if r["posting_id"] < 900_000] == []
     # The candidate is told in the posting's entry and in the run's.
     headings = needs_you_headings(root)
     assert len(headings) == 2
@@ -2939,7 +2963,7 @@ def test_a_submit_the_guard_stopped_ends_the_run_and_goes_to_needs_you(conn, roo
     assert rig.browser.handle.stopped
     # The posting sits out BLOCKED_DAYS, and no dry run is recorded for it.
     assert list(autoapply_module.load_blocked(root)) == [str(first)]
-    assert autoapply_module.load_state(root)["dry_runs"] == []
+    assert [r for r in autoapply_module.load_state(root)["dry_runs"] if r["posting_id"] < 900_000] == []
     entry = posting_entry(root, first)
     assert entry[2] == "- Status: blocked"
     assert entry[4] == f"- Reason: {reason}"
@@ -3253,10 +3277,10 @@ def test_a_posting_the_guard_stopped_is_blocked_but_not_a_dry_run(conn, root, st
     assert second not in rig.tailor.calls
     # The posting sits out BLOCKED_DAYS, but counts toward no dry-run quota or per-ATS limit.
     assert list(autoapply_module.load_blocked(root)) == [str(first)]
-    assert autoapply_module.load_state(root)["dry_runs"] == []
+    assert [r for r in autoapply_module.load_state(root)["dry_runs"] if r["posting_id"] < 900_000] == []
     info = autoapply_module.status_summary(root)
-    assert info["dry_runs"] == 0
-    assert info["dry_runs_by_ats"]["greenhouse"] == 0
+    assert info["dry_runs"] == (10 if armed else 0)  # only what arm_now put there
+    assert info["dry_runs_by_ats"]["greenhouse"] == (4 if armed else 0)
 
 
 @pytest.mark.parametrize("armed", [False, True])
@@ -3282,7 +3306,7 @@ def test_a_guard_stop_brings_the_arm_check_no_closer(conn, root):
     cfg = AutoApplyConfig(dry_run_quota=1)
     Rig(conn, root, cfg, submit={first: ("blocked", [GUARD_LINE])}).run()
 
-    with pytest.raises(autoapply_module.ArmError, match="only 0 of 1 dry runs recorded"):
+    with pytest.raises(autoapply_module.ArmError, match="only 0 of 1 practice runs count"):
         autoapply_module.arm(root, approved="reviewed the digest", cfg=cfg)
     assert autoapply_module.load_state(root)["armed_at"] is None
 
@@ -3364,7 +3388,7 @@ def test_a_fill_that_raised_after_the_guard_stopped_a_submit_stops_the_run(conn,
     assert page.closed is True
     # A stopped submit is no verdict on the posting, however the fill ended.
     assert autoapply_module.load_blocked(root).keys() == {str(first)}
-    assert autoapply_module.load_state(root)["dry_runs"] == []
+    assert [r for r in autoapply_module.load_state(root)["dry_runs"] if r["posting_id"] < 900_000] == []
     entry = posting_entry(root, first)
     assert entry[2] == "- Status: error"
     assert entry[4] == f"- Reason: {reason}"
@@ -3402,7 +3426,7 @@ def test_a_submit_that_raised_after_the_guard_stopped_a_submit_stops_the_run(con
     assert summary["stop_reason"] == f"{GUARD_LINE}; run stopped after posting #{first}"
     assert second not in rig.tailor.calls
     assert autoapply_module.load_blocked(root).keys() == {str(first)}
-    assert autoapply_module.load_state(root)["dry_runs"] == []
+    assert [r for r in autoapply_module.load_state(root)["dry_runs"] if r["posting_id"] < 900_000] == []
     assert posting_entry(root, first)[5] == (
         f"- What you do: {autoapply_module._TODO['submit_guard']}"
     )
@@ -3930,6 +3954,7 @@ def test_base_mode_uploads_the_base_pdf_with_no_cli_and_no_tailor_call(
 
 def test_base_mode_missing_pdf_is_one_clean_stop(conn, root, monkeypatch):
     _base_prefs(monkeypatch, "base")
+    Path("data/resume.pdf").unlink()
     add_many(conn, 3)
     rig = Rig(conn, root)
     summary = rig.run(cfg=AutoApplyConfig(handoff=False))

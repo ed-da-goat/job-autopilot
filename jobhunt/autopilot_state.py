@@ -49,8 +49,7 @@ def _now() -> str:
 
 
 # --- engine reads -----------------------------------------------------------------------------
-# The engine (jobhunt/autoapply.py) owns the files; these pass it this home's autoapply folder,
-# because its DEFAULT_ROOT is relative to the working directory.
+# The engine (jobhunt/autoapply.py) owns the files; these pass it this home's autoapply folder.
 
 
 def engine_status(conn: sqlite3.Connection) -> dict:
