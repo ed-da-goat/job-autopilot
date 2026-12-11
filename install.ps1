@@ -17,10 +17,27 @@ function Install-JobAutopilot {
   $wheel = $env:JOBAUTOPILOT_WHEEL
   if (-not $wheel) {
     Write-Host "Looking for the newest version..."
+    $repo = 'https://github.com/ed-da-goat/job-autopilot'
+    $api = if ($env:JOBAUTOPILOT_API) { $env:JOBAUTOPILOT_API } else { 'https://api.github.com/repos/ed-da-goat/job-autopilot/releases/latest' }
     try {
-      $release = Invoke-RestMethod https://api.github.com/repos/ed-da-goat/job-autopilot/releases/latest
+      $release = Invoke-RestMethod $api
       $wheel = ($release.assets | Where-Object { $_.name -like '*.whl' } | Select-Object -First 1).browser_download_url
     } catch { $wheel = $null }
+    if (-not $wheel) {
+      # GitHub limits how often one network may ask the question above, and a dorm or campus
+      # shares one. The releases page forwards to the newest version without that limit.
+      try {
+        $request = [System.Net.WebRequest]::Create("$repo/releases/latest")
+        $request.AllowAutoRedirect = $false
+        $response = $request.GetResponse()
+        $location = $response.Headers['Location']
+        $response.Close()
+        if ($location -match '/releases/tag/v([0-9][0-9.]*)$') {
+          $version = $Matches[1]
+          $wheel = "$repo/releases/download/v$version/job_hunt-$version-py3-none-any.whl"
+        }
+      } catch { $wheel = $null }
+    }
     if (-not $wheel) { $script:problem = "could not find a release to download. Check your internet connection and try again."; return }
   }
 

@@ -215,6 +215,47 @@ jobs:
           for %%f in (wheel\*.whl) do set "JOBAUTOPILOT_WHEEL=%CD%\%%f"
           powershell -ExecutionPolicy ByPass -c "& ./install.ps1"
 
+      # The install scripts' second way of finding the newest release, used when GitHub's API
+      # refuses (its limit is per network, so a whole dorm shares it).
+      - name: Find the release without the API (Mac and Linux)
+        if: runner.os != 'Windows'
+        shell: sh
+        env:
+          JOBAUTOPILOT_NO_START: '1'
+          JOBAUTOPILOT_API: 'https://api.github.com/repos/ed-da-goat/job-autopilot/no-such-page'
+        run: |
+          sh install.sh 2>&1 | tee lookup.log
+          grep -q "Installed." lookup.log
+
+      - name: Find the release without the API (Windows PowerShell 5.1)
+        if: runner.os == 'Windows'
+        shell: cmd
+        env:
+          JOBAUTOPILOT_NO_START: '1'
+          JOBAUTOPILOT_API: 'https://api.github.com/repos/ed-da-goat/job-autopilot/no-such-page'
+        run: |
+          powershell -ExecutionPolicy ByPass -c "& ./install.ps1; if ($LASTEXITCODE -ne 0) { exit 1 }" > lookup.log 2>&1
+          type lookup.log
+          findstr /C:"Installed." lookup.log
+
+      # Back to the build under test for the checks below.
+      - name: Reinstall the branch wheel (Mac and Linux)
+        if: runner.os != 'Windows'
+        shell: sh
+        env:
+          JOBAUTOPILOT_NO_START: '1'
+        run: |
+          JOBAUTOPILOT_WHEEL="$(ls "$PWD"/wheel/*.whl)" sh install.sh
+
+      - name: Reinstall the branch wheel (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        env:
+          JOBAUTOPILOT_NO_START: '1'
+        run: |
+          for %%f in (wheel\*.whl) do set "JOBAUTOPILOT_WHEEL=%CD%\%%f"
+          powershell -ExecutionPolicy ByPass -c "& ./install.ps1"
+
       - name: Use it from a new shell (Mac and Linux)
         if: runner.os != 'Windows'
         shell: bash

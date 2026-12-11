@@ -17,8 +17,19 @@ fi
 wheel="${JOBAUTOPILOT_WHEEL:-}"
 if [ -z "$wheel" ]; then
   echo "Looking for the newest version..."
-  wheel=$(curl -fsS https://api.github.com/repos/ed-da-goat/job-autopilot/releases/latest \
+  repo=https://github.com/ed-da-goat/job-autopilot
+  api="${JOBAUTOPILOT_API:-https://api.github.com/repos/ed-da-goat/job-autopilot/releases/latest}"
+  wheel=$(curl -fsS "$api" 2>/dev/null \
     | grep -o '"browser_download_url": *"[^"]*\.whl"' | head -n 1 | cut -d '"' -f 4) || wheel=""
+  if [ -z "$wheel" ]; then
+    # GitHub limits how often one network may ask the question above, and a dorm or campus
+    # shares one. The releases page forwards to the newest version without that limit.
+    tag=$(curl -fsS -o /dev/null -w '%{redirect_url}' "$repo/releases/latest" \
+      | sed -n 's#.*/releases/tag/v\([0-9][0-9.]*\)$#\1#p') || tag=""
+    if [ -n "$tag" ]; then
+      wheel="$repo/releases/download/v$tag/job_hunt-$tag-py3-none-any.whl"
+    fi
+  fi
   [ -n "$wheel" ] || fail "could not find a release to download. Check your internet connection and try again."
 fi
 
