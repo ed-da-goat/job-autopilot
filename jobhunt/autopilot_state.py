@@ -236,6 +236,9 @@ def _start(conn: sqlite3.Connection, kind: str, limit: int | None) -> dict:
     if limit:
         argv += ["--limit", str(limit)]
     env = {**os.environ, "JOBHUNT_HOME": str(home), "PYTHONUNBUFFERED": "1"}
+    # The run reads the saved setting itself (driver.background_enabled); pin it here too so the
+    # child matches what the page showed when the run started.
+    env["JOBHUNT_BROWSER_BACKGROUND"] = "1" if read_browser()["background"] else "0"
     log = home / RUN_LOG_REL
     log.parent.mkdir(parents=True, exist_ok=True)
     with open(log, "w", encoding="utf-8") as handle:
@@ -300,6 +303,18 @@ def read_caps() -> dict:
     }
 
 
+def read_browser() -> dict:
+    """The "Run in the background" setting. JOBHUNT_BROWSER_BACKGROUND beats the saved value
+    (`locked` tells the page so)."""
+    from jobhunt.apply_assist import driver
+
+    forced = driver.env_background()
+    return {
+        "background": forced if forced is not None else driver.stored_background(),
+        "locked": forced is not None,
+    }
+
+
 def read_submit_mode() -> str:
     table = _prefs().get("autoapply")
     value = table.get("submit") if isinstance(table, dict) else None
@@ -339,6 +354,7 @@ def get_state(conn: sqlite3.Connection) -> dict:
         "submit": read_submit_mode(),
         "dry_runs": {"done": info["dry_runs_done"], "needed": info["dry_runs_needed"]},
         "caps": read_caps(),
+        "browser": read_browser(),
         "today": {"submitted": info["today_submitted"], "parked": info["today_parked"]},
         "run": {
             "state": run_state,
@@ -477,6 +493,15 @@ def save_caps(conn: sqlite3.Connection, payload: object) -> dict:
         ("autoapply", "daily_cap", str(body["daily"])),
         ("autoapply", "per_company_30d", str(body["per_company_30d"])),
     )
+    return get_state(conn)
+
+
+def save_browser(conn: sqlite3.Connection, payload: object) -> dict:
+    body = payload if isinstance(payload, dict) else {}
+    background = body.get("background")
+    if not isinstance(background, bool):
+        raise SetupInputError({"background": "Choose on or off."})
+    _set_prefs(("autoapply", "background", "true" if background else "false"))
     return get_state(conn)
 
 

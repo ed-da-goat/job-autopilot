@@ -1659,3 +1659,84 @@ def test_run_assist_assisted_lane_does_not_draft_a_text_input(tmp_path, monkeypa
 
     assert drafted == []
     assert digest.drafts == []
+
+
+def _fake_launcher(launches):
+    class _Browser:
+        version = "131.0.6778.86"
+
+        def close(self):
+            pass
+
+    class _FakeChromium:
+        def launch(self, **kwargs):
+            return _Browser()
+
+        def launch_persistent_context(self, **kwargs):
+            launches.append(kwargs)
+            return object()
+
+    class _FakePlaywright:
+        chromium = _FakeChromium()
+
+        def stop(self):
+            pass
+
+    class _FakeManager:
+        def start(self):
+            return _FakePlaywright()
+
+    return _FakeManager()
+
+
+def test_background_mode_launches_headless_with_normal_user_agent(tmp_path, monkeypatch):
+    from jobhunt.apply_assist import driver
+
+    launches: list[dict] = []
+    monkeypatch.setattr(driver, "_PROFILE_DIR", tmp_path / "profile")
+    monkeypatch.setattr(driver, "sync_playwright", lambda: _fake_launcher(launches))
+    monkeypatch.setenv("JOBHUNT_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("JOBHUNT_BROWSER_BACKGROUND", "1")
+    monkeypatch.delenv("JOBHUNT_CDP_URL", raising=False)
+
+    driver.open_browser()
+
+    assert launches[0]["headless"] is True
+    assert launches[0]["channel"] == "chrome"
+    assert launches[0]["viewport"] == {"width": 1400, "height": 1000}
+    assert "Chrome/131.0.6778.86" in launches[0]["user_agent"]
+    assert "Headless" not in launches[0]["user_agent"]
+
+
+def test_visible_by_default_and_stored_setting_and_env_precedence(tmp_path, monkeypatch):
+    from jobhunt.apply_assist import driver
+
+    home = tmp_path / "home"
+    (home / "data").mkdir(parents=True)
+    monkeypatch.setenv("JOBHUNT_HOME", str(home))
+    monkeypatch.delenv("JOBHUNT_BROWSER_BACKGROUND", raising=False)
+    monkeypatch.delenv("JOBHUNT_CDP_URL", raising=False)
+    monkeypatch.setattr(driver, "_PROFILE_DIR", tmp_path / "profile")
+    launches: list[dict] = []
+    monkeypatch.setattr(driver, "sync_playwright", lambda: _fake_launcher(launches))
+
+    driver.open_browser()
+    assert launches[-1]["headless"] is False and "user_agent" not in launches[-1]
+
+    (home / "data" / "search-preferences.local.toml").write_text("[autoapply]\nbackground = true\n", encoding="utf-8")
+    driver.open_browser()
+    assert launches[-1]["headless"] is True
+
+    monkeypatch.setenv("JOBHUNT_BROWSER_BACKGROUND", "0")
+    driver.open_browser()
+    assert launches[-1]["headless"] is False
+
+
+def test_cdp_wins_over_background(monkeypatch):
+    from jobhunt.apply_assist import driver
+
+    monkeypatch.setenv("JOBHUNT_CDP_URL", "http://127.0.0.1:9222")
+    monkeypatch.setenv("JOBHUNT_BROWSER_BACKGROUND", "1")
+    monkeypatch.setattr(driver, "_open_context_via_cdp", lambda url: ("pw", "ctx", True))
+    monkeypatch.setattr(driver, "_open_context_via_persistent", lambda: pytest.fail("persistent used"))
+    assert driver.open_browser() == ("pw", "ctx", True)

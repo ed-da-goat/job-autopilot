@@ -529,6 +529,10 @@ def create_api_router(get_conn: Callable) -> APIRouter:
     def api_autopilot_caps(payload: Any = Body(None), conn: sqlite3.Connection = Depends(get_conn)):
         return autopilot_call(lambda: autopilot_state.save_caps(conn, payload))
 
+    @router.post("/autopilot/browser")
+    def api_autopilot_browser(payload: Any = Body(None), conn: sqlite3.Connection = Depends(get_conn)):
+        return autopilot_call(lambda: autopilot_state.save_browser(conn, payload))
+
     @router.post("/autopilot/schedule")
     def api_autopilot_schedule(payload: Any = Body(None), conn: sqlite3.Connection = Depends(get_conn)):
         return autopilot_call(lambda: autopilot_state.save_schedule(conn, payload))

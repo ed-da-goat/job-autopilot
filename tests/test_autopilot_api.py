@@ -44,7 +44,7 @@ def home_of(http):
 
 def test_get_state_shape(http):
     body = http.get("/api/autopilot").json()
-    assert set(body) == {"armed", "armed_at", "submit", "dry_runs", "caps", "today", "run", "schedule", "recent", "needs_you", "questions"}
+    assert set(body) == {"armed", "armed_at", "submit", "dry_runs", "caps", "browser", "today", "run", "schedule", "recent", "needs_you", "questions"}
     assert body["armed"] is False
     assert body["dry_runs"] == {"done": 0, "needed": 10}
     assert body["caps"] == {"daily": 25, "per_company_30d": 3, "max_daily": 100}
@@ -64,6 +64,35 @@ def test_caps_save_and_validation(http):
         r = http.post("/api/autopilot/caps", json=bad)
         assert r.status_code == 422 and r.json()["errors"], bad
     assert http.get("/api/autopilot").json()["caps"]["daily"] == 40
+
+
+def test_browser_setting_round_trip_and_env_override(http, monkeypatch):
+    monkeypatch.delenv("JOBHUNT_BROWSER_BACKGROUND", raising=False)
+    assert http.get("/api/autopilot").json()["browser"] == {"background": False, "locked": False}
+    on = http.post("/api/autopilot/browser", json={"background": True})
+    assert on.status_code == 200 and on.json()["browser"]["background"] is True
+    assert http.get("/api/autopilot").json()["browser"]["background"] is True
+    for bad in ({}, {"background": "yes"}, {"background": 1}):
+        assert http.post("/api/autopilot/browser", json=bad).status_code == 422
+    monkeypatch.setenv("JOBHUNT_BROWSER_BACKGROUND", "0")
+    assert http.get("/api/autopilot").json()["browser"] == {"background": False, "locked": True}
+    monkeypatch.setenv("JOBHUNT_BROWSER_BACKGROUND", "1")
+    http.post("/api/autopilot/browser", json={"background": False})
+    assert http.get("/api/autopilot").json()["browser"] == {"background": True, "locked": True}
+
+
+def test_run_subprocess_gets_the_background_setting(http, monkeypatch):
+    monkeypatch.delenv("JOBHUNT_BROWSER_BACKGROUND", raising=False)
+    seen = []
+
+    def fake_popen(argv, **kw):
+        seen.append(kw["env"]["JOBHUNT_BROWSER_BACKGROUND"])
+        return FakeProc()
+
+    monkeypatch.setattr(autopilot_state.subprocess, "Popen", fake_popen)
+    http.post("/api/autopilot/browser", json={"background": True})
+    http.post("/api/autopilot/practice")
+    assert seen == ["1"]
 
 
 def test_arm_refused_before_ten_dry_runs(http):

@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -41,8 +42,38 @@ _LAUNCH_ARGS = [
 ]
 
 
+_VIEWPORT = {"width": 1400, "height": 1000}
+
+
+def env_background() -> bool | None:
+    """JOBHUNT_BROWSER_BACKGROUND=1|0 (also true/false/yes/no/on/off), else None."""
+    raw = os.environ.get("JOBHUNT_BROWSER_BACKGROUND", "").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    return None
+
+
+def stored_background() -> bool:
+    """The "Run in the background" setting saved in [autoapply] background."""
+    try:
+        from jobhunt import setup_state
+
+        table = setup_state._read_prefs().get("autoapply")
+    except Exception:
+        return False
+    return isinstance(table, dict) and table.get("background") is True
+
+
+def background_enabled() -> bool:
+    """True when runs should use headless Chrome. The env var beats the stored setting."""
+    forced = env_background()
+    return forced if forced is not None else stored_background()
+
+
 def open_browser() -> tuple[Any, Any, bool]:
-    """Open a visible browser and return its context without navigating.
+    """Open a browser (visible unless the background setting is on) and return its context without navigating.
 
     Returns (playwright_handle, context, is_cdp). Same CDP-vs-persistent
     selection as open_page(); callers that need multiple tabs (the batch
@@ -55,7 +86,7 @@ def open_browser() -> tuple[Any, Any, bool]:
 
 
 def open_page(url: str) -> tuple[Any, Any, bool]:
-    """Open `url` in a visible browser tab.
+    """Open `url` in a browser tab (visible unless the background setting is on).
 
     Returns (playwright_handle, page, is_cdp). `playwright_handle` and `page`
     are opaque to callers other than close(); pass them straight through.
@@ -155,34 +186,75 @@ def _scrub_crash_restore(profile_dir: Path) -> None:
         tmp_path.unlink(missing_ok=True)
 
 
+def _ua_platform() -> str:
+    if sys.platform == "darwin":
+        return "(Macintosh; Intel Mac OS X 10_15_7)"
+    if sys.platform.startswith("win"):
+        return "(Windows NT 10.0; Win64; x64)"
+    return "(X11; Linux x86_64)"
+
+
+def _normal_user_agent(pw: Any, channel: str | None) -> str | None:
+    """A normal Chrome user agent (no "Headless") for the installed browser, or None if unreadable."""
+    browser = None
+    try:
+        kwargs: dict[str, Any] = {"headless": True}
+        if channel:
+            kwargs["channel"] = channel
+        browser = pw.chromium.launch(**kwargs)
+        return (
+            f"Mozilla/5.0 {_ua_platform()} AppleWebKit/537.36 (KHTML, like Gecko) "
+            f"Chrome/{browser.version} Safari/537.36"
+        )
+    except Exception:
+        return None
+    finally:
+        if browser is not None:
+            try:
+                browser.close()
+            except Exception:
+                pass
+
+
 def _open_context_via_persistent() -> tuple[Any, Any, bool]:
+    background = background_enabled()
     _PROFILE_DIR.mkdir(parents=True, exist_ok=True)
     _cleanup_stale_singleton(_PROFILE_DIR)
     _scrub_crash_restore(_PROFILE_DIR)
     channel = os.environ.get("JOBHUNT_BROWSER_CHANNEL", "chrome")
     pw = sync_playwright().start()
+    extra: dict[str, Any] = {}
+    if background:
+        extra["viewport"] = dict(_VIEWPORT)
     try:
+        if background:
+            agent = _normal_user_agent(pw, channel)
+            if agent:
+                extra["user_agent"] = agent
         # Keep Chrome's popup blocker: ATS page scripts window.open() blank
         # tabs that steal focus from the filled form.
         context = pw.chromium.launch_persistent_context(
             user_data_dir=str(_PROFILE_DIR),
-            headless=False,
+            headless=background,
             channel=channel,
             args=list(_LAUNCH_ARGS),
             ignore_default_args=["--disable-popup-blocking"],
+            **extra,
         )
     except Exception as channel_exc:
         try:
             context = pw.chromium.launch_persistent_context(
                 user_data_dir=str(_PROFILE_DIR),
-                headless=False,
+                headless=background,
                 args=list(_LAUNCH_ARGS),
                 ignore_default_args=["--disable-popup-blocking"],
+                **extra,
             )
         except Exception as exc:
             pw.stop()
+            kind = "a background" if background else "a visible"
             raise RuntimeError(
-                "Could not launch a visible browser. "
+                f"Could not launch {kind} browser. "
                 f"{channel} channel failed: {channel_exc}; "
                 f"bundled Chromium failed: {exc}. "
                 "Install Google Chrome and try again."

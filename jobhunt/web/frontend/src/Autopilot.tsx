@@ -17,6 +17,7 @@ export interface AutopilotState {
   armed: boolean; armed_at: string; submit: "handoff" | "click";
   dry_runs: { done: number; needed: number };
   caps: { daily: number; per_company_30d: number; max_daily: number };
+  browser?: { background: boolean; locked?: boolean };
   today: { submitted: number; parked: number };
   run: { state: "idle" | "running" | "done" | "failed"; kind: "practice" | "real" | ""; message: string; started_at: string; finished_at: string };
   schedule: { enabled: boolean; time: string; installed: boolean; how: "launchd" | "task-scheduler" | "cron" | "" };
@@ -282,6 +283,30 @@ function LimitsSection({ state, onState }: { state: AutopilotState; onState: (s:
   </Section>;
 }
 
+function BrowserSection({ state, onState }: { state: AutopilotState; onState: (s: AutopilotState) => void }) {
+  const [background, setBackground] = useState(state.browser?.background ?? false);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const locked = state.browser?.locked === true;
+
+  async function change(next: boolean) {
+    setBackground(next); setBusy(true); setMessage("");
+    const r = await jsonPost("/api/autopilot/browser", { background: next });
+    setBusy(false);
+    if (r.ok) onState(r.state); else { setBackground(!next); setMessage(r.message || Object.values(r.errors).join(" ")); }
+  }
+
+  return <Section id="ap-browser" title="Chrome window">
+    <label className="choice">
+      <input type="checkbox" checked={background} disabled={busy || locked} aria-describedby="ap-browser-hint"
+        onChange={(e) => change(e.target.checked)}/>
+      Run in the background (no Chrome window)
+    </label>
+    <small id="ap-browser-hint">{locked ? "Set by JOBHUNT_BROWSER_BACKGROUND on this computer." : "Turn off to watch it fill each form."}</small>
+    <Message text={message}/>
+  </Section>;
+}
+
 function ScheduleSection({ state, onState }: { state: AutopilotState; onState: (s: AutopilotState) => void }) {
   const [enabled, setEnabled] = useState(state.schedule.enabled);
   const [time, setTime] = useState(state.schedule.time || "19:00");
@@ -369,6 +394,7 @@ export function Autopilot() {
       <NeedsSection state={state}/>
       <AutoSendSection key={state.armed ? "on" : "off"} state={state} onState={update}/>
       <LimitsSection state={state} onState={update}/>
+      <BrowserSection state={state} onState={update}/>
       <ScheduleSection state={state} onState={update}/>
       <TodaySection state={state}/>
     </div>}

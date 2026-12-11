@@ -97,6 +97,19 @@ describe("Autopilot", () => {
     expect(screen.getByLabelText("Applications per day").getAttribute("aria-describedby")).toContain("ap-daily-error");
   });
 
+  it("saves the background switch", async () => {
+    const fetchMock = vi.fn((url: string) => Promise.resolve(
+      url === "/api/autopilot/browser" ? json(200, { ...base, browser: { background: true, locked: false } }) : json(200, { ...base, browser: { background: false, locked: false } })));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Autopilot/>);
+    const box = await screen.findByLabelText("Run in the background (no Chrome window)") as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(screen.getByText("Turn off to watch it fill each form.")).toBeInTheDocument();
+    fireEvent.click(box);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/autopilot/browser", expect.objectContaining({ body: JSON.stringify({ background: true }) })));
+    await waitFor(() => expect((screen.getByLabelText("Run in the background (no Chrome window)") as HTMLInputElement).checked).toBe(true));
+  });
+
   it("links screenshots using the path from recent", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, base)));
     render(<Autopilot/>);
