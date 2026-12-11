@@ -579,7 +579,8 @@ def _needs_the_student(res: Resolution, key: str) -> bool:
         if re.match(r"\W*(?:yes|no)\b(?!')", str(res.value or ""), re.I):
             return True
     # "Not Applicable" to a master's GPA is true for a bachelor's student, so that rule keeps its own check.
-    if key in _PLAIN_WORDS and res.option_rule != "not_applicable":
+    not_applicable = str(res.value or "").strip().lower() == "not applicable"
+    if key in _PLAIN_WORDS and not not_applicable:
         if not set(re.findall(r"[a-z0-9]+", res.field.label.lower())) <= _PLAIN_WORDS[key]:
             return True
     return "gpa" in f"{key} {text}".lower() and bool(_MAJOR_GPA_RE.search(text))
