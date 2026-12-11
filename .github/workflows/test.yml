@@ -281,3 +281,49 @@ jobs:
         with:
           name: first-run-shots-${{ matrix.os }}
           path: ${{ runner.temp }}/first-run-shots
+
+  # Manual only: the exact lines a student pastes, against the published release, on clean
+  # machines. `install-line` above proves the scripts with the branch wheel; this proves the
+  # download from GitHub that a student actually gets.
+  release-line:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Paste the line (Mac and Linux)
+        if: runner.os != 'Windows'
+        shell: sh
+        env:
+          JOBAUTOPILOT_NO_START: '1'
+        run: |
+          curl -LsSf https://raw.githubusercontent.com/ed-da-goat/job-autopilot/main/install.sh | sh
+
+      - name: Paste the line (Windows PowerShell 5.1)
+        if: runner.os == 'Windows'
+        shell: cmd
+        env:
+          JOBAUTOPILOT_NO_START: '1'
+        run: |
+          powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/ed-da-goat/job-autopilot/main/install.ps1 | iex"
+
+      - name: Use it from a new shell (Mac and Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          bash -ilc 'jobhunt --help > /dev/null && bash "$GITHUB_WORKSPACE/scripts/ci_demo_check.sh"'
+
+      - name: Use it from a new shell (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          jobhunt --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & "C:\Program Files\Git\bin\bash.exe" "$env:GITHUB_WORKSPACE/scripts/ci_demo_check.sh"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
