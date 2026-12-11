@@ -231,3 +231,19 @@ def test_will_this_work_pay_questions_are_left_for_the_student(label):
         spec = FieldSpec(selector="#f", kind=kind, label=label, options=options, required=True)
         res = resolve([spec], {"full_name": "Pat Doe", "salary_expectation": "85000"}, None, autoapply=True)[0]
         assert (res.semantic_key, res.action, res.value) == ("salary_expectation", "ask", None)
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "The expected pay for this role is $95,000 - $110,000 per year. Is this within your expectations?",
+        "Salary for this internship is set by the program. Does it work for you?",
+    ],
+)
+def test_fourth_review_pay_questions_are_left_for_the_student(label):
+    from jobhunt.apply_assist.solve import resolve
+
+    for kind, options in (("text", []), ("select", ["Yes", "No"])):
+        spec = FieldSpec(selector="#f", kind=kind, label=label, options=options, required=True)
+        res = resolve([spec], {"full_name": "Pat Doe", "salary_expectation": "85000"}, None, autoapply=True)[0]
+        assert (res.semantic_key, res.action, res.value) == ("salary_expectation", "ask", None)
