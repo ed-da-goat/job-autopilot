@@ -71,7 +71,7 @@ from typing import Any
 from jobhunt import applylock, eligibility
 from jobhunt import finai as finai_module
 from jobhunt.apply_assist import detect as detect_module
-from jobhunt.apply_assist import profile_store, provenance
+from jobhunt.apply_assist import job_answers, profile_store, provenance
 from jobhunt.apply_assist import submit_guard
 from jobhunt.apply_assist import submitwatch
 from jobhunt.hardreq import hard_requirement
@@ -1228,6 +1228,7 @@ class _Run:
                 page, cand.posting_id, cand.url, answers, str(resume_pdf),
                 conn=self.conn, company=cand.company or None, autoapply=True, **draft_lane,
             )
+            self._job_options = {**getattr(self, "_job_options", {}), cand.posting_id: job_answers.options_of(digest)}
             drafted = _record_drafts(self.root, digest, cand.company) if self.cfg.handoff else []
             extra: dict[str, Any] = {}
             extra_click: dict[str, Any] = {}
@@ -1382,7 +1383,10 @@ class _Run:
         try:
             # LaneAnswers remembers which values are the student's own: only those can
             # stand behind anything click mode sends.
-            return provenance.lane_answers(stored, self.posting_answers_fn(self.conn, cand.posting_id))
+            return provenance.lane_answers(
+                stored, self.posting_answers_fn(self.conn, cand.posting_id),
+                job=job_answers.get_for_posting(self.conn, cand.posting_id), posting_id=cand.posting_id,
+            )
         except Exception as exc:
             why = _one_line(f"{type(exc).__name__}: {exc}", 120)
             self.answer_failures.append((cand.posting_id, why))
@@ -1534,6 +1538,7 @@ class _Run:
                 "url": detect_module.application_url(cand.url), "status": status,
                 "reason": reason, "question": _question_of(reason),
                 "blockers": [_one_line(b, 400) for b in (blockers or [])],
+                "options": getattr(self, "_job_options", {}).get(cand.posting_id, {}),
                 "at": _stamp(_now()),
             }) + "\n",
         )
@@ -1751,7 +1756,8 @@ def needs_you(
             "question": row.get("question") or "",
         }
         if detail:  # what the questions list needs; the contract's items stay as they were
-            entry |= {"status": row.get("status") or "", "blockers": list(row.get("blockers") or [])}
+            entry |= {"status": row.get("status") or "", "blockers": list(row.get("blockers") or []),
+                      "options": row.get("options") if isinstance(row.get("options"), dict) else {}}
         out.append(entry)
     return out
 

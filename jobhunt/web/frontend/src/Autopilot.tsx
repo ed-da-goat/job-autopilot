@@ -13,6 +13,10 @@ export interface Question {
   id: string; label: string; key: string; kind: "text" | "choice" | "yesno"; options?: string[];
   blocks: number; companies: string[];
 }
+export interface JobQuestion {
+  posting_id: number; company: string; title: string; id: string; label: string;
+  kind: "text" | "choice" | "yesno"; options: string[];
+}
 export interface AutopilotState {
   armed: boolean; armed_at: string; submit: "handoff" | "click";
   dry_runs: { done: number; needed: number };
@@ -23,6 +27,7 @@ export interface AutopilotState {
   recent: RecentOutcome[];
   needs_you: NeedsYouItem[];
   questions?: Question[];
+  job_questions?: JobQuestion[];
 }
 
 type Errors = Record<string, string>;
@@ -169,7 +174,38 @@ function QuestionsSection({ state, onState }: { state: AutopilotState; onState: 
   </Section>;
 }
 
-function NeedsSection({ state }: { state: AutopilotState }) {
+function JobQuestionRow({ q, onState }: { q: JobQuestion; onState: (s: AutopilotState) => void }) {
+  const [value, setValue] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const options = q.options.length > 0 ? q.options : q.kind === "yesno" ? ["Yes", "No"] : [];
+  const inputId = `ap-jq-${q.posting_id}-${q.id.replace(/[^a-z0-9]+/gi, "-")}`;
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true); setError("");
+    const r = await jsonPost("/api/autopilot/answer-for-job", { posting_id: q.posting_id, id: q.id, value });
+    setBusy(false);
+    if (r.ok) onState(r.state); else setError(r.message || Object.values(r.errors).join(" "));
+  }
+  return <form onSubmit={save} noValidate className="ap-question">
+    <div>
+      <label htmlFor={inputId}>{q.label}</label>
+      <small>Answer for this job only</small>
+    </div>
+    <div className="setup-actions">
+      {options.length > 0
+        ? <select id={inputId} value={value} onChange={(e) => setValue(e.target.value)}>
+            <option value="">Choose</option>
+            {options.map((o) => <option key={o} value={o}>{o}</option>)}
+          </select>
+        : <input id={inputId} type="text" value={value} maxLength={300} onChange={(e) => setValue(e.target.value)}/>}
+      <button type="submit" disabled={busy || !value.trim()}>{busy ? "Saving…" : "Answer for this job"}</button>
+      <Message text={error}/>
+    </div>
+  </form>;
+}
+
+function NeedsSection({ state, onState }: { state: AutopilotState; onState: (s: AutopilotState) => void }) {
   return <Section id="ap-needs" title="Needs you" intro="The tool could not finish these on its own. Each one needs a quick look from you.">
     {state.needs_you.length === 0 ? <p className="step-note">Nothing needs you right now.</p> :
       <ul className="ap-list">
@@ -177,6 +213,8 @@ function NeedsSection({ state }: { state: AutopilotState }) {
           <div>
             <strong>{n.company}</strong> <span>{n.title}</span>
             <ul className="ap-todo">{n.items.map((t) => <li key={t}>{t}</li>)}</ul>
+            {(state.job_questions ?? []).filter((q) => String(q.posting_id) === String(n.posting_id))
+              .map((q) => <JobQuestionRow key={q.id} q={q} onState={onState}/>)}
           </div>
           {n.url && <a href={n.url} target="_blank" rel="noreferrer" aria-label={`Open the posting for ${n.company}, ${n.title}`}>Open the posting</a>}
         </li>)}
@@ -366,7 +404,7 @@ export function Autopilot() {
       <PracticeSection state={state} onState={update}/>
       <CheckSection state={state}/>
       <QuestionsSection state={state} onState={update}/>
-      <NeedsSection state={state}/>
+      <NeedsSection state={state} onState={update}/>
       <AutoSendSection key={state.armed ? "on" : "off"} state={state} onState={update}/>
       <LimitsSection state={state} onState={update}/>
       <ScheduleSection state={state} onState={update}/>
