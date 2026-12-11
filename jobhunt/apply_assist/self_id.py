@@ -66,12 +66,22 @@ _OTHER_QUESTION_RE = re.compile(
 )
 # Only a question about the applicant is answered from a stored choice: it addresses them
 # ("you", "your", "I am") or is a bare standard heading ("Gender", "Race/Ethnicity", ...).
-_ABOUT_APPLICANT_RE = re.compile(r"\b(?:you|your|you're|yours|i|i'm|me|my)\b")
-_HEADING_WORDS = frozenset(
-    "gender identity sex race ethnicity hispanic latino latina latinx veteran status protected "
-    "disability self identification voluntary optional required of and or the please select one "
-    "eeo equal employment opportunity information survey demographic".split()
+# A positive allowlist of label forms, matched on the words of the field's own label.
+_NOUN = (
+    r"(?:gender(?: identity)?|sex|race(?: (?:and |or )?ethnicity)?|ethnicity"
+    r"|(?:protected )?veteran(?: status)?|disability(?: status)?)"
 )
+_APPLICANT_LABEL_RE = re.compile(
+    rf"(?:(?:please )?(?:select )?(?:voluntary )?(?:self identification )?(?:of )?(?:your )?{_NOUN}"
+    r"(?: (?:voluntary|optional|required|self identification|one))*"
+    r"|are you an? (?:protected )?veteran"
+    r"|do you have an? disabilit(?:y|ies)"
+    r"|do you identify as [a-z ]+"
+    r"|how do you identify"
+    rf"|what is your {_NOUN}"
+    r"|i identify as [a-z ]+)"
+)
+_YOUR_OTHER_RE = re.compile(rf"\byour\s+(?!{_NOUN}\b)")
 _HISPANIC_LABEL_RE = re.compile(
     r"^(?:are you |do you (?:identify as |consider yourself )?|is your ethnicity )?"
     r"(?:of )?(?:hispanic|latin[oax])(?:\s*(?:/|or|,)\s*(?:hispanic|latin[oax]))?"
@@ -151,11 +161,17 @@ def _plain(text: object) -> str:
     return plain.replace("*", " ").replace("✱", " ").strip(" .")
 
 
-def _about_applicant(label: str) -> bool:
-    if _ABOUT_APPLICANT_RE.search(label):
-        return True
-    words = re.findall(r"[a-z]+", label)
-    return bool(words) and all(w in _HEADING_WORDS for w in words)
+def _about_applicant(raw_label: str) -> bool:
+    """Whether the field's own label is one of the allowed forms that ask about the
+    applicant. A possessive ("'s") or "your" before anything but a self-ID noun is another
+    person's question, and anything not on the list is left for the student."""
+    plain = str(raw_label or "").casefold().replace("’", "'")
+    if re.search(r"'s\b|\bs'", plain):
+        return False
+    words = " ".join(re.sub(r"[^a-z' ]+", " ", plain).split())
+    if _YOUR_OTHER_RE.search(words):
+        return False
+    return bool(_APPLICANT_LABEL_RE.fullmatch(words)) or bool(_HISPANIC_LABEL_RE.match(_plain(raw_label)))
 
 
 def _split_race(option: str) -> tuple[str, str] | None:
@@ -278,7 +294,7 @@ def answer(field: FieldSpec, key: str, answers: dict[str, str]) -> Resolution | 
     race = _stored(answers, key)
     if _TWISTED_LABEL_RE.search(label):
         return None
-    if not label or _OTHER_QUESTION_RE.search(label) or not _about_applicant(label) or not (hispanic if asks_hispanic else race):
+    if not label or _OTHER_QUESTION_RE.search(label) or not _about_applicant(field.label) or not (hispanic if asks_hispanic else race):
         return None
     flag = "1" if asks_hispanic else "0"
     value = hispanic if asks_hispanic else race
