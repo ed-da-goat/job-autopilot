@@ -1,4 +1,4 @@
-"""Review fixes on nate-v015r: disability whole-option wording, questions about someone
+"""Review fixes: disability whole-option wording, questions about someone
 else, pay statements, the ITAR Yes/No pair. Each case was answered falsely before."""
 
 from __future__ import annotations
