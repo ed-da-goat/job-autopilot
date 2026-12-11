@@ -12,6 +12,8 @@ Job Autopilot is a program for college students who are looking for internships 
 
 ## Install
 
+It is free and needs no account. The line below installs this app and what it runs on: Python, and [uv](https://docs.astral.sh/uv/), a small tool that installs Python programs. If you want to read the script before running it, it is short: [Mac](install.sh), [Windows](install.ps1). Your resume and answers are saved in a folder on your own computer.
+
 You need a Mac or a Windows computer, an internet connection and [Google Chrome](https://www.google.com/chrome/). Install Chrome first if you do not have it. You do not need admin rights.
 
 ### Mac
@@ -48,7 +50,7 @@ The app opens on **Setup**. There are four steps.
 
 1. **About you**: your name, contact details, school, graduation date, work authorization and earliest start date. GPA and LinkedIn are optional. Click **Save about you**.
 2. **Your resume**: choose a PDF or Word (.docx) file, up to 5 MB. Click **Upload resume**. Employers get your resume as you uploaded it (a Word file is turned into a PDF).
-3. **What you're looking for**: choose a **Field**. Tick **Internship**, **New-grad full-time** or both. Under **Where you would work**, type a city and state and click **Add place**. Add no places to search anywhere in the U.S. Tick **Open to remote** if you want remote jobs. Click **Save what you're looking for**.
+3. **What you're looking for**: choose a **Field**. Tick **Internship**, **New-grad full-time** or both. Under **Where you would work**, type a city and state and click **Add place**. Add no places to search anywhere in the U.S. **Open to remote** starts ticked; untick it if you do not want remote jobs. Click **Save what you're looking for**.
 4. **Find jobs**: click **Find jobs** and wait.
 
 ### 2. Do practice runs
