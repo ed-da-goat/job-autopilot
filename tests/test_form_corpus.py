@@ -31,7 +31,7 @@ import pytest
 
 from tests import forms_oracle as oracle
 from jobhunt import db
-from jobhunt.apply_assist import fill, submit, submit_guard, submitwatch
+from jobhunt.apply_assist import fill, provenance, submit, submit_guard, submitwatch
 from jobhunt.apply_assist import questions as custom_questions
 
 sync_api = pytest.importorskip("playwright.sync_api")
@@ -284,9 +284,14 @@ def run_case(browser, case: dict, tmp_path: Path, answers: dict | None = None) -
     try:
         submit_guard.install(page)
         page.goto(page_url, wait_until="domcontentloaded")
-        digest = fill.run_assist(
-            page, 1, page_url, dict(answers or oracle.PROFILE), str(resume), conn=None, company="Acme", autoapply=True
-        )
+        # This file is the applicant's own resume: without that every form would park on the
+        # upload, and "no false submits" would prove nothing.
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(provenance, "own_resume_path", lambda: resume)
+            digest = fill.run_assist(
+                page, 1, page_url, dict(answers or oracle.PROFILE), str(resume), conn=None,
+                company="Acme", autoapply=True,
+            )
         outcome = submit.submit_application(
             page, conn, digest, resume_path=resume, ats=case["ats"], live=True,
             audit_root=tmp_path / "audit", handoff=False, require_sources=True,
@@ -440,7 +445,11 @@ def _lane_setup(monkeypatch, tmp_path, *, armed: bool, postings: int, company: s
 
     monkeypatch.chdir(tmp_path)
     prefs = eligibility.load_preferences()
-    prefs = dataclasses.replace(prefs, autoapply=dataclasses.replace(prefs.autoapply, submit="click"))
+    prefs = dataclasses.replace(
+        prefs,
+        autoapply=dataclasses.replace(prefs.autoapply, submit="click"),
+        resume=dataclasses.replace(prefs.resume, base_pdf=str(tmp_path / "resume.pdf")),
+    )
     monkeypatch.setattr(eligibility, "user_preferences", lambda: prefs)
     monkeypatch.setattr(submitwatch, "record_blockers", lambda conn, pid: [])
     conn = db.connect(tmp_path / "lane.db")
@@ -455,7 +464,8 @@ def _lane_setup(monkeypatch, tmp_path, *, armed: bool, postings: int, company: s
     root.mkdir(parents=True)
     if armed:
         stamp = "2026-01-01T00:00:00+00:00"
-        runs = [{"posting_id": 9000 + i, "at": stamp, "status": "dry_run_ok", "ats": "greenhouse"} for i in range(10)]
+        runs = [{"posting_id": 9000 + i, "at": stamp, "status": "dry_run_ok", "reviewable": True,
+                 "ats": ("greenhouse", "lever", "ashby")[i % 3]} for i in range(10)]
         autoapply.save_state(root, {"dry_runs": runs, "armed_at": stamp, "armed_note": "test"})
     ids = []
     for n in range(postings):
@@ -480,7 +490,8 @@ def _lane_setup(monkeypatch, tmp_path, *, armed: bool, postings: int, company: s
         pdf.write_bytes(resume.read_bytes())
         ids.append(pid)
     conn.commit()
-    cfg = autoapply.AutoApplyConfig(hard_req_filter=False, resume_mode="tailor")  # tailored PDFs are staged above; no AI on the runner
+    # "tailor" on purpose: click mode must upload the student's own file (base_pdf) all the same.
+    cfg = autoapply.AutoApplyConfig(hard_req_filter=False, resume_mode="tailor")
     assert cfg.handoff is False  # `submit = "click"` in [autoapply] switches the handoff off
     return conn, root, ids, cfg
 

@@ -1972,7 +1972,8 @@ def run_assist(
     LLM field-mapper (jobhunt.apply_assist.mapper) before resolve() runs, so a
     cached — or freshly named — semantic key can stand in for it. `budget`
     gates the network call the mapper may make; with `conn=None` the mapper
-    never runs and behavior is identical to before this parameter existed.
+    never runs and behavior is identical to before this parameter existed. Nor
+    does it run in click mode (`autoapply` without `type_drafts`).
     `mapper_sink`, if given, gets one MapperResult appended whenever the
     mapper ran — how a caller collects cost/coverage stats across a batch.
 
@@ -2039,7 +2040,10 @@ def run_assist(
         )
 
     key_overrides: dict[str, str] = {}
-    if conn is not None:
+    # Click mode never asks the AI mapper: it could put a stored value under a question that
+    # means something else, and nobody reads the form before it goes out.
+    click_mode = autoapply and not type_drafts
+    if conn is not None and not click_mode:
         unknown_fields = [
             f for f in fields if classify(f) is None and classify(f, company) is None
         ]

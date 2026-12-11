@@ -3,16 +3,17 @@
 Spec: specs/2026-10-23-autoapply.md, section C. One run takes postings from the
 lane configured in `[lane]` (plus anything already tailored and at stage `ready`), tailors
 the resume, opens the application form in ONE browser (one page per posting),
-fills it, runs the submit gate, and, only when armed, HANDS the filled form to the candidate:
-the pipeline never clicks Submit (cfg.handoff, on by default). It lifts the submit guard,
+fills it, runs the submit gate, and, only when armed, by default HANDS the filled form to the
+candidate: in this mode (cfg.handoff) the pipeline does not click Submit. It lifts the submit guard,
 writes the `handed_off` marker and leaves the page open in its own tab (nothing waits yet). When
 cfg.handoff_stack forms are open, or the loop ends, the whole stack goes to the candidate at once: one
 list, one macOS notification, then a read-only wait (apply_assist/submit.py `await_handoffs`) for
 them to click Submit and clear any human check themselves. A confirmation page records `submitted`; a
 closed page, or no tab resolving for cfg.handoff_timeout_min, leaves `handed_off` (not confirmed
 sent). The caps count a form when it is filled; its digest line and needs-you entry come after
-the wait. The old click-once path is still in
-apply_assist/submit.py behind cfg.handoff=False; no CLI flag turns it off. Until `autoapply arm`
+the wait. With `submit = "click"` in [autoapply]
+(cfg.handoff False) the pipeline clicks Submit itself, once, after the same gate plus the honesty
+gate, uploading only the student's own resume file. Until `autoapply arm`
 the run is dry: fill, gate, screenshot, never click, never hand off.
 
 Essays and cover letters (handoff mode only; 2026-10-27): textarea questions the answer
@@ -68,7 +69,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from jobhunt import applylock, eligibility
+from jobhunt import applylock, eligibility, paths
 from jobhunt import finai as finai_module
 from jobhunt.apply_assist import detect as detect_module
 from jobhunt.apply_assist import profile_store, provenance
@@ -77,7 +78,12 @@ from jobhunt.apply_assist import submitwatch
 from jobhunt.hardreq import hard_requirement
 from jobhunt.text_extract import extract_text
 
-DEFAULT_ROOT = Path("data/autoapply")
+# None: <home>/data/autoapply (jobhunt/paths.py), whatever folder the command runs from. Set it
+# only to point the lane somewhere else.
+DEFAULT_ROOT: Path | None = None
+# The engine's own ceilings, whatever the preferences file says.
+MAX_PER_COMPANY = 3
+COMPANY_WINDOW_DAYS = 30
 TAILORED_DIR = Path("data/apply_packs/resume/tailored")
 TAILORED_PDF_NAME = f"{eligibility.resume_basename()}.pdf"
 
@@ -101,6 +107,12 @@ KILL_FILE = "KILL"
 MARKER_DIR = "submitted"
 
 DRY_STATUSES = ("dry_run_ok", "blocked")
+# Gate blockers (apply_assist/submit.py, lower-cased) that mean there was no filled form for the
+# student to look over, so the practice run does not count toward arming.
+NO_FORM_STARTS = (
+    "bot challenge:", "sign-in wall", "sign-in / create-account wall", "page is not a ",
+    "page already shows a submission confirmation", "could not check the page", "fill error: scan",
+)
 # Count toward the daily and per-company caps. A handoff counts like a click (over-counting is the
 # safe error). `not_submitted` (a human check stood after the click, nothing was sent) does not
 # count, but its marker still blocks the lane from reopening the posting.
@@ -202,7 +214,7 @@ class AutoApplyConfig:
     company_cap: int = field(
         default_factory=lambda: eligibility.user_preferences().autoapply.per_company_30d
     )
-    company_window_days: int = 30
+    company_window_days: int = COMPANY_WINDOW_DAYS
     # "base": upload the student's own PDF, never call tailoring; "tailor": claude CLI per
     # posting. From [resume] in the preferences (unset: tailor if the CLI exists, else base).
     resume_mode: str = field(default_factory=lambda: eligibility.resume_mode())
@@ -246,6 +258,11 @@ class AutoApplyConfig:
     hard_req_rules: frozenset[str] = frozenset(
         {"jd", "phd", "masters", "license", "domain_years", "years"}
     )
+
+    def __post_init__(self) -> None:
+        self.daily_cap = min(self.daily_cap, eligibility.AUTOAPPLY_MAX_CAP)
+        self.company_cap = min(self.company_cap, MAX_PER_COMPANY)
+        self.company_window_days = max(self.company_window_days, COMPANY_WINDOW_DAYS)
 
 
 class ArmError(RuntimeError):
@@ -392,9 +409,14 @@ def _has_report(conn: sqlite3.Connection, posting_id: int) -> bool:
 # --- state files -------------------------------------------------------------
 
 
-def load_state(root: Path = DEFAULT_ROOT) -> dict[str, Any]:
-    """state.json, normalized. A missing or corrupt file reads as disarmed with no dry runs."""
-    raw = _read_json(Path(root) / STATE_FILE, {})
+def default_root() -> Path:
+    return Path(DEFAULT_ROOT) if DEFAULT_ROOT else paths.home() / "data" / "autoapply"
+
+
+def load_state(root: Path | None = None) -> dict[str, Any]:
+    """state.json, normalized. A missing or corrupt file reads as disarmed with no dry runs.
+    `armed_at` is only what the file says: `is_armed` decides whether it is honored."""
+    raw = _read_json(Path(root or default_root()) / STATE_FILE, {})
     if not isinstance(raw, dict):
         raw = {}
     runs = raw.get("dry_runs")
@@ -412,8 +434,8 @@ def save_state(root: Path, state: dict[str, Any]) -> None:
     _write_json(Path(root) / STATE_FILE, state)
 
 
-def load_blocked(root: Path = DEFAULT_ROOT) -> dict[str, Any]:
-    raw = _read_json(Path(root) / BLOCKED_FILE, {})
+def load_blocked(root: Path | None = None) -> dict[str, Any]:
+    raw = _read_json(Path(root or default_root()) / BLOCKED_FILE, {})
     return raw if isinstance(raw, dict) else {}
 
 
@@ -462,30 +484,63 @@ def _blocked_recently(blocked: dict[str, Any], posting_id: int, now: datetime) -
     return at is None or now - at < timedelta(days=BLOCKED_DAYS)
 
 
-def _ats_of_posting(conn: sqlite3.Connection, posting_id: Any) -> str | None:
-    if not isinstance(posting_id, int):
-        return None
-    row = conn.execute("SELECT url FROM postings WHERE id = ?", (posting_id,)).fetchone()
-    return _ats_for(row["url"]) if row is not None else None
+@dataclass
+class DryProgress:
+    """How far the recorded practice runs go toward arming."""
+
+    done: int
+    per_ats: Counter[str]
+    complete: bool  # at least one counted run filled the whole form
+    missing: str  # what is still needed, in plain words; "" when ready
 
 
-def _dry_counts(
-    state: dict[str, Any], conn: sqlite3.Connection | None = None
-) -> tuple[int, Counter[str], set[Any]]:
-    """(total dry runs, per-ATS counts, posting ids). Only dry_run_ok and blocked count."""
+def dry_progress(state: dict[str, Any], cfg: AutoApplyConfig) -> DryProgress:
+    """The one count of practice runs, used to arm, to honor an armed state at run time and to
+    show the student. A run counts when it left a filled form to look over, once per posting,
+    within the per-site and per-company limits, and one of them must be complete."""
+    runs = [
+        e for e in state["dry_runs"]
+        if e.get("status") in DRY_STATUSES and e.get("reviewable") is True
+        and e.get("ats") in ALLOWED_ATS
+    ]
+    runs.sort(key=lambda e: e["status"] != "dry_run_ok")  # complete ones take the places first
+    seen: set[str] = set()
     per_ats: Counter[str] = Counter()
-    ids: set[Any] = set()
-    total = 0
-    for entry in state["dry_runs"]:
-        if entry.get("status") not in DRY_STATUSES:
+    per_company: Counter[str] = Counter()
+    complete = False
+    for entry in runs:
+        pid = str(entry.get("posting_id"))
+        company = normalize_company(str(entry.get("company") or ""))
+        if pid in seen or per_ats[entry["ats"]] >= cfg.dry_run_per_ats:
             continue
-        total += 1
-        ids.add(entry.get("posting_id"))
-        ats = entry.get("ats")
-        if not ats and conn is not None:
-            ats = _ats_of_posting(conn, entry.get("posting_id"))
-        per_ats[ats or "unknown"] += 1
-    return total, per_ats, ids
+        if company and per_company[company] >= cfg.dry_company_cap:
+            continue
+        seen.add(pid)
+        per_ats[entry["ats"]] += 1
+        per_company[company] += 1
+        complete = complete or entry["status"] == "dry_run_ok"
+    quota = cfg.dry_run_quota
+    # With none complete the last place stays open, so the count never reads as ready.
+    done = len(seen) if complete else min(len(seen), max(quota - 1, 0))
+    missing = ""
+    if done < quota:
+        missing = f"Not ready to turn on yet: only {done} of {quota} practice runs count so far."
+        if not complete:
+            missing += (
+                " At least one practice run must fill a whole form with nothing left for you "
+                "to answer: answer what is listed under Needs you, then practice again."
+            )
+        missing += (
+            " A practice run counts when it reached a filled form you can look over (not a "
+            f"sign-in page, CAPTCHA or closed posting), up to {cfg.dry_run_per_ats} per job "
+            f"site (Greenhouse, Lever, Ashby) and {cfg.dry_company_cap} per company."
+        )
+    return DryProgress(done, per_ats, complete, missing)
+
+
+def is_armed(state: dict[str, Any], cfg: AutoApplyConfig) -> bool:
+    """A timestamp in state.json is honored only while the practice runs on record back it."""
+    return bool(state["armed_at"]) and not dry_progress(state, cfg).missing
 
 
 def _needs_human_field(blocker: str) -> bool:
@@ -567,11 +622,12 @@ def _company_counts(conn: sqlite3.Connection, posting_ids: list[int]) -> Counter
 
 
 def _dry_posting_ids(state: dict[str, Any]) -> list[int]:
-    """Postings with a recorded dry attempt that counts (dry_run_ok or blocked)."""
+    """Postings whose recorded dry attempt left a form to look over."""
     return [
         entry["posting_id"]
         for entry in state["dry_runs"]
-        if entry.get("status") in DRY_STATUSES and isinstance(entry.get("posting_id"), int)
+        if entry.get("status") in DRY_STATUSES and entry.get("reviewable") is True
+        and isinstance(entry.get("posting_id"), int)
     ]
 
 
@@ -773,8 +829,8 @@ def run_autoapply(
     conn: sqlite3.Connection,
     *,
     limit: int | None = None,
-    cfg: AutoApplyConfig = AutoApplyConfig(),
-    root: Path = DEFAULT_ROOT,
+    cfg: AutoApplyConfig | None = None,
+    root: Path | None = None,
     tailor_fn: Callable[..., Any] | None = None,
     submit_fn: Callable[..., Any] | None = None,
     assist_fn: Callable[..., Any] | None = None,
@@ -799,12 +855,16 @@ def run_autoapply(
     puts the submit guard on a fresh page before its first navigation. `guard_blockers_fn(page)`
     reads what the guard stopped on a page whose fill or submit raised, before the page closes.
     """
-    with applylock.held():
+    cfg = cfg or AutoApplyConfig()
+    root = Path(root or default_root())
+    # The lock sits beside the state it protects, so a scheduled run and the web button exclude
+    # each other from any folder: one daily count, and no posting sent twice.
+    with applylock.held(root.parent / "apply.lock"):
         return _Run(
             conn,
             limit=limit,
             cfg=cfg,
-            root=Path(root),
+            root=root,
             tailor_fn=tailor_fn or _default_tailor,
             submit_fn=submit_fn or _default_submit,
             assist_fn=assist_fn or _default_assist,
@@ -889,7 +949,14 @@ class _Run:
     def execute(self) -> dict[str, Any]:
         self.root.mkdir(parents=True, exist_ok=True)
         state = load_state(self.root)
-        self.armed = bool(state["armed_at"])
+        self.armed = is_armed(state, self.cfg)
+        if state["armed_at"] and not self.armed:
+            # Cleared, so practice runs can never add up and switch live mode on by themselves.
+            print(
+                f"autoapply: turned off. {dry_progress(state, self.cfg).missing}", flush=True
+            )
+            state["armed_at"] = None
+            save_state(self.root, state)
         self._digest_start()
         if not self.cfg.handoff and not self.armed:
             print(
@@ -966,13 +1033,15 @@ class _Run:
             if reason is not None:
                 self.skips[reason] += 1
                 continue
-            if self._needs_tailor(cand) and self.tailor_calls >= self.tailor_cap:
+            own_only = self._own_resume_only()
+            if not own_only and self._needs_tailor(cand) and self.tailor_calls >= self.tailor_cap:
                 self.stop = f"tailor cap reached ({self.tailor_cap} tailor calls)"
                 return
-            if self.cfg.resume_mode == "base" and not self._base_pdf().is_file():
+            if own_only and not self._base_pdf().is_file():
+                hint = " (or switch [resume] mode to tailor)" if self.cfg.handoff else ""
                 self.fatal = (
-                    f"no resume PDF at {self.cfg.base_pdf}: add your resume there (or switch "
-                    f"[resume] mode to tailor); run stopped, posting #{cand.posting_id} not blocked"
+                    f"no resume PDF at {self.cfg.base_pdf}: add your resume there{hint}; "
+                    f"run stopped, posting #{cand.posting_id} not blocked"
                 )
                 continue
             self._ensure_browser()  # fail before a tailoring call is spent, not after
@@ -1002,12 +1071,12 @@ class _Run:
         if self._killed():
             return KILL_REASON, False
         state = load_state(self.root)
-        if bool(state["armed_at"]) != self.armed:  # arm/disarm while running
+        if is_armed(state, self.cfg) != self.armed:  # arm/disarm while running
             return "armed state changed during the run", False
         if self.armed:
             if len(self.submitted_today) >= self.cfg.daily_cap:
                 return f"daily cap reached ({self.cfg.daily_cap} submissions today)", False
-        elif _dry_counts(state)[0] >= self.cfg.dry_run_quota:
+        elif not dry_progress(state, self.cfg).missing:
             return DRY_DONE_REASON, False
         if self.limit is not None and self.attempted >= self.limit:
             return f"limit reached ({self.limit} postings)", False
@@ -1074,12 +1143,18 @@ class _Run:
             if hit is not None:
                 return f"hard_req:{hit[0]}"
         if not self.armed:
-            _, per_ats, done = _dry_counts(load_state(self.root), self.conn)
-            if pid in done:
+            state = load_state(self.root)
+            if any(
+                e.get("posting_id") == pid and e.get("status") in DRY_STATUSES
+                for e in state["dry_runs"]
+            ):
                 return "already_dry_run"
             if name and self.dry_company_counts[name] >= self.cfg.dry_company_cap:
                 return "dry_company_cap"
-            if per_ats[cand.ats] >= self.cfg.dry_run_per_ats:
+            progress = dry_progress(state, self.cfg)
+            # Until one run is complete, a full site is still tried: a complete form there
+            # takes a blocked one's place.
+            if progress.complete and progress.per_ats[cand.ats] >= self.cfg.dry_run_per_ats:
                 return "dry_ats_limit"
         return None
 
@@ -1106,10 +1181,14 @@ class _Run:
     def _base_pdf(self) -> Path:
         return Path(self.cfg.base_pdf).expanduser()
 
+    def _own_resume_only(self) -> bool:
+        """Click mode (armed or rehearsed) uploads the student's own file, never an AI rewrite."""
+        return self.cfg.resume_mode == "base" or not self.cfg.handoff
+
     def _tailor(self, cand: _Candidate) -> Path | None:
         """The tailored PDF to upload, or None when the posting is dropped or failed."""
         pdf = _tailored_pdf(cand.posting_id)
-        if self.cfg.resume_mode == "base":
+        if self._own_resume_only():
             # No AI: the student's own PDF, copied to the per-posting path so the upload, the
             # audit and the screenshots work as they do for a tailored one.
             pdf.parent.mkdir(parents=True, exist_ok=True)
@@ -1192,6 +1271,7 @@ class _Run:
         guard_failed = False
         keep_open = False  # a deferred handoff: the page stays open until the stack is handed off
         drafted: list[str] = []  # questions typed from an AI draft (handoff mode)
+        filled = False  # something was typed into the form without an error
         audit_dir: Path | None = None
         page = None
         try:
@@ -1229,6 +1309,7 @@ class _Run:
                 conn=self.conn, company=cand.company or None, autoapply=True, **draft_lane,
             )
             drafted = _record_drafts(self.root, digest, cand.company) if self.cfg.handoff else []
+            filled = any(not o.error for o in getattr(digest, "filled", None) or [])
             extra: dict[str, Any] = {}
             extra_click: dict[str, Any] = {}
             if self.armed and self.cfg.handoff:
@@ -1282,7 +1363,7 @@ class _Run:
         if guard_failed:
             self._guard_failed(cand, reason)
         else:
-            self._after_attempt(cand, status, reason, blockers)
+            self._after_attempt(cand, status, reason, blockers, filled=filled)
 
     def _pend(
         self, cand: _Candidate, page: Any, audit_dir: Path | None, drafted: list[str] | None = None
@@ -1430,7 +1511,7 @@ class _Run:
 
     def _after_attempt(
         self, cand: _Candidate, status: str, reason: str, blockers: list[str],
-        *, counted: bool = False,
+        *, counted: bool = False, filled: bool = False,
     ) -> None:
         """`counted`: the caps were already counted when the form was filled (`_pend`)."""
         pid = cand.posting_id
@@ -1464,11 +1545,17 @@ class _Run:
         # form whose own page script submits would otherwise be picked first again every run).
         if status in DRY_STATUSES and not self.armed and not guard:
             state = load_state(self.root)  # re-read: arm/disarm may have written meanwhile
+            # A passed gate is a whole form. A blocked one counts only if something was
+            # filled in and the page was the form itself.
+            reviewable = status == "dry_run_ok" or (
+                filled and not any(b.lower().startswith(NO_FORM_STARTS) for b in blockers)
+            )
             state["dry_runs"].append(
-                {"posting_id": pid, "at": _stamp(_now()), "status": status, "ats": cand.ats}
+                {"posting_id": pid, "at": _stamp(_now()), "status": status, "ats": cand.ats,
+                 "company": name, "reviewable": reviewable}
             )
             save_state(self.root, state)
-            if name:
+            if name and reviewable:
                 self.dry_company_counts[name] += 1
         # blocked.json keeps a posting out of the pool for BLOCKED_DAYS. An error with a
         # marker is different: the marker itself skips it forever (and it goes to needs-you).
@@ -1704,11 +1791,12 @@ def _relative_screenshot(root: Path, audit_dir: str) -> str:
 
 
 def recent_outcomes(
-    conn: sqlite3.Connection | None = None, limit: int = 50, root: Path = DEFAULT_ROOT
+    conn: sqlite3.Connection | None = None, limit: int = 50, root: Path | None = None
 ) -> list[dict[str, Any]]:
     """Newest first: posting_id, company, title, outcome (dry_run | submitted | handed_off |
     parked | blocked), reason, screenshot (path relative to the autoapply folder, "" if none),
     at. Reads the run ledger; no browser, no network."""
+    root = Path(root or default_root())
     rows = _read_lines(Path(root) / LEDGER_FILE)[-max(0, limit):]
     out = []
     for row in reversed(rows):
@@ -1727,11 +1815,12 @@ def recent_outcomes(
 
 
 def needs_you(
-    conn: sqlite3.Connection | None = None, root: Path = DEFAULT_ROOT, *, detail: bool = False
+    conn: sqlite3.Connection | None = None, root: Path | None = None, *, detail: bool = False
 ) -> list[dict[str, Any]]:
     """Postings waiting on the student: posting_id, company, title, url, reason, question.
     The newest entry per posting; one the student has since applied to (the database says
     submitted) is dropped."""
+    root = Path(root or default_root())
     latest: dict[Any, dict[str, Any]] = {}
     for row in _read_lines(Path(root) / NEEDS_YOU_LEDGER):
         latest[row.get("posting_id")] = row
@@ -1758,7 +1847,7 @@ def needs_you(
 
 
 def status_summary(
-    root: Path | sqlite3.Connection = DEFAULT_ROOT,
+    root: Path | sqlite3.Connection | None = None,
     *,
     cfg: AutoApplyConfig | None = None,
     conn: sqlite3.Connection | None = None,
@@ -1768,11 +1857,13 @@ def status_summary(
     The answer carries the contract keys (approved_text, dry_runs_done, dry_runs_needed,
     submit_mode, today_submitted, today_parked, caps) beside the CLI's own."""
     if isinstance(root, sqlite3.Connection):
-        root, conn = DEFAULT_ROOT, root
-    root = Path(root)
+        root, conn = None, root
+    root = Path(root or default_root())
     cfg = cfg or AutoApplyConfig()
     state = load_state(root)
-    total, per_ats, _ = _dry_counts(state, conn)
+    progress = dry_progress(state, cfg)
+    total, per_ats = progress.done, progress.per_ats
+    armed = is_armed(state, cfg)
     today = _local_day(_now())
     subs = _submissions(conn, root)
     parked_today = sum(
@@ -1782,8 +1873,8 @@ def status_summary(
     )
     submitted_today = sum(1 for sub in subs.values() if sub.auto and _local_day(sub.at) == today)
     return {
-        "armed": bool(state["armed_at"]),
-        "armed_at": state["armed_at"],
+        "armed": armed,
+        "armed_at": state["armed_at"] if armed else None,
         "armed_note": state["armed_note"],
         "approved_text": state["armed_note"],
         "dry_runs_done": total,
@@ -1838,36 +1929,37 @@ def format_status(info: dict[str, Any]) -> str:
 
 
 def arm(
-    root: Path = DEFAULT_ROOT,
+    root: Path | None = None,
     *,
     approved: str,
-    cfg: AutoApplyConfig = AutoApplyConfig(),
+    cfg: AutoApplyConfig | None = None,
 ) -> dict[str, Any]:
     """Switch to live mode. Refuses without approval text or before the dry-run quota is met."""
     note = approved.strip()
     if not note:
         raise ArmError("--approved needs your approval text; nothing was changed")
+    cfg = cfg or AutoApplyConfig()
+    root = Path(root or default_root())
     state = load_state(root)
-    total, _, _ = _dry_counts(state)
-    if total < cfg.dry_run_quota:
-        raise ArmError(
-            f"only {total} of {cfg.dry_run_quota} dry runs recorded; "
-            "run `autoapply run` in dry mode and review the digest first"
-        )
+    missing = dry_progress(state, cfg).missing
+    if missing:
+        raise ArmError(missing)
     state["armed_at"] = _stamp(_now())
     state["armed_note"] = note
     save_state(root, state)
     return state
 
 
-def disarm(root: Path = DEFAULT_ROOT) -> dict[str, Any]:
+def disarm(root: Path | None = None) -> dict[str, Any]:
+    root = Path(root or default_root())
     state = load_state(root)
     state["armed_at"] = None
     save_state(root, state)
     return state
 
 
-def format_summary(summary: dict[str, Any], root: Path = DEFAULT_ROOT) -> str:
+def format_summary(summary: dict[str, Any], root: Path | None = None) -> str:
+    root = root or default_root()
     counts = summary["counts"]
     parts = [f"{key} {counts.get(key, 0)}" for key in COUNT_KEYS if counts.get(key)]
     skipped = summary["skipped"]

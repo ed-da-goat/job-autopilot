@@ -1019,12 +1019,18 @@ def _already_submitted(conn: sqlite3.Connection, posting_id: int, audit_root: Pa
 def _honesty_blockers(digest: TriageDigest) -> list[str]:
     """Click mode only: every value typed into the form must trace to something the student
     gave (apply_assist/provenance.py). An AI draft, a lane constant or a value with no recorded
-    source blocks the click; the form is parked with the question it could not honestly answer."""
+    source blocks the click; the form is parked with the question it could not honestly answer.
+    A fill that reported an error is judged too, optional or not: whatever it left on the form
+    would be sent, so it passes only if the form reads back exactly what was meant."""
     blockers: list[str] = []
     for outcome in digest.filled:
-        if outcome.error:
-            continue
         if outcome.source in provenance.ALLOWED_SOURCES:
+            if outcome.error and outcome.readback.strip() != outcome.value.strip():
+                blockers.append(
+                    f'honesty gate: "{_question_text(outcome.field)}" did not take the answer '
+                    "as written; check it yourself"
+                )
+                continue
             if outcome.source != "eeo_decline" and provenance.picked_assents(outcome.picked):
                 blockers.append(
                     f'honesty gate: the menu choice for "{_question_text(outcome.field)}" '

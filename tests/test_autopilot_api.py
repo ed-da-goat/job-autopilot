@@ -34,7 +34,8 @@ def http(tmp_path, monkeypatch):
 def seed_dry_runs(home, n):
     root = home / "data" / "autoapply"
     root.mkdir(parents=True, exist_ok=True)
-    runs = [{"posting_id": i, "at": "2026-01-01T00:00:00Z", "status": "dry_run_ok", "ats": "greenhouse"} for i in range(n)]
+    runs = [{"posting_id": i, "at": "2026-01-01T00:00:00Z", "status": "dry_run_ok", "reviewable": True,
+             "ats": ("greenhouse", "lever", "ashby")[i % 3]} for i in range(n)]
     (root / "state.json").write_text(json.dumps({"dry_runs": runs}), encoding="utf-8")
 
 
@@ -69,7 +70,7 @@ def test_caps_save_and_validation(http):
 def test_arm_refused_before_ten_dry_runs(http):
     r = http.post("/api/autopilot/arm", json={"submit": "handoff", "statement": "I approve"})
     assert r.status_code == 400
-    assert "dry runs" in r.json()["error"]
+    assert "practice runs" in r.json()["error"] and "digest" not in r.json()["error"]
     assert http.get("/api/autopilot").json()["armed"] is False
 
 

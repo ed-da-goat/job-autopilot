@@ -26,6 +26,7 @@ import re
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 from jobhunt.apply_assist import questions, solve
@@ -377,13 +378,31 @@ def _check_source(res: Resolution, key: str, answers: dict[str, str], standing: 
     return ""
 
 
+def own_resume_path() -> Path:
+    """The student's own resume file: [resume] base_pdf."""
+    from jobhunt import eligibility
+
+    return Path(eligibility.user_preferences().resume.base_pdf).expanduser()
+
+
+def _is_own_resume(path: str) -> bool:
+    """Whether the file is the student's own resume ([resume] base_pdf), byte for byte. A
+    rewritten (AI-tailored) PDF is not, whatever it is called."""
+    try:
+        return Path(path).read_bytes() == own_resume_path().read_bytes()
+    except Exception:  # noqa: BLE001 - a file that cannot be compared is not trusted
+        return False
+
+
 def source_of(res: Resolution, answers: dict[str, str], resume_path: str | None) -> str:
     """The source behind one resolution, or "" when nothing allowed stands behind it."""
     if res.draft:
         return "draft"
     key = res.semantic_key or ""
     if res.action == "upload":
-        return "resume" if key == "resume" and resume_path and res.value == resume_path else ""
+        if key != "resume" or not resume_path or res.value != resume_path:
+            return ""
+        return "resume" if _is_own_resume(resume_path) else ""
     if res.action not in ("fill", "check") or not key:
         return ""
     student = getattr(answers, "student", answers)

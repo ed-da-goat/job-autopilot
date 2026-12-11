@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import dataclasses
 import re
+import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -19,7 +21,10 @@ from jobhunt.apply_assist import fill, provenance, solve, submit
 from jobhunt.apply_assist.keys import CHECKBOX_TITLE_SEP as SEP
 from jobhunt.apply_assist.schema import FieldSpec, FillOutcome, TriageDigest
 
-RESUME = "/tmp/fixture/Jordan_Quill_Resume.pdf"
+# The student's own resume file: the preferences below name it, so its upload is theirs.
+_RESUME_DIR = tempfile.TemporaryDirectory(prefix="click-invariant-")
+RESUME = str(Path(_RESUME_DIR.name) / "Jordan_Quill_Resume.pdf")
+Path(RESUME).write_bytes(b"%PDF-1.4 the student's own resume")
 NAME, FIRST, LAST = "Jordan Quill", "Jordan", "Quill"
 EMAIL, PHONE = "jordan.quill@example.com", "4045550188"
 EMPTY = {"full_name": NAME, "email": EMAIL, "phone": PHONE}
@@ -42,8 +47,11 @@ POSTING = {
 
 def _prefs(monkeypatch, **standing):
     """Pin the preferences: the template's own, with ONLY the given standing answers."""
+    base = eligibility.load_preferences()
     prefs = dataclasses.replace(
-        eligibility.load_preferences(), standing_answers=eligibility.StandingAnswers(**standing)
+        base,
+        standing_answers=eligibility.StandingAnswers(**standing),
+        resume=dataclasses.replace(base.resume, base_pdf=RESUME),
     )
     monkeypatch.setattr(eligibility, "user_preferences", lambda: prefs)
     monkeypatch.setattr(fill, "user_preferences", lambda: prefs)

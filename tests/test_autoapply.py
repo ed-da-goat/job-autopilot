@@ -69,6 +69,20 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(db_module, "connect", lambda *a, **k: REAL_CONNECT(tmp_path / "t.db"))
     # data/apply.lock, data/apply_packs/... and data/autoapply resolve under tmp_path.
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("JOBHUNT_HOME", str(tmp_path))
+    # Click mode uploads only the student's own file: there is one at the default path.
+    (tmp_path / "data").mkdir(exist_ok=True)
+    (tmp_path / "data" / "resume.pdf").write_bytes(b"%PDF-1.4\n% the student's own resume\n")
+
+
+@pytest.fixture
+def tailoring_loop(monkeypatch):
+    """For the tests marked with it: they drive the run loop (caps, markers, tailor failures,
+    aborts) through the click path and watch it through a fake tailor. In the product click mode
+    never tailors (handoff mode does); that rule is tested, in place, in test_arm_gate.py."""
+    monkeypatch.setattr(
+        autoapply_module._Run, "_own_resume_only", lambda self: self.cfg.resume_mode == "base"
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -222,11 +236,19 @@ def write_state(root, dry_runs=(), armed_at=None, armed_note=""):
 
 
 def dry_entry(posting_id, status="dry_run_ok", ats="greenhouse"):
-    return {"posting_id": posting_id, "at": iso(), "status": status, "ats": ats}
+    return {"posting_id": posting_id, "at": iso(), "status": status, "ats": ats,
+            "reviewable": True}
+
+
+def quota_runs(count=10):
+    """`count` complete dry runs spread over the job sites, enough to arm at 10. The ids need not
+    exist: arm and status read the file only."""
+    sites = ("greenhouse", "lever", "ashby")
+    return [dry_entry(900_000 + i, ats=sites[i % 3]) for i in range(count)]
 
 
 def arm_now(root, dry_runs=()):
-    write_state(root, dry_runs, armed_at=iso(), armed_note="test arm")
+    write_state(root, [*dry_runs, *quota_runs()], armed_at=iso(), armed_note="test arm")
 
 
 def write_blocked(root, ages):
@@ -242,7 +264,9 @@ def read_json(path):
 
 
 def dry_runs_of(root):
-    return read_json(root / "state.json")["dry_runs"]
+    """The recorded dry runs, without the made-up ones `arm_now` puts there to arm the lane."""
+    runs = read_json(root / "state.json")["dry_runs"]
+    return [r for r in runs if not 900_000 <= r["posting_id"] < 901_000]
 
 
 def statuses(summary):
@@ -350,7 +374,12 @@ class Assist:
             raise self.fail[posting_id]
         plan = self.drafts.get(posting_id)
         if not plan:
-            return SimpleNamespace(posting_id=posting_id)
+            typed = FieldSpec(selector="#name", kind="text", label="Name")
+            return SimpleNamespace(
+                posting_id=posting_id, drafts=[],
+                filled=[FillOutcome(field=typed, semantic_key="full_name", value="A", readback="A",
+                                    committed=True)],
+            )
         fields = [FieldSpec(selector=sel, kind="textarea", label=question) for sel, question, _ in plan]
         return SimpleNamespace(
             posting_id=posting_id,
@@ -645,6 +674,7 @@ def test_config_defaults_match_the_spec():
     assert (cfg.handoff, cfg.handoff_timeout_min, cfg.handoff_stack) == (True, 60.0, 10)
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_dry_run_stops_at_the_quota_and_never_clicks(conn, root):
     ids = (add_many(conn, 4, ats="greenhouse") + add_many(conn, 4, ats="lever")
            + add_many(conn, 4, ats="ashby"))
@@ -701,6 +731,7 @@ def test_the_assist_is_told_which_company_each_posting_is_for(conn, root):
     assert [call["kwargs"]["company"] for call in rig.assist.calls] == ["Veeva Systems", None]
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_dry_run_holds_each_ats_to_its_limit(conn, root):
     ids = add_many(conn, 6)
     rig = Rig(conn, root)
@@ -725,6 +756,7 @@ def test_dry_run_counts_blocked_but_not_errors(conn, root):
     assert set(autoapply_module.load_blocked(root)) == {str(a), str(b)}
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_a_second_dry_run_skips_what_the_first_one_did(conn, root):
     ids = add_many(conn, 4)
     rig = Rig(conn, root)
@@ -738,6 +770,7 @@ def test_a_second_dry_run_skips_what_the_first_one_did(conn, root):
     assert [entry["posting_id"] for entry in dry_runs_of(root)] == ids
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_dry_run_takes_one_posting_per_company(conn, root):
     h1 = add(conn, company="Harvey")
     add(conn, company="Harvey, Inc.")
@@ -797,6 +830,7 @@ def test_real_submissions_cap_a_company_even_in_a_dry_run(conn, root):
     assert summary["processed"] == [other]
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_the_pool_is_not_sliced_before_the_skip_rules(conn, root):
     greenhouse = add_many(conn, 12)
     lever = add(conn, ats="lever")
@@ -846,6 +880,7 @@ def test_an_armed_run_submits_and_records_each_posting(conn, root):
     assert not (root / "needs-you.md").exists()
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_an_armed_run_stops_at_the_daily_cap(conn, root):
     add_many(conn, 5)
     arm_now(root)
@@ -887,6 +922,7 @@ def test_the_company_cap_uses_a_thirty_day_window_and_normalized_names(conn, roo
 
 
 @pytest.mark.parametrize("status", ["clicking", "confirmed", "unconfirmed", "weird"])
+@pytest.mark.usefixtures("tailoring_loop")
 def test_a_submit_marker_of_any_status_skips_the_posting(conn, root, status):
     marked = add(conn)
     other = add(conn)
@@ -898,6 +934,7 @@ def test_a_submit_marker_of_any_status_skips_the_posting(conn, root, status):
     assert rig.tailor.calls == [other]
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_skip_reasons_are_counted_per_posting(conn, root):
     marked, applied, fresh_block, old_block, free = add_many(conn, 5)
     write_marker(root, marked)
@@ -963,6 +1000,7 @@ def test_an_empty_pool_never_opens_the_browser(conn, root):
         ("apply_lite_open", 1, "application", False),
     ],
 )
+@pytest.mark.usefixtures("tailoring_loop")
 def test_hand_worked_postings_are_left_alone(conn, root, action, days_ago, entity_type, skipped):
     worked = add(conn)
     other = add(conn)
@@ -1416,6 +1454,7 @@ def test_a_kill_file_stops_a_run_before_it_starts(conn, root):
     assert rig.browser.opened == 0
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_kill_during_a_posting_stops_before_the_next_one(conn, root):
     first, _second, _third = add_many(conn, 3)
     rig = Rig(conn, root)
@@ -1426,6 +1465,7 @@ def test_kill_during_a_posting_stops_before_the_next_one(conn, root):
     assert rig.tailor.calls == [first]
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_kill_during_the_pause_stops_before_the_attempt(conn, root):
     first, second, _third = add_many(conn, 3)
     rig = Rig(conn, root)
@@ -1439,6 +1479,7 @@ def test_kill_during_the_pause_stops_before_the_attempt(conn, root):
 # --- tailor handling --------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_every_tailor_outcome_is_handled_before_the_form(conn, root):
     dropped, failed, raised, no_pdf, weird, good = add_many(conn, 6)
     plan = {
@@ -1482,6 +1523,7 @@ def test_an_already_tailored_posting_is_not_tailored_again(conn, root):
     assert rig.tailor.calls == []
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_a_pdf_without_a_match_report_is_tailored(conn, root):
     pid = add(conn)
     write_pdf(pid)
@@ -1491,6 +1533,7 @@ def test_a_pdf_without_a_match_report_is_tailored(conn, root):
     assert rig.tailor.calls == [pid]
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_five_failures_in_a_row_abort_the_run(conn, root):
     ids = add_many(conn, 7)
     rig = Rig(conn, root, tailor={pid: "failed" for pid in ids})
@@ -1504,6 +1547,7 @@ def test_five_failures_in_a_row_abort_the_run(conn, root):
     assert set(autoapply_module.load_blocked(root)) == {str(pid) for pid in ids[:5]}
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_a_good_posting_resets_the_failure_count(conn, root):
     first_fail, first_good, second_fail, second_good = add_many(conn, 4)
     cfg = AutoApplyConfig(max_consecutive_failures=2)
@@ -1523,6 +1567,7 @@ def test_submit_errors_feed_the_failure_breaker(conn, root):
     assert summary["processed"] == ids[:3]
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_the_tailor_cap_bounds_model_calls_per_run(conn, root):
     ids = add_many(conn, 6)
     cfg = AutoApplyConfig(max_tailors_per_run=3)
@@ -1535,6 +1580,7 @@ def test_the_tailor_cap_bounds_model_calls_per_run(conn, root):
     assert counts_of(summary) == {"tailor_dropped": 3}
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_the_tailor_cap_defaults_to_the_daily_cap(conn, root):
     ids = add_many(conn, 5)
     cfg = AutoApplyConfig(daily_cap=2, dry_run_quota=50, dry_run_per_ats=50)
@@ -1544,6 +1590,7 @@ def test_the_tailor_cap_defaults_to_the_daily_cap(conn, root):
     assert summary["stop_reason"] == "tailor cap reached (2 tailor calls)"
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_already_tailored_postings_go_past_the_tailor_cap(conn, root):
     fresh_one, fresh_two = add_many(conn, 2)
     ready_one, ready_two = add_many(conn, 2)
@@ -1560,6 +1607,7 @@ def test_already_tailored_postings_go_past_the_tailor_cap(conn, root):
 # --- the seven-day block list -------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_a_failed_tailor_is_blocked_for_seven_days(conn, root):
     pid = add(conn)
     rig = Rig(conn, root, tailor={pid: "failed"})
@@ -1578,6 +1626,7 @@ def test_a_failed_tailor_is_blocked_for_seven_days(conn, root):
     assert rig.tailor.calls == [pid, pid]
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_a_tailor_exception_is_blocked_like_a_failure(conn, root):
     pid = add(conn)
     rig = Rig(conn, root, tailor={pid: RuntimeError("claude CLI is logged out")})
@@ -1587,6 +1636,7 @@ def test_a_tailor_exception_is_blocked_like_a_failure(conn, root):
     assert blocked[str(pid)]["reason"] == "RuntimeError: claude CLI is logged out"
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_a_dropped_posting_is_not_blocked_and_not_retried(conn, root):
     pid = add(conn)
     rig = Rig(conn, root, tailor={pid: "dropped"})
@@ -1621,7 +1671,7 @@ def test_an_http_error_page_is_an_error_not_a_dry_run(conn, root):
     assert reasons(summary) == {pid: "HTTP 404 on the application page; the posting may be closed"}
     assert rig.assist.calls == []
     assert str(pid) in autoapply_module.load_blocked(root)
-    assert autoapply_module.load_state(root)["dry_runs"] == []
+    assert [r for r in autoapply_module.load_state(root)["dry_runs"] if r["posting_id"] < 900_000] == []
     assert browser.context.pages[0].closed
 
 
@@ -1649,6 +1699,7 @@ def test_an_unknown_submit_status_is_an_error(conn, root):
 
 # --- the spend gate ---------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_a_missing_pdf_converter_stops_the_run_and_blocks_nothing(conn, root):
     from jobhunt.resume.docx_resume import NO_CONVERTER_HELP, PdfConverterMissing
 
@@ -1676,6 +1727,7 @@ def test_the_default_tailor_checks_for_a_converter_before_any_model_call(conn, m
 
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_a_spend_gate_refusal_stops_the_run_and_blocks_nothing(conn, root):
     first, second, third = add_many(conn, 3)
     gate = SpendGateError("OPENROUTER_API_KEY needs SPEND_OK=1")
@@ -1720,6 +1772,7 @@ def spend_gate():
     [pytest.param(signed_out_cli, id="claude-cli-signed-out"),
      pytest.param(spend_gate, id="spend-gate")],
 )
+@pytest.mark.usefixtures("tailoring_loop")
 def test_an_unavailable_model_stops_the_run_with_one_run_entry(conn, root, make_error):
     first, second, _third = add_many(conn, 3)
     error = make_error()
@@ -1795,6 +1848,7 @@ NORMAL_STOPS = [
 
 
 @pytest.mark.parametrize("scenario", NORMAL_STOPS, ids=lambda scenario: scenario.__name__)
+@pytest.mark.usefixtures("tailoring_loop")
 def test_a_normal_stop_leaves_no_run_entry(conn, root, scenario):
     summary, reason = scenario(conn, root)
     assert summary["stop_reason"] == reason
@@ -1831,6 +1885,7 @@ def test_a_crash_before_the_first_posting_leaves_a_run_entry(conn, root, monkeyp
     assert rig.browser.opened == 0
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_the_failures_halt_leaves_a_run_entry_beside_the_blocks(conn, root):
     ids = add_many(conn, 7)
     summary = Rig(conn, root, tailor={pid: "failed" for pid in ids}).run()
@@ -1879,6 +1934,7 @@ def test_each_stopped_run_adds_an_entry_under_one_file_header(conn, root):
     assert autoapply_module.status_summary(root)["needs_you"] == 2
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_a_multi_line_reason_stays_on_one_line_and_cannot_forge_an_entry(conn, root):
     first, _second = add_many(conn, 2)
     error = SpendGateError("gate said no\n## #99 Fake | entry")
@@ -1973,6 +2029,7 @@ def test_a_browser_that_will_not_open_aborts_before_any_tailoring(conn, root):
     assert "browser could not be opened: no display" in digest_text(root)
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_a_browser_that_dies_mid_run_aborts_and_still_stops_playwright(conn, root):
     first, _second = add_many(conn, 2)
     browser = FakeBrowser(new_page_error=RuntimeError("target closed"))
@@ -2136,6 +2193,7 @@ def test_a_click_reported_in_dry_mode_stops_the_run_and_says_so(conn, root):
 # --- the digest ---------------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_the_digest_appends_one_section_per_run_under_one_heading(conn, root):
     add_many(conn, 2)
     rig = Rig(conn, root)
@@ -2202,20 +2260,16 @@ def test_disarming_during_a_live_run_stops_it_before_the_next_posting(conn, root
 # --- arm, disarm and the state file ---------------------------------------------------------------
 
 
-def quota_runs(count=10):
-    """`count` recorded dry runs. The ids need not exist: arm and status read the file only."""
-    return [dry_entry(pid) for pid in range(1, count + 1)]
-
-
 def test_arm_refuses_until_the_dry_quota_is_met(root):
     runs = [
         dry_entry(1), dry_entry(2), dry_entry(3), dry_entry(4),
-        dry_entry(5, "blocked"), dry_entry(6, "blocked"), dry_entry(7, "blocked"),
-        dry_entry(8, "error"), dry_entry(9, "submitted"), "junk",
+        dry_entry(5, "blocked", "lever"), dry_entry(6, "blocked", "lever"),
+        dry_entry(7, "blocked", "lever"),
+        dry_entry(8, "error", "ashby"), dry_entry(9, "submitted", "ashby"), "junk",
     ]
     write_state(root, runs)
     before = (root / "state.json").read_text(encoding="utf-8")
-    with pytest.raises(autoapply_module.ArmError, match="only 7 of 10 dry runs recorded"):
+    with pytest.raises(autoapply_module.ArmError, match="only 7 of 10 practice runs count"):
         autoapply_module.arm(root, approved="reviewed the digest", cfg=AutoApplyConfig())
     assert (root / "state.json").read_text(encoding="utf-8") == before
     assert autoapply_module.load_state(root)["armed_at"] is None
@@ -2279,7 +2333,7 @@ def test_a_state_file_that_is_not_a_real_arm_record_reads_as_disarmed(conn, root
     assert [call["live"] for call in rig.submit.calls] == [False]
 
 
-def test_status_counts_dry_runs_by_ats_and_finds_a_missing_ats_in_the_db(conn, root):
+def test_status_counts_dry_runs_by_ats_and_ignores_one_with_no_ats(conn, root):
     lever = add(conn, ats="lever")
     write_state(root, [
         dry_entry(1, ats="greenhouse"),
@@ -2289,10 +2343,9 @@ def test_status_counts_dry_runs_by_ats_and_finds_a_missing_ats_in_the_db(conn, r
         dry_entry(4, "error", ats="ashby"),  # errors never count
     ])
     with_db = autoapply_module.status_summary(root, conn=conn)
-    assert with_db["dry_runs"] == 4
-    assert with_db["dry_runs_by_ats"] == {"greenhouse": 2, "lever": 1, "ashby": 1}
-    without_db = autoapply_module.status_summary(root)
-    assert without_db["dry_runs_by_ats"] == {"greenhouse": 2, "lever": 0, "ashby": 1, "unknown": 1}
+    assert with_db["dry_runs"] == 3
+    assert with_db["dry_runs_by_ats"] == {"greenhouse": 2, "lever": 0, "ashby": 1}
+    assert autoapply_module.status_summary(root)["dry_runs"] == 3
 
 
 def test_status_counts_only_todays_autoapply_submissions(conn, root):
@@ -2318,13 +2371,12 @@ def test_status_reports_the_kill_file_and_the_needs_you_entries(root):
 
 
 def test_format_status_lays_out_mode_quota_and_counters(root):
-    write_state(root, [dry_entry(1), dry_entry(2, ats="lever")], armed_at=iso(),
-                armed_note="reviewed")
+    write_state(root, quota_runs(), armed_at=iso(), armed_note="reviewed")
     lines = autoapply_module.format_status(autoapply_module.status_summary(root)).splitlines()
     assert lines[0].startswith("mode: live, armed ")
     assert lines[0].endswith("(reviewed)")
     assert lines[1:] == [
-        "dry runs: 2/10 (greenhouse 1/4, lever 1/4, ashby 0/4)",
+        "dry runs: 10/10 (greenhouse 4/4, lever 3/4, ashby 3/4)",
         "submitted today: 0/25",
         "KILL file: absent",
         "needs-you entries: 0",
@@ -2350,6 +2402,7 @@ def test_company_names_are_normalized_for_the_caps(name, expected):
 # --- the ready pool -----------------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_tailored_postings_come_first_and_the_lane_follows(conn, root, tmp_path):
     ready_off = add(conn, title="Warehouse Associate")
     make_tailored(conn, ready_off, "2026-10-19T00:00:00")
@@ -2428,7 +2481,7 @@ def test_cli_arm_needs_approval_text_and_the_dry_quota():
     assert invoke("arm").exit_code == 2  # --approved is required
     refused = invoke("arm", "--approved", "reviewed digest")
     assert refused.exit_code == 1
-    assert "only 0 of 10 dry runs" in refused.output
+    assert "only 0 of 10 practice runs count" in refused.output
 
 
 def test_cli_arm_status_disarm_round_trip(root):
@@ -2523,6 +2576,7 @@ def test_gitignore_keeps_the_autoapply_state_out_of_git():
 # --- readiness: postings the submit gate would refuse are skipped before any work -----------
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_an_eligibility_blocked_posting_never_enters_the_lane_pool(conn, root, real_readiness):
     blocked, fine = add_many(conn, 2, company="Acme")
     assess(conn, blocked, "blocked")
@@ -2582,6 +2636,7 @@ def test_a_tailored_posting_that_turns_blocked_is_still_refused_at_the_gate(
     assert rig.tailor.calls == []
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_a_review_posting_still_proceeds(conn, root, real_readiness):
     posting = add(conn)
     assess(conn, posting, "review")
@@ -2593,6 +2648,7 @@ def test_a_review_posting_still_proceeds(conn, root, real_readiness):
     assert statuses(summary) == ["dry_run_ok"]
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_an_unassessed_posting_waits_for_score_sweep(conn, root, real_readiness):
     unassessed, fine = add_many(conn, 2)
     assess(conn, fine)
@@ -2617,6 +2673,7 @@ def test_with_no_reviewed_resume_variant_nothing_is_ready(conn, root, real_readi
     assert rig.tailor.calls == []
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_a_not_ready_posting_is_picked_up_once_it_is_ready(conn, root, real_readiness):
     posting = add(conn)
     rig = Rig(conn, root)
@@ -2705,6 +2762,7 @@ def blocked_plan(ids):
 
 
 @pytest.mark.parametrize("armed", [False, True], ids=["dry", "live"])
+@pytest.mark.usefixtures("tailoring_loop")
 def test_blocks_in_a_row_abort_the_run(conn, root, armed):
     ids = add_many(conn, 5)
     if armed:
@@ -2734,7 +2792,8 @@ def test_any_other_attempt_status_ends_the_blocked_streak(conn, root, status, ar
         arm_now(root)
     plan = blocked_plan(ids)
     plan[ids[2]] = RuntimeError("boom") if status == "error" else status
-    cfg = AutoApplyConfig(max_consecutive_blocked=3, dry_run_quota=50, dry_run_per_ats=50)
+    quota = 10 if armed else 50  # armed: the quota the recorded runs meet; dry: never reached
+    cfg = AutoApplyConfig(max_consecutive_blocked=3, dry_run_quota=quota, dry_run_per_ats=50)
     summary = Rig(conn, root, cfg, submit=plan).run()
 
     # Two blocks, the other status, two more blocks: never three in a row.
@@ -2746,6 +2805,7 @@ def test_any_other_attempt_status_ends_the_blocked_streak(conn, root, status, ar
 
 
 @pytest.mark.parametrize("outcome", ["dropped", "failed"])
+@pytest.mark.usefixtures("tailoring_loop")
 def test_a_tailor_outcome_neither_ends_nor_extends_the_blocked_streak(conn, root, outcome):
     first, second, tailor_out, third, fourth = add_many(conn, 5)
     plan = blocked_plan([first, second, third, fourth])
@@ -2766,6 +2826,7 @@ def test_the_blocked_limit_defaults_to_fifteen():
     assert AutoApplyConfig().max_consecutive_blocked == 15
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_a_live_run_with_the_default_limit_stops_after_fifteen_blocks(conn, root):
     ids = add_many(conn, 17)
     arm_now(root)  # a dry run ends at its quota of 10 before fifteen blocks can happen
@@ -2859,6 +2920,7 @@ def test_the_guard_goes_on_every_page_before_the_form_loads(conn, root, armed):
 
 
 @pytest.mark.parametrize("armed", [False, True])
+@pytest.mark.usefixtures("tailoring_loop")
 def test_a_guard_that_will_not_install_stops_the_run_before_the_form_loads(conn, root, armed):
     first = add(conn, company="Globex")
     add(conn, company="Initech")
@@ -2884,7 +2946,7 @@ def test_a_guard_that_will_not_install_stops_the_run_before_the_form_loads(conn,
     assert rig.browser.handle.stopped
     # The guard's fault, not the posting's: not blocked, and no dry run recorded for it.
     assert autoapply_module.load_blocked(root) == {}
-    assert autoapply_module.load_state(root)["dry_runs"] == []
+    assert [r for r in autoapply_module.load_state(root)["dry_runs"] if r["posting_id"] < 900_000] == []
     # The candidate is told in the posting's entry and in the run's.
     headings = needs_you_headings(root)
     assert len(headings) == 2
@@ -2939,7 +3001,7 @@ def test_a_submit_the_guard_stopped_ends_the_run_and_goes_to_needs_you(conn, roo
     assert rig.browser.handle.stopped
     # The posting sits out BLOCKED_DAYS, and no dry run is recorded for it.
     assert list(autoapply_module.load_blocked(root)) == [str(first)]
-    assert autoapply_module.load_state(root)["dry_runs"] == []
+    assert [r for r in autoapply_module.load_state(root)["dry_runs"] if r["posting_id"] < 900_000] == []
     entry = posting_entry(root, first)
     assert entry[2] == "- Status: blocked"
     assert entry[4] == f"- Reason: {reason}"
@@ -2960,6 +3022,7 @@ UNKNOWN_ABORT = (
 SUBMIT_ABORT = "submit_guard: aborted greenhouse application POST (boards.greenhouse.io/acme/jobs/123)"
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_an_unknown_abort_blocks_the_posting_but_not_the_run(conn, root):
     first, second = add_many(conn, 2)
     rig = Rig(conn, root, submit={first: ("blocked", [UNKNOWN_ABORT, "salary_required"])})
@@ -2985,6 +3048,7 @@ CHALLENGE_ABORT = (
 )
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_a_cloudflare_challenge_blocks_the_posting_but_not_the_run(conn, root):
     first, second = add_many(conn, 2)
     rig = Rig(conn, root, submit={first: ("blocked", [CHALLENGE_ABORT, "bot challenge: AI CAPTCHA"])})
@@ -3253,10 +3317,10 @@ def test_a_posting_the_guard_stopped_is_blocked_but_not_a_dry_run(conn, root, st
     assert second not in rig.tailor.calls
     # The posting sits out BLOCKED_DAYS, but counts toward no dry-run quota or per-ATS limit.
     assert list(autoapply_module.load_blocked(root)) == [str(first)]
-    assert autoapply_module.load_state(root)["dry_runs"] == []
+    assert [r for r in autoapply_module.load_state(root)["dry_runs"] if r["posting_id"] < 900_000] == []
     info = autoapply_module.status_summary(root)
-    assert info["dry_runs"] == 0
-    assert info["dry_runs_by_ats"]["greenhouse"] == 0
+    assert info["dry_runs"] == (10 if armed else 0)  # only what arm_now put there
+    assert info["dry_runs_by_ats"]["greenhouse"] == (4 if armed else 0)
 
 
 @pytest.mark.parametrize("armed", [False, True])
@@ -3282,7 +3346,7 @@ def test_a_guard_stop_brings_the_arm_check_no_closer(conn, root):
     cfg = AutoApplyConfig(dry_run_quota=1)
     Rig(conn, root, cfg, submit={first: ("blocked", [GUARD_LINE])}).run()
 
-    with pytest.raises(autoapply_module.ArmError, match="only 0 of 1 dry runs recorded"):
+    with pytest.raises(autoapply_module.ArmError, match="only 0 of 1 practice runs count"):
         autoapply_module.arm(root, approved="reviewed the digest", cfg=cfg)
     assert autoapply_module.load_state(root)["armed_at"] is None
 
@@ -3364,7 +3428,7 @@ def test_a_fill_that_raised_after_the_guard_stopped_a_submit_stops_the_run(conn,
     assert page.closed is True
     # A stopped submit is no verdict on the posting, however the fill ended.
     assert autoapply_module.load_blocked(root).keys() == {str(first)}
-    assert autoapply_module.load_state(root)["dry_runs"] == []
+    assert [r for r in autoapply_module.load_state(root)["dry_runs"] if r["posting_id"] < 900_000] == []
     entry = posting_entry(root, first)
     assert entry[2] == "- Status: error"
     assert entry[4] == f"- Reason: {reason}"
@@ -3402,7 +3466,7 @@ def test_a_submit_that_raised_after_the_guard_stopped_a_submit_stops_the_run(con
     assert summary["stop_reason"] == f"{GUARD_LINE}; run stopped after posting #{first}"
     assert second not in rig.tailor.calls
     assert autoapply_module.load_blocked(root).keys() == {str(first)}
-    assert autoapply_module.load_state(root)["dry_runs"] == []
+    assert [r for r in autoapply_module.load_state(root)["dry_runs"] if r["posting_id"] < 900_000] == []
     assert posting_entry(root, first)[5] == (
         f"- What you do: {autoapply_module._TODO['submit_guard']}"
     )
@@ -3804,6 +3868,7 @@ def test_the_real_assist_accepts_everything_the_lane_passes_it():
 # --- hard-requirement filter (no model call) ----------------------------------------------------
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_a_posting_with_a_hard_requirement_is_skipped_before_any_tailor_call(conn, root):
     jd = add(conn, desc="Minimum qualifications: a J.D. degree is required. Bar admission needed. " + AI_DESC)
     plain = add(conn)
@@ -3815,6 +3880,7 @@ def test_a_posting_with_a_hard_requirement_is_skipped_before_any_tailor_call(con
     assert jd not in summary["processed"]
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_the_hard_requirement_filter_can_be_switched_off_or_narrowed(conn, root):
     jd = add(conn, desc="Minimum qualifications: a J.D. degree is required. " + AI_DESC)
     off = Rig(conn, root, AutoApplyConfig(hard_req_filter=False))
@@ -3848,6 +3914,7 @@ def test_an_already_tailored_posting_skips_the_hard_requirement_check(conn, root
 HUMAN = "required field needs a human: Have you worked at DoorDash? (unrecognized field)"
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_a_company_whose_form_needs_a_human_is_skipped_for_the_rest_of_the_run(conn, root):
     first, second, third = (add(conn, company="DoorDash") for _ in range(3))
     other = add(conn, company="Globex")
@@ -3869,6 +3936,7 @@ def test_another_blocker_does_not_close_the_company(conn, root):
     assert "company_blocked_this_run" not in summary["skipped"]
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_browser_attempts_per_company_are_capped_whatever_the_outcome(conn, root):
     ids = [add(conn, company="DoorDash") for _ in range(4)]
     rig = Rig(conn, root, AutoApplyConfig(company_cap=2, dry_company_cap=9),
@@ -3930,6 +3998,7 @@ def test_base_mode_uploads_the_base_pdf_with_no_cli_and_no_tailor_call(
 
 def test_base_mode_missing_pdf_is_one_clean_stop(conn, root, monkeypatch):
     _base_prefs(monkeypatch, "base")
+    Path("data/resume.pdf").unlink()
     add_many(conn, 3)
     rig = Rig(conn, root)
     summary = rig.run(cfg=AutoApplyConfig(handoff=False))
@@ -3942,6 +4011,7 @@ def test_base_mode_missing_pdf_is_one_clean_stop(conn, root, monkeypatch):
     assert "add your resume" in needs_you_text(root)
 
 
+@pytest.mark.usefixtures("tailoring_loop")
 def test_tailor_mode_without_the_cli_stops_once_and_blocks_nothing(
     conn, root, monkeypatch, tmp_path
 ):
