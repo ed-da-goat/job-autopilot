@@ -80,7 +80,7 @@ Under **Turn on auto-send**, pick one:
 
 Tick **I looked at my practice runs and every answer is true about me**, then click **Turn on auto-send**. To switch from one choice to the other later, click **Turn off** first.
 
-**Turning it on does not send anything yet.** Applications go out only during a run. To start a run now, open a second terminal window, type this and press Enter:
+Turning it on does not send anything yet. Applications go out only during a run. To start a run now, open a second terminal window, type this and press Enter:
 
 ```bash
 jobhunt autoapply run
@@ -88,13 +88,15 @@ jobhunt autoapply run
 
 Or set up the daily run below.
 
-If you chose to press Send yourself, stay at your computer. It fills up to 10 forms, one per tab, then waits for you. If nothing happens for an hour, the run ends and Chrome closes. It will not open those jobs again, so you would have to apply to them by hand.
+If you chose to press Send yourself, stay at your computer. It fills up to 10 forms, one per tab, then waits for you to submit them. Then it fills the next batch.
+
+If you do nothing for an hour, it closes those tabs and moves on to the next batch, until it reaches your daily limit or runs out of jobs. It will not open a closed form again, so you would have to apply to that job by hand.
 
 ### 6. Optional: run it every day
 
-Under **Run every day**, tick the **Run every day** box, choose a **Time** and click **Save schedule**. Your computer must be on, awake and logged in at that time. Chrome opens by itself. If sending is turned off, nothing is sent.
+Under **Run every day**, tick the **Run every day** box, choose a **Time** and click **Save schedule**. Your computer must be on, awake and logged in at that time. Chrome opens by itself. If sending is turned off, nothing is sent. If you chose to press Send yourself, pick a time when you will be at your computer.
 
-The daily run does **not** search for new jobs. Every few days, go to **Setup** and click **Look again**.
+The daily run does not search for new jobs. Every few days, go to **Setup** and click **Look again**.
 
 ## What it will and will not do
 
@@ -110,8 +112,8 @@ The daily run does **not** search for new jobs. Every few days, go to **Setup** 
 
 ### What it fills in that you might not expect
 
-- **Gender, race, veteran and disability questions.** If one is required, it picks the "decline to answer" choice. If it is optional, it leaves it blank. If there is no way to decline, the application waits for you.
-- **Required "I agree" boxes**, such as a privacy notice, a promise that your answers are true, or sometimes an arbitration agreement. With **Fill them and let me press Send**, it ticks the box and you read it before you submit. With **Send applications for me**, that form is not sent.
+- Gender, race, veteran and disability questions: if one is required, it picks the "decline to answer" choice. If it is optional, it leaves it blank. If there is no way to decline, the application waits for you.
+- Required "I agree" boxes, such as a privacy notice, a promise that your answers are true, or sometimes an arbitration agreement. With **Fill them and let me press Send**, it ticks the box and you read it before you submit. With **Send applications for me**, that form is not sent.
 
 ### Known problem: three boxes it can tick wrongly
 
@@ -156,9 +158,9 @@ Type `jobhunt update`. On Windows it does not update by itself. It prints a line
 
 ### Stop it
 
-- **Stop sending**: on the **Autopilot** page, under **Turn on auto-send**, click **Turn off**. Or type `jobhunt autoapply disarm`. A run that is already going stops after the application it is working on.
-- **Stop the daily run**: untick **Run every day** and click **Save schedule**. Or type `jobhunt schedule off`.
-- **Close the app**: click the terminal window, hold Control and press C. This does not turn off the daily run.
+- To stop sending: on the **Autopilot** page, under **Turn on auto-send**, click **Turn off**. Or type `jobhunt autoapply disarm`. A run that is already going stops after the application it is working on.
+- To stop the daily run: untick **Run every day** and click **Save schedule**. Or type `jobhunt schedule off`.
+- To close the app: click the terminal window, hold Control and press C. This does not turn off the daily run.
 
 ### Uninstall
 
@@ -285,7 +287,7 @@ Prerequisites for a checkout:
 - [uv](https://docs.astral.sh/uv/) (Python 3.12+ is installed for you)
 - Node and npm: `make demo` builds the web UI on first run
 - For real applications: Google Chrome
-- Only for AI resume tailoring: an AI tool and LibreOffice (`brew install --cask libreoffice`)
+- Only for AI resume tailoring: an AI tool. The PDF is made with LibreOffice or Microsoft Word if you have one, otherwise with Chrome.
 
 `jobhunt doctor` checks the setup.
 
@@ -320,7 +322,7 @@ To build and install a wheel yourself: `make ui-build`, then `uv build --wheel`,
 
    - `PROFILE.md`: your positioning and work history.
    - `data/facts.local.md`: the only facts, besides the master resume, that drafted essay answers may use.
-   - `data/answers.local.md`: your standard form answers. After editing, reload them with `uv run python -m jobhunt apply-profile import`.
+   - `data/answers.local.md`: your standard form answers. After editing, reload them with `uv run python -m jobhunt apply-profile import --overwrite`.
    - `data/resume.local.docx`: your resume, in the same layout as `examples/resume.example.docx`. Set `JOBHUNT_RESUME_TEMPLATE` to point somewhere else.
    - `data/apply_packs/finai/master.rm.json`: the structured master resume used for tailoring and drafts; start from `examples/master.example.rm.json`, or run `jobhunt resume structure`.
    - Optional: copy `data/rubric.local.example.json` to `data/rubric.local.json` to re-weight scoring.
