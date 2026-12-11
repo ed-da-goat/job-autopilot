@@ -135,7 +135,7 @@ def test_generic_answers_survive_later_saves(home, conn):
     profile_store.set_answer(conn, "country", "United States")
     profile_store.set_answer(conn, "willing_to_relocate", "Yes")
     setup_state.save_profile(conn, STUDENT)
-    setup_state.save_search(conn, {"preset": "sales", "locations": ["Atlanta, GA"]})
+    setup_state.save_search(conn, {"field": "software", "seeking": ["new_grad"], "locations": [], "remote_ok": True})
     answers = profile_store.get_answers(conn)
     assert answers["country"] == "United States" and answers["willing_to_relocate"] == "Yes"
 
