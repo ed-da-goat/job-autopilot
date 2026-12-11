@@ -758,7 +758,14 @@ _KEY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("bonus_expectation", _BONUS_EXPECTATION_RE),
     # Not "deferred compensation": that is a different ask the candidate answers by hand.
     # "base pay expectation", "expected pay", "expected hourly rate" (Lever, Pivotal Software).
-    ("salary_expectation", re.compile(r"salary|(?<!deferred )compensation|pay expectation|expected (?:pay|hourly rate)\b")),
+    # A statement about the role's pay ("Our expected pay is $90,000 to $110,000", "The salary
+    # is ...") is not a question about the candidate's expectation: it classifies as nothing.
+    ("salary_expectation", re.compile(
+        r"^(?!our\b|the pay\b|the salary\b|this role\b|compensation for this\b)"
+        r"(?!.*\$\s*\d)(?!.*\d\s*(?:-|\u2013|\u2014|to)\s*\$?\d)"
+        r"(?=.*(?:salary|(?<!deferred )compensation|pay expectation|expected (?:pay|hourly rate)\b))",
+        re.S,
+    )),
     ("start_date", re.compile(r"start.?date")),
     ("start_date", _START_DATE_ASKED_RE),
     ("school", re.compile(r"school|university")),
@@ -766,7 +773,7 @@ _KEY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("veteran_status", re.compile(r"veteran")),
     ("disability_status", re.compile(r"disabilit")),
     ("gender", re.compile(r"gender")),
-    ("race_ethnicity", re.compile(r"race|ethnic|hispanic|latinx|latino|latina")),
+    ("race_ethnicity", re.compile(r"\brace\b|\braces\b|\bracial\b|ethnic|hispanic|latinx|latino|latina")),
     # (?!c): "How do you pronounce your name?" is not a pronouns question.
     ("pronouns", re.compile(r"pronoun(?!c)")),
     ("current_company", re.compile(r"company|employer")),

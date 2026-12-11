@@ -60,7 +60,17 @@ _DECLINE_RE = re.compile(
 # Labels that are about something else than the one fact a stored answer states.
 _OTHER_QUESTION_RE = re.compile(
     r"transgender|\btrans\b|sexual|orientation|lgbt|pronoun|spouse|dependent|accommodat"
-    r"|family|partner"
+    r"|family|partner|parent|household|relative|child|widow|surviving|interviewer|mentor"
+    r"|prefer|assigned at birth|legal (?:gender|sex)|mother|father|sibling|guardian|friend"
+    r"|manager|colleague|team member"
+)
+# Only a question about the applicant is answered from a stored choice: it addresses them
+# ("you", "your", "I am") or is a bare standard heading ("Gender", "Race/Ethnicity", ...).
+_ABOUT_APPLICANT_RE = re.compile(r"\b(?:you|your|you're|yours|i|i'm|me|my)\b")
+_HEADING_WORDS = frozenset(
+    "gender identity sex race ethnicity hispanic latino latina latinx veteran status protected "
+    "disability self identification voluntary optional required of and or the please select one "
+    "eeo equal employment opportunity information survey demographic".split()
 )
 _HISPANIC_LABEL_RE = re.compile(
     r"^(?:are you |do you (?:identify as |consider yourself )?|is your ethnicity )?"
@@ -101,8 +111,18 @@ _PROTECTED_RE = re.compile(
     r"^(?:yes,?\s+)?(?:i\s+(?:am|identify\s+as)\s+(?:a\s+|an\s+|one\s+or\s+more\s+of\s+the\s+"
     r"classifications\s+of\s+)?)?protected\s+veterans?$"
 )
-_DISABILITY_NO_RE = re.compile(r"^(?:no\b|i\s+(?:do\s+not|don't)\s+have)")
-_DISABILITY_YES_RE = re.compile(r"^(?:yes\b|i\s+(?:do\s+)?have\s+a\b)")
+# Whole-option wordings (words only, case and punctuation ignored) of the standard
+# disability answers (CC-305 and its common variants). Anything else, such as "...and will
+# require an accommodation", "...but have a record of one" or "No answer regarding
+# disability", is not the fact the student stored and is left for them.
+_DISABILITY_YES_RE = re.compile(
+    r"(?:yes )?i (?:do )?have a disability"
+    r"(?: or (?:previously |have )?had (?:a disability|one)(?: in the past)?)?"
+)
+_DISABILITY_NO_RE = re.compile(
+    r"(?:no )?i (?:do not|don't|dont) have a disability"
+    r"(?: and (?:have not|haven't|havent) had (?:one|a disability)(?: in the past)?)?"
+)
 _NEGATION_RE = re.compile(r"\bnot\b|n't\b|\bnever\b")
 # A question whose own wording is negated, or that says what its Yes or No means, can turn a
 # true stored answer into a false one: it is never answered from a stored choice (the lane
@@ -120,9 +140,22 @@ _NOT_PROTECTED_FULL_RE = re.compile(
 )
 
 
+def _words(text: object) -> str:
+    """Lowercase words and apostrophes only: punctuation and spacing ignored."""
+    plain = str(text or "").casefold().replace("’", "'")
+    return " ".join(re.sub(r"[^a-z' ]+", " ", plain).split())
+
+
 def _plain(text: object) -> str:
     plain = " ".join(str(text or "").casefold().replace("’", "'").split())
     return plain.replace("*", " ").replace("✱", " ").strip(" .")
+
+
+def _about_applicant(label: str) -> bool:
+    if _ABOUT_APPLICANT_RE.search(label):
+        return True
+    words = re.findall(r"[a-z]+", label)
+    return bool(words) and all(w in _HEADING_WORDS for w in words)
 
 
 def _split_race(option: str) -> tuple[str, str] | None:
@@ -183,7 +216,7 @@ def _pick_race(stored: str, hispanic: str, options: list[str]) -> str | None:
 def _pick_veteran(stored: str, options: list[str]) -> str | None:
     hits = []
     for option in options:
-        text = _plain(option)
+        text = _words(option)
         if _is_decline(option):
             continue
         negated = bool(_NOT_PROTECTED_RE.search(text))
@@ -196,21 +229,10 @@ def _pick_veteran(stored: str, options: list[str]) -> str | None:
 
 
 def _pick_disability(stored: str, options: list[str]) -> str | None:
-    hits = []
-    for option in options:
-        text = _plain(option)
-        if _is_decline(option) or "disabilit" not in text:
-            continue
-        if stored == "No" and _DISABILITY_NO_RE.match(text):
-            before = re.sub(
-                r"^(?:no\b[\s,.:;-]*)?(?:i\s+(?:do\s+not|don't)\s+have\b)?", "", text
-            ).split("disabilit")[0]
-            if not (_NEGATION_RE.search(before) or re.search(r"\bno\b", before)):
-                hits.append(option)
-        elif stored == "Yes" and _DISABILITY_YES_RE.match(text) and not _NEGATION_RE.search(
-            text.split("disabilit")[0]
-        ):
-            hits.append(option)
+    want = _DISABILITY_NO_RE if stored == "No" else _DISABILITY_YES_RE if stored == "Yes" else None
+    if want is None:
+        return None
+    hits = [o for o in options if not _is_decline(o) and want.fullmatch(_words(o))]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -256,7 +278,7 @@ def answer(field: FieldSpec, key: str, answers: dict[str, str]) -> Resolution | 
     race = _stored(answers, key)
     if _TWISTED_LABEL_RE.search(label):
         return None
-    if not label or _OTHER_QUESTION_RE.search(label) or not (hispanic if asks_hispanic else race):
+    if not label or _OTHER_QUESTION_RE.search(label) or not _about_applicant(label) or not (hispanic if asks_hispanic else race):
         return None
     flag = "1" if asks_hispanic else "0"
     value = hispanic if asks_hispanic else race
