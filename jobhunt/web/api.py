@@ -512,6 +512,12 @@ def create_api_router(get_conn: Callable) -> APIRouter:
         body = payload if isinstance(payload, dict) else {}
         return autopilot_call(lambda: autopilot_state.answer_question(conn, body.get("id"), body.get("value")))
 
+    @router.post("/autopilot/answer-for-job")
+    def api_autopilot_answer_for_job(payload: Any = Body(None), conn: sqlite3.Connection = Depends(get_conn)):
+        body = payload if isinstance(payload, dict) else {}
+        return autopilot_call(lambda: autopilot_state.answer_for_job(
+            conn, body.get("posting_id"), body.get("id"), body.get("value"), body.get("label")))
+
     @router.post("/autopilot/run")
     def api_autopilot_run(conn: sqlite3.Connection = Depends(get_conn)):
         return autopilot_call(lambda: autopilot_state.start_real(conn))

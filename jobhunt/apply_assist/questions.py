@@ -98,7 +98,8 @@ _POSTING_SPECIFIC = re.compile(
     r"|this\s+(?:position|role|internship|job|opportunity)\s+requires"
     r"|(?:location|office|site|team|city)\s+preferences?|preferred\s+(?:office|location|site|team|city)"
     r"|which\s+(?:locations?|offices?|sites?|teams?|cit(?:y|ies))"
-    r"|why\s+(?:do\s+you\s+want|are\s+you\s+interested\s+in)\s+(?:this|our|the|working))\b",
+    r"|why\s+(?:do\s+you\s+want|are\s+you\s+interested\s+in)\s+(?:this|our|the|working)"
+    r"|(?:upcoming|pending|other|competing)\s+offers?(?:\s+deadlines?)?|offer\s+deadlines?)\b",
     re.I,
 )
 _FOLLOW_UP = re.compile(r"^(if|please)\b.*\b(explain|specify|describe|elaborate|list)\b", re.I)
@@ -244,4 +245,58 @@ def questions_of(item: dict) -> list[dict]:
         q = storable_question(blocker)
         if q is not None and q["id"] not in found:
             found[q["id"]] = q
+    return list(found.values())
+
+
+# --- answers that belong to one posting ---------------------------------------------------------
+# A question about the company or the posting cannot be answered once for every form, but the
+# student can answer it for ONE posting. That answer is stored under "job:<posting id>:<label>",
+# is read only for that posting's form (solve._job_answer) and is never matched to another.
+
+JOB_PREFIX = "job:"
+_MAX_OPTIONS = 100
+
+
+def job_key(posting_id: int, label: str) -> str:
+    """job:<posting id>:<whole normalised label>. Never clipped: two labels, two keys."""
+    return f"{JOB_PREFIX}{int(posting_id)}:{norm_label(label)}"
+
+
+def job_refusal(label: str) -> str:
+    """Why a question may not be answered even for one posting ("" when it may be): consent,
+    legal and signature statements, essays, a label cut short, one too short to tell what it asks."""
+    text = clean_label(label)
+    if not norm_label(text):
+        return "answer this one on the form yourself."
+    return refusal(custom_key(text), text)
+
+
+def job_question_from_blocker(blocker: str) -> dict | None:
+    """{id, label, norm, kind} when the student may answer this gate blocker for one posting:
+    a question the classifier names nothing for, about the company or the posting, that is not a
+    consent, an essay or a signature. Else None."""
+    parsed = question_from_blocker(blocker)
+    if parsed is None:
+        return None
+    label, key = parsed
+    if key or not norm_label(label) or job_refusal(label) or not is_company_dependent(label):
+        return None
+    return {"id": custom_key(label), "label": label, "norm": norm_label(label),
+            "kind": kind_of(custom_key(label), label)}
+
+
+def job_questions_of(item: dict) -> list[dict]:
+    """The questions one needs-you item may be answered for, as job_question_from_blocker, each
+    with the form's own option texts when the run recorded them (item["options"], by norm)."""
+    recorded = item.get("options") if isinstance(item.get("options"), dict) else {}
+    found: dict[str, dict] = {}
+    for blocker in blockers_of(item):
+        q = job_question_from_blocker(blocker)
+        if q is None or q["norm"] in found:
+            continue
+        opts = recorded.get(q["norm"])
+        q["options"] = [str(o) for o in opts][:_MAX_OPTIONS] if isinstance(opts, list) else []
+        if q["options"]:
+            q["kind"] = "choice"
+        found[q["norm"]] = q
     return list(found.values())

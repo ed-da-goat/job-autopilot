@@ -1,0 +1,90 @@
+"""Answers the student gives for ONE posting (table job_answers).
+
+A question about the company or the posting ("Have you previously interviewed at X?", "What is
+your top location preference?") has no answer that fits every form. The student answers it for
+one posting; the answer is keyed by (posting id, normalised label) and the lane lays it over that
+posting's answers only (as "job:<id>:<label>", see questions.job_key). Nothing reads it for any
+other posting, and nothing here fills or submits.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import UTC, datetime
+from typing import Any
+
+from jobhunt.apply_assist import questions as qa
+
+_CHOICE_KINDS = ("select", "radio")
+
+
+def get_for_posting(conn: sqlite3.Connection, posting_id: int) -> dict[str, str]:
+    """{job:<posting id>:<label key>: value} for this posting alone."""
+    if conn is None:
+        return {}
+    rows = conn.execute(
+        "SELECT label_key, value FROM job_answers WHERE posting_id = ?", (int(posting_id),)
+    ).fetchall()
+    return {f"{qa.JOB_PREFIX}{int(posting_id)}:{r['label_key']}": r["value"] for r in rows}
+
+
+def answered_labels(conn: sqlite3.Connection, posting_id: int) -> set[str]:
+    return {
+        r["label_key"]
+        for r in conn.execute("SELECT label_key FROM job_answers WHERE posting_id = ?", (int(posting_id),))
+    }
+
+
+def set_answer(conn: sqlite3.Connection, posting_id: int, label: str, value: str) -> None:
+    now = datetime.now(UTC).isoformat()
+    conn.execute(
+        """INSERT INTO job_answers (posting_id, label_key, label, value, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(posting_id, label_key) DO UPDATE SET
+               value=excluded.value, label=excluded.label, updated_at=excluded.updated_at""",
+        (int(posting_id), qa.norm_label(label), qa.clean_label(label), value, now, now),
+    )
+    conn.commit()
+
+
+def check_value(question: dict, value: Any) -> str:
+    """The value to store, or ValueError with a plain sentence. A list question takes only the
+    form's own option text, as the form spells it; a yes/no question without a recorded list
+    takes Yes or No. Nothing that agrees to something is stored."""
+    if not isinstance(value, str):
+        raise ValueError("Type an answer first.")
+    text = " ".join(value.split())
+    if not text:
+        raise ValueError("Type an answer first.")
+    if len(text) > 300:
+        raise ValueError("That answer is too long. Keep it to a short line.")
+    options = [o for o in question.get("options") or [] if isinstance(o, str)]
+    if options:
+        match = [o for o in options if " ".join(o.split()) == text]
+        if len(match) != 1:
+            raise ValueError("Choose one of the options the form offers.")
+        text = " ".join(match[0].split())
+    elif question.get("kind") == "yesno":
+        word = text.casefold().rstrip(".")
+        if word not in ("yes", "no"):
+            raise ValueError("Answer Yes or No.")
+        text = "Yes" if word == "yes" else "No"
+    from jobhunt.apply_assist import provenance
+
+    if qa.is_consent_option(text) or provenance.picked_assents(text) or provenance.assents(text):
+        raise ValueError("Answer this one on the form yourself: it agrees to or certifies something.")
+    return text
+
+
+def options_of(digest: Any) -> dict[str, list[str]]:
+    """{normalised label: the form's option texts} for the list questions a run left unanswered."""
+    out: dict[str, list[str]] = {}
+    for res in getattr(digest, "residual", None) or []:
+        spec = getattr(res, "field", None)
+        if spec is None or getattr(spec, "kind", "") not in _CHOICE_KINDS:
+            continue
+        opts = [" ".join(str(o).split()) for o in (spec.options or []) if str(o).strip()]
+        key = qa.norm_label(getattr(spec, "label", "") or "")
+        if key and opts:
+            out[key] = opts[: qa._MAX_OPTIONS]
+    return out

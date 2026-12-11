@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from jobhunt import autoapply, eligibility, needs_you_text, paths, procutil, schedule, setup_state
-from jobhunt.apply_assist import profile_store, provenance
+from jobhunt.apply_assist import job_answers, profile_store, provenance
 from jobhunt.apply_assist import questions as qa
 from jobhunt.setup_state import SetupError, SetupInputError
 
@@ -350,6 +350,7 @@ def get_state(conn: sqlite3.Connection) -> dict:
         "recent": recent_outcomes(conn),
         "needs_you": needs_you(conn),
         "questions": questions(conn),
+        "job_questions": job_questions(conn),
     }
 
 
@@ -439,6 +440,61 @@ def answer_question(conn: sqlite3.Connection, qid: object, value: object) -> dic
         if item is not None and not _remaining(item, answers):
             settled.append(pid)
     autoapply.requeue_blocked(_root(), blocked_ids, settled=settled)
+    return get_state(conn)
+
+
+def job_questions(conn: sqlite3.Connection) -> list[dict]:
+    """The questions a parked form waits on that the student may answer for that one posting:
+    {posting_id, company, title, id, label, kind, options}. Options are the form's own."""
+    out = []
+    for item in autoapply.needs_you(conn, root=_root(), detail=True):
+        pid = item["posting_id"]
+        if item.get("status") not in ("blocked", None, "") or not isinstance(pid, int):
+            continue
+        done = job_answers.answered_labels(conn, pid)
+        for q in qa.job_questions_of(item):
+            if q["norm"] in done:
+                continue
+            out.append({"posting_id": pid, "company": item.get("company", ""), "title": item.get("title", ""),
+                        **{k: q[k] for k in ("id", "label", "kind", "options")}})
+    return out
+
+
+def answer_for_job(conn: sqlite3.Connection, posting_id: object, qid: object, value: object,
+                   label: object = None) -> dict:
+    """Store the student's answer to one question for ONE posting, then put that posting back in
+    the queue. The question must be one this posting's own parked form is waiting on; a menu
+    question takes only the form's own option texts. Nothing is filled or submitted here."""
+    if isinstance(posting_id, bool) or not isinstance(posting_id, int):
+        raise SetupError("Choose a job and a question.", 400)
+    if qid is None and isinstance(label, str):
+        qid = qa.custom_key(label)
+    rows = [q for q in job_questions(conn) if q["posting_id"] == posting_id and q["id"] == qid]
+    if not rows:
+        why = qa.job_refusal(label) if isinstance(label, str) else ""
+        raise SetupError((why[:1].upper() + why[1:]) if why else "That question is not waiting on this job.", 400)
+    row = rows[0]
+    try:
+        text = job_answers.check_value(row, value)
+    except ValueError as exc:
+        raise SetupError(str(exc), 400) from exc
+    if _refresh_run(conn).get("state") == "running":
+        raise SetupError("A run is going. Save your answer when it finishes.", 409)
+    job_answers.set_answer(conn, posting_id, row["label"], text)
+    sent = conn.execute(
+        "SELECT 1 FROM applications WHERE posting_id = ? AND submitted_at IS NOT NULL", (posting_id,)
+    ).fetchone()
+    if sent is None:
+        answers = profile_store.get_answers(conn)
+        done = job_answers.answered_labels(conn, posting_id)
+        item = next((i for i in autoapply.needs_you(conn, root=_root(), detail=True)
+                     if i["posting_id"] == posting_id), None)
+        left = [
+            b for b in _remaining(item, answers) if not (
+                (q := qa.job_question_from_blocker(b)) is not None and q["norm"] in done
+            )
+        ] if item is not None else []
+        autoapply.requeue_blocked(_root(), [posting_id], settled=[] if left else [posting_id])
     return get_state(conn)
 
 
