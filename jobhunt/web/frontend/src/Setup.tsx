@@ -11,6 +11,12 @@ export interface Profile {
   gender: string; race_ethnicity: string; hispanic_latino: string; veteran_status: string; disability_status: string;
 }
 type SelfIdKey = "gender" | "race_ethnicity" | "hispanic_latino" | "veteran_status" | "disability_status";
+// What a stored choice means on the form: "No" is the long CC-305 wording, so a student who
+// had a disability in the past does not pick it by mistake.
+const CHOICE_TEXT: Record<string, string> = {
+  "disability_status:No": "No, I do not have a disability and have not had one in the past",
+  "disability_status:Yes": "Yes, I have a disability (or previously had a disability)",
+};
 const SELF_ID: Array<[SelfIdKey, string, string[]]> = [
   ["gender", "Gender", ["Male", "Female", "Non-binary"]],
   ["race_ethnicity", "Race or ethnicity", ["American Indian or Alaska Native", "Asian", "Black or African American",
@@ -194,7 +200,7 @@ function ProfileStep({ state, onState }: { state: SetupState; onState: (s: Setup
             aria-invalid={errors[key] ? true : undefined} aria-describedby={describedBy(`profile-${key}`, undefined, errors[key])}
             onChange={(e) => set(key, e.target.value)}>
             <option value="Decline">Decline</option>
-            {choices.map((c) => <option key={c} value={c}>{c}</option>)}
+            {choices.map((c) => <option key={c} value={c}>{CHOICE_TEXT[`${key}:${c}`] ?? c}</option>)}
           </select>
         </Field>)}
       </fieldset>
