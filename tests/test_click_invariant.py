@@ -725,3 +725,63 @@ def test_citizenship_wording_in_the_choices_is_left_for_the_student(monkeypatch,
     res = Resolution(field(label, "select", options), "work_authorization", "fill", value=options[0])
     _prefs(monkeypatch)
     assert provenance.source_of(res, {**EMPTY, "work_authorization": options[0]}, RESUME) == ""
+
+
+# ------------------------------------------------------------------ legal yes/no questions
+YES_NO = ["Yes", "No"]
+NOT_PLAIN = [
+    ("Are you authorized to work in the US without sponsorship?", YES_NO),
+    ("Are you authorized to work in the US without the need for visa sponsorship?", YES_NO),
+    ("Are you free of any sponsorship requirement?", YES_NO),
+    ("Will you require sponsorship? (type No if you require sponsorship)", YES_NO),
+    ("Will you require sponsorship? Reply with the option No if you will.", YES_NO),
+    ("Are you NOT in need of sponsorship?", YES_NO),
+    ("Can you work without visa support?", YES_NO),
+    ("Will you now or in the future require sponsorship?",
+     ["No, I do require sponsorship", "Yes, I will not require sponsorship"]),
+    ("Will you now or in the future require sponsorship?", ["Yes, I will not require", "No, I do require"]),
+    ("Are you authorized to work in the US?", ["No, I am authorized", "Yes, I am not authorized"]),
+    ("Sponsorship", ["Yes, I need no sponsorship", "No, I need sponsorship"]),
+    ("Are you authorized to work in the US for any employer?", YES_NO),
+    ("Are you permanently authorized to work in the United States?", YES_NO),
+    ("Are you authorized to work in the US and will you never need sponsorship?", YES_NO),
+    ('Are you authorized to work in Canada?', YES_NO),
+    ('Are you authorized to work in the UK?', YES_NO),
+    ('Are you eligible to work in our Sunday shift?', YES_NO),
+    ('Are you eligible to work overtime?', YES_NO),
+    ('Do you know anyone who will need sponsorship?', YES_NO),
+    ('Would you need us to withdraw your sponsorship?', YES_NO),
+    ('Will you require sponsorship to attend our conference?', YES_NO),
+    ('Do you require sponsorship for a TN visa?', YES_NO),
+]
+
+
+@pytest.mark.parametrize("label,options", NOT_PLAIN)
+@pytest.mark.parametrize("status", [("Yes", "Yes"), ("Yes", "No"), ("No", "Yes")])
+def test_only_the_plain_legal_question_is_answered(monkeypatch, label, options, status):
+    answers = {"work_authorization": status[0], "sponsorship": status[1]}
+    for kind in ("select", "radio"):
+        assert _derived(monkeypatch, field(label, kind, options), answers) == []
+
+
+PLAIN = [
+    ("Are you legally authorized to work in the United States?", "Yes"),
+    ("Are you currently eligible to work in the U.S.?", "Yes"),
+    ("Will you now or in the future require sponsorship?", "No"),
+    ("Do you now, or will you in the future, require sponsorship for employment visa status (e.g. H-1B)?", "No"),
+    ("Will you require visa sponsorship to work in the United States?", "No"),
+    ("Will you now or in the future require sponsorship for employment visa status (e.g., H-1B visa status)?", "No"),
+    ("Are you authorized to work in the US? *", "Yes"),
+]
+
+
+@pytest.mark.parametrize("label,want", PLAIN)
+def test_the_everyday_legal_questions_still_go_out(monkeypatch, label, want):
+    answers = {"work_authorization": "Yes", "sponsorship": "No"}
+    for kind in ("select", "radio"):
+        assert _derived(monkeypatch, field(label, kind, ["Yes", "No"]), answers) == [want]
+
+
+@pytest.mark.parametrize("label", ["Are you unable to relocate?", "Are you not willing to relocate?"])
+def test_a_negated_question_is_left_for_the_student(monkeypatch, label):
+    assert _derived(monkeypatch, field(label, "radio", YES_NO), {"willing_to_relocate": "Yes"}) == []

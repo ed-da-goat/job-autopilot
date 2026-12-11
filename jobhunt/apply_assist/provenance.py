@@ -454,11 +454,69 @@ _ATTESTATION_RE = re.compile(
 # A question that says what its own Yes or No means ("Select No if you require sponsorship")
 # can turn a true stored answer into a false one.
 _INSTRUCTED_RE = re.compile(
-    r"\b(?:select|answer|choose|mark|check|enter|respond|pick|say|indicate|put|click)\s+"
+    r"\b(?:select|answer|choose|mark|check|enter|respond|pick|say|indicate|put|click|type|write|"
+    r"tick|reply|input|fill\s+in)\s+(?:(?:with|the|a|an|option|only)\s+){0,3}"
     r"[\"'\u201c\u2018]?(?:yes|no)\b|\b(?:yes|no)[\"'\u201d\u2019]?\s*(?:=|means\b)",
     re.I,
 )
+# Sponsorship and the right to work are the two answers a wrong Yes or No hurts most, and a
+# list of tricky wordings never ends ("in Canada?", "without sponsorship?", "do you know
+# anyone who..."). So auto-send answers them only when the WHOLE question is one of the
+# standard wordings below and every choice is a bare Yes or No. Anything else waits for the
+# student.
+_US = r"(?: in (?:the )?(?:u\.? ?s\.?(?: ?a\.?)?|united states(?: of america)?))"
+_WHEN = (
+    r"(?:,? (?:now|currently|presently)(?:,? (?:or|and|and/or)(?: will you)?"
+    r"(?: at (?:any|some) (?:time|point))? in (?:the )?future)?,?"
+    r"|,? (?:at (?:any|some) (?:time|point) )?in the future,?)"
+)
+_VISA_EXAMPLES = (
+    r"(?: \((?:e\.? ?g\.?,?|i\.e\.,?|such as|for example,?)"
+    r"(?:[ ,/]|\b(?:an?|h-?1b|tn|o-?1|e-?3|f-?1|opt|stem|visa|status|transfer|or|etc\.?))+\))"
+)
+_LEGAL_ASKS = {
+    "sponsorship": re.compile(
+        rf"(?:will|do|would) you{_WHEN}? (?:require|need)"
+        rf"(?: (?:visa|employment|immigration|employer|work))?(?: visa)? sponsorship{_WHEN}?"
+        r"(?: for (?:an? )?(?:employment|work) (?:visa|authori[sz]ation)(?: status)?)?"
+        rf"{_VISA_EXAMPLES}?"
+        rf"(?: (?:in order )?to (?:(?:legally|lawfully) )?(?:work|continue working)(?: (?:legally|lawfully))?)?"
+        rf"{_US}?{_WHEN}?{_VISA_EXAMPLES}? ?\??",
+        re.I,
+    ),
+    "work_authorization": re.compile(
+        r"(?:are you(?: (?:currently|presently))?(?: (?:legally|lawfully))?(?: (?:currently|presently))?"
+        r" (?:authori[sz]ed|eligible|permitted) to(?: (?:legally|lawfully))? work(?: (?:legally|lawfully))?"
+        r"|are you(?: currently)? (?:legally|lawfully) able to work"
+        r"|do you(?: currently)? have (?:the )?(?:legal )?(?:right|authori[sz]ation) to work)"
+        rf"{_US}? ?\??",
+        re.I,
+    ),
+}
+_BARE_CHOICE_RE = re.compile(
+    r"\W*(?:yes|no)?\W*|\W*(?:please\s+)?(?:select|choose)(?:\s+(?:one|an?\s+option|an?\s+answer))?\W*",
+    re.I,
+)
+# For any other stored yes or no ("are you unable to relocate?", "are you under 18?").
+_NEGATED_RE = re.compile(
+    r"\b(?:not|without|never|unable|unwilling|cannot|neither|nor)\b|n['\u2019]t\b|"
+    r"\b(?:under|younger\s+than|below)\s+(?:the\s+age\s+of\s+)?(?:18|eighteen)\b",
+    re.I,
+)
 _MAJOR_GPA_RE = re.compile(r"\bmajor\b.*\bgpa\b|\bgpa\b.*\bmajor\b", re.I | re.S)
+
+
+def _plain_legal_question(res: Resolution, key: str) -> bool:
+    """Whether a sponsorship or right-to-work field asks a standard question, with bare
+    Yes and No choices. A checkbox in a group carries its own choice after the separator."""
+    title, ticked, choice = res.field.label.partition(CHECKBOX_TITLE_SEP)
+    if res.action == "check" and not (ticked and _BARE_CHOICE_RE.fullmatch(choice)):
+        return False
+    question = " ".join(title.split())
+    question = re.sub(r"(?: ?(?:\*|✱|\(required\)))+$", "", question, flags=re.I)
+    if not _LEGAL_ASKS[key].fullmatch(question):
+        return False
+    return all(_BARE_CHOICE_RE.fullmatch(text) for text in (res.field.placeholder, *res.field.options))
 
 
 def _needs_the_student(res: Resolution, key: str) -> bool:
@@ -471,6 +529,12 @@ def _needs_the_student(res: Resolution, key: str) -> bool:
         return True
     if _ATTESTATION_RE.search(" ".join([text, *res.field.options])):
         return True
+    if key in _LEGAL_ASKS:
+        if not _plain_legal_question(res, key):
+            return True
+    elif key not in DEMOGRAPHIC_KEYS and key not in CONSENT_KEYS:
+        if re.match(r"\W*(?:yes|no)\b", str(res.value or ""), re.I) and _NEGATED_RE.search(text):
+            return True
     return "gpa" in f"{key} {text}".lower() and bool(_MAJOR_GPA_RE.search(text))
 
 
