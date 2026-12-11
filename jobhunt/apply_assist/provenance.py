@@ -29,7 +29,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from jobhunt.apply_assist import citizenship, questions, solve
+from jobhunt.apply_assist import citizenship, questions, self_id, solve
 from jobhunt.apply_assist.keys import CHECKBOX_TITLE_SEP, names_company_site, years_at_least
 from jobhunt.apply_assist.schema import Resolution
 
@@ -461,6 +461,8 @@ def _recomputed(res: Resolution, key: str, answers: dict[str, str], standing: An
         wanted.append(citizenship.answer(field, answers))
     if key == "seeking_term":
         wanted.append(solve._seeking_term_answer(field, text))
+    if key in DEMOGRAPHIC_KEYS:
+        wanted.append(self_id.answer(field, key, answers))
     if key == "start_date" and standing.earliest_start and solve._INTERNSHIP_START_RE.search(text):
         latest = standing.latest_end.isoformat() if standing.latest_end else ""
         wanted.append(
@@ -499,9 +501,11 @@ def source_of(res: Resolution, answers: dict[str, str], resume_path: str | None)
     if key.startswith(questions.JOB_PREFIX):
         return job_source(res, key, value, answers)
     if key in DEMOGRAPHIC_KEYS:
-        if res.option_rule:
-            return "eeo_decline" if res.option_rule == "decline" else ""
-        return "eeo_decline" if _is_decline(value) else ""
+        if res.option_rule == "decline" or (not res.option_rule and _is_decline(value)):
+            return "eeo_decline"
+        # A real answer stands only when the rule, run again on the student's own stored
+        # choice, gives this very option (or this very menu rule and arguments).
+        return "derived" if _recomputed(res, key, student, standing) else ""
     if key in CONSENT_KEYS:
         stored = _text(student, key)
         same = stored and _norm(value) == _norm(stored)

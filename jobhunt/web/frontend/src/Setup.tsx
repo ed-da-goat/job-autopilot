@@ -8,7 +8,17 @@ export interface Profile {
   school: string; degree: string; major: string;
   grad_month: number | null; grad_year: number | null; gpa: string; linkedin: string;
   work_authorization: WorkAuth | ""; citizenship: Citizenship | ""; earliest_start: string;
+  gender: string; race_ethnicity: string; hispanic_latino: string; veteran_status: string; disability_status: string;
 }
+type SelfIdKey = "gender" | "race_ethnicity" | "hispanic_latino" | "veteran_status" | "disability_status";
+const SELF_ID: Array<[SelfIdKey, string, string[]]> = [
+  ["gender", "Gender", ["Male", "Female", "Non-binary"]],
+  ["race_ethnicity", "Race or ethnicity", ["American Indian or Alaska Native", "Asian", "Black or African American",
+    "Hispanic or Latino", "Native Hawaiian or Other Pacific Islander", "White", "Two or more races"]],
+  ["hispanic_latino", "Are you Hispanic or Latino?", ["Yes", "No"]],
+  ["veteran_status", "Veteran status", ["Not a protected veteran", "Protected veteran"]],
+  ["disability_status", "Disability status", ["No", "Yes"]],
+];
 export type Term = "summer" | "fall" | "spring" | "winter";
 const TERMS: Array<[Term, string]> = [["summer", "Summer"], ["fall", "Fall"], ["spring", "Spring"], ["winter", "Winter"]];
 export interface Search {
@@ -176,6 +186,18 @@ function ProfileStep({ state, onState }: { state: SetupState; onState: (s: Setup
         </label>)}
         {errors.citizenship && <small className="field-error" id="profile-citizenship-error">{errors.citizenship}</small>}
       </fieldset>}
+      <fieldset className="setup-radios">
+        <legend>Voluntary self-identification (optional)</legend>
+        <small>Optional. Forms will say 'decline to answer' unless you choose otherwise.</small>
+        {SELF_ID.map(([key, label, choices]) => <Field key={key} id={`profile-${key}`} label={label} error={errors[key]}>
+          <select id={`profile-${key}`} value={form[key] || "Decline"}
+            aria-invalid={errors[key] ? true : undefined} aria-describedby={describedBy(`profile-${key}`, undefined, errors[key])}
+            onChange={(e) => set(key, e.target.value)}>
+            <option value="Decline">Decline</option>
+            {choices.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+        </Field>)}
+      </fieldset>
       <SaveRow busy={busy} label="Save about you" error={message} saved={saved}/>
     </form>
   </StepCard>;

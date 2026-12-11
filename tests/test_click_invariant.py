@@ -695,3 +695,30 @@ def test_derived_seeking_term_passes_and_a_tampered_answer_is_refused(monkeypatc
     # a label naming no term is not this question
     plain = field("Are you seeking an internship?", "radio", ["Yes", "No"])
     assert _derived(monkeypatch, plain, {}, **both) == []
+
+
+def test_derived_self_identification_passes_and_a_tampered_pick_is_refused(monkeypatch):
+    gender = field("Gender", "select", ["Male", "Female", "Non-binary", "Decline to self-identify"])
+    mine = {"gender": "Male"}
+    assert _derived(monkeypatch, gender, mine) == ["Male"]
+    assert _forged(monkeypatch, gender, "gender", "Male", mine) == "derived"
+    assert _forged(monkeypatch, gender, "gender", "Female", mine) == ""  # not what they stored
+    assert _forged(monkeypatch, gender, "gender", "Male", {}) == ""  # nothing stored
+    assert _forged(monkeypatch, gender, "gender", "Male", {"gender": "Decline"}) == ""
+    assert _forged(monkeypatch, gender, "gender", "Decline to self-identify", {}) == "eeo_decline"
+    bundled = field(
+        "Race/Ethnicity", "select",
+        ["White (Not Hispanic or Latino)", "Asian (Not Hispanic or Latino)", "Decline to self-identify"],
+    )
+    said = {"race_ethnicity": "Asian", "hispanic_latino": "No"}
+    assert _derived(monkeypatch, bundled, said) == ["Asian (Not Hispanic or Latino)"]
+    option = "Asian (Not Hispanic or Latino)"
+    assert _forged(monkeypatch, bundled, "race_ethnicity", option, said) == "derived"
+    assert _forged(monkeypatch, bundled, "race_ethnicity", option, {"race_ethnicity": "Asian"}) == ""
+    assert _forged(monkeypatch, bundled, "race_ethnicity", option, {**said, "hispanic_latino": "Yes"}) == ""
+    assert _forged(monkeypatch, bundled, "race_ethnicity", "White (Not Hispanic or Latino)", said) == ""
+    box_ = field("Gender", "text")  # a react-select: the rule is applied to the open menu
+    args = ["gender", "Male", "", "0"]
+    assert _forged(monkeypatch, box_, "gender", "Male", mine, "self_id", args) == "derived"
+    assert _forged(monkeypatch, box_, "gender", "Male", mine, "self_id", ["gender", "Female", "", "0"]) == ""
+    assert _forged(monkeypatch, box_, "gender", "Male", {}, "self_id", args) == ""

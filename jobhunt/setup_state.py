@@ -27,6 +27,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 from jobhunt import fields, paths, procutil
+from jobhunt.apply_assist import self_id
 from jobhunt import terms as terms_filter
 from jobhunt.gradwindow import degree_level_of
 
@@ -45,6 +46,9 @@ PERSONA_MARKER = "Alex Rivera"
 AUTH_CHOICES = ("citizen_or_pr", "authorized_now_sponsor_later", "needs_sponsorship")
 CITIZENSHIP_CHOICES = ("us_citizen", "permanent_resident", "other")
 SEEKING_CHOICES = ("internship", "new_grad")
+# Optional voluntary self-identification (Setup, "Decline" by default and then not stored).
+SELF_ID_KEYS = ("gender", "race_ethnicity", "hispanic_latino", "veteran_status", "disability_status")
+SELF_ID_DECLINE = "Decline"
 # Seniority words the lane always drops. "manager" is deliberately not here: it dropped
 # product-manager titles for the product preset (the preset's own list adds what it needs).
 BASE_EXCLUDE_TERMS = ("senior", "sr", "staff", "principal", "lead", "contract", "part-time")
@@ -55,7 +59,7 @@ _FILE_TO_SEMANTIC = {"earliest_start": "start_date"}
 OWNED_ANSWER_KEYS = (
     "full_name", "first_name", "last_name", "preferred_name", "email", "phone", "location", "address_city",
     "address_state", "linkedin", "school", "degree", "field_of_study", "gpa", "earliest_start",
-    "work_authorization", "sponsorship", "citizenship",
+    "work_authorization", "sponsorship", "citizenship", *SELF_ID_KEYS,
 )
 
 STATES = {
@@ -79,6 +83,7 @@ MONTHS = (
 _PROFILE_FIELDS = (
     "full_name", "preferred_name", "email", "phone", "city", "state", "school", "degree", "major", "grad_month",
     "grad_year", "gpa", "linkedin", "work_authorization", "citizenship", "earliest_start",
+    *SELF_ID_KEYS,
 )
 _REQUIRED = (
     "full_name", "email", "phone", "city", "state", "school", "degree", "major", "grad_month",
@@ -432,7 +437,16 @@ def read_profile() -> dict:
         "work_authorization": _auth_from_answers(answers),
         "citizenship": answers.get("citizenship", "") if answers.get("citizenship") in CITIZENSHIP_CHOICES else "",
         "earliest_start": answers.get("earliest_start", ""),
+        **{k: _self_id_choice(k, answers.get(k, "")) for k in SELF_ID_KEYS},
     }
+
+
+def _self_id_choice(key: str, value: str) -> str:
+    """The stored choice for a self-identification key, or "Decline" when none is stored."""
+    for choice in self_id.CHOICES[key]:
+        if value.casefold() == choice.casefold():
+            return choice
+    return SELF_ID_DECLINE
 
 
 def _read_terms(prefs: dict) -> list[str]:
@@ -713,6 +727,13 @@ def validate_profile(payload: object) -> dict:
         errors["citizenship"] = "Pick one of the citizenship choices."
     if p["work_authorization"] != "citizen_or_pr":
         p["citizenship"] = ""  # only asked of a citizen or permanent resident
+    for key in SELF_ID_KEYS:
+        # A missing or blank value is Decline (older clients never send these).
+        p[key] = p[key] or SELF_ID_DECLINE
+        if p[key] != SELF_ID_DECLINE and p[key] not in self_id.CHOICES[key]:
+            errors[key] = "Pick one of the choices, or Decline."
+    if p["race_ethnicity"] == "Hispanic or Latino" and p["hispanic_latino"] == "No":
+        errors["hispanic_latino"] = "This disagrees with the race or ethnicity you chose."
     if p["gpa"]:
         try:
             ok = 0 <= float(p["gpa"]) <= 5
@@ -794,6 +815,7 @@ def save_profile(conn: sqlite3.Connection, payload: object) -> dict:
         "work_authorization": "No" if auth == "needs_sponsorship" else "Yes",
         "sponsorship": "No" if auth == "citizen_or_pr" else "Yes",
         "citizenship": p["citizenship"],
+        **{k: "" if p[k] == SELF_ID_DECLINE else p[k] for k in SELF_ID_KEYS},
     }
     answers_path = _home() / ANSWERS_REL
     text = answers_path.read_text(encoding="utf-8")

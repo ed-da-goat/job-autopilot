@@ -26,7 +26,7 @@ from jobhunt.apply_assist.keys import (
     names_company_site,
     years_at_least,
 )
-from jobhunt.apply_assist import citizenship
+from jobhunt.apply_assist import citizenship, self_id
 from jobhunt.apply_assist import questions as custom_questions
 from jobhunt.apply_assist.mapper import fingerprint
 from jobhunt.apply_assist.schema import FieldSpec, Resolution
@@ -1042,7 +1042,9 @@ def _resolve_one(
             and key in _DEMOGRAPHIC_KEYS
             and field.kind != "checkbox"
         ):
-            return _decline_demographic(field, key)
+            # The student's own stored choice first, when the form names exactly one option
+            # for it; otherwise the decline the lane always gave.
+            return self_id.answer(field, key, answers) or _decline_demographic(field, key)
         return Resolution(field, key, "ask", reason="sensitive — answer by hand")
 
     if field.kind == "checkbox":
@@ -1817,6 +1819,7 @@ MENU_ONLY_RULES = frozenset(
         "grad_month_year",
         "not_applicable",
         "citizenship",
+        "self_id",
     }
 )
 
@@ -2012,6 +2015,12 @@ def pick_option(rule: str, args: list[str], options: list[str]) -> str | None:
         return _internship_start_option(args[0], args[1] if len(args) > 1 else "", options)
     if rule == "citizenship" and len(args) == 3:
         return citizenship.pick(args[0], args[1], args[2], options)
+    if rule == "self_id" and len(args) == 4:
+        # A stored self-identification answer; a menu that names no single option for it
+        # gets the decline option, as the unattended lane always answered these.
+        return self_id.pick(args[0], args[1], args[2], args[3], options) or pick_option(
+            "decline", [], options
+        )
     if rule == "in_progress":
         # The one option that says the degree is under way or expected, never "some
         # college" or a finished degree.
