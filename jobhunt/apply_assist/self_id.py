@@ -104,6 +104,20 @@ _PROTECTED_RE = re.compile(
 _DISABILITY_NO_RE = re.compile(r"^(?:no\b|i\s+(?:do\s+not|don't)\s+have)")
 _DISABILITY_YES_RE = re.compile(r"^(?:yes\b|i\s+(?:do\s+)?have\s+a\b)")
 _NEGATION_RE = re.compile(r"\bnot\b|n't\b|\bnever\b")
+# A question whose own wording is negated, or that says what its Yes or No means, can turn a
+# true stored answer into a false one: it is never answered from a stored choice (the lane
+# declines or leaves it to the student). Mirrors provenance._INSTRUCTED_RE for dry fills.
+_TWISTED_LABEL_RE = re.compile(
+    r"\bnot\b|n't\b|\bnever\b|\bno\b|\bnon[- ]|\bneither\b|\bnor\b|\bwithout\b"
+    r"|\bexcept\b|\bother than\b|\bunless\b"
+    r"|\b(?:select|answer|choose|mark|check|enter|respond|pick|say|indicate|put|click)\s+"
+    r"[\"'\u201c\u2018]?(?:yes|no)\b|\b(?:yes|no)[\"'\u201d\u2019]?\s*(?:=|means\b)"
+)
+# Whole-option form of "not a protected veteran" (a second negation or any extra clause is
+# not this fact).
+_NOT_PROTECTED_FULL_RE = re.compile(
+    r"^(?:i\s+(?:am|identify\s+as)\s+)?(?:a\s+)?not\s+(?:a\s+)?protected\s+veterans?$"
+)
 
 
 def _plain(text: object) -> str:
@@ -174,7 +188,8 @@ def _pick_veteran(stored: str, options: list[str]) -> str | None:
             continue
         negated = bool(_NOT_PROTECTED_RE.search(text))
         if stored == "Not a protected veteran" and negated:
-            hits.append(option)
+            if _NOT_PROTECTED_FULL_RE.match(text):
+                hits.append(option)
         elif stored == "Protected veteran" and not negated and _PROTECTED_RE.match(text):
             hits.append(option)
     return hits[0] if len(hits) == 1 else None
@@ -187,7 +202,11 @@ def _pick_disability(stored: str, options: list[str]) -> str | None:
         if _is_decline(option) or "disabilit" not in text:
             continue
         if stored == "No" and _DISABILITY_NO_RE.match(text):
-            hits.append(option)
+            before = re.sub(
+                r"^(?:no\b[\s,.:;-]*)?(?:i\s+(?:do\s+not|don't)\s+have\b)?", "", text
+            ).split("disabilit")[0]
+            if not (_NEGATION_RE.search(before) or re.search(r"\bno\b", before)):
+                hits.append(option)
         elif stored == "Yes" and _DISABILITY_YES_RE.match(text) and not _NEGATION_RE.search(
             text.split("disabilit")[0]
         ):
@@ -235,6 +254,8 @@ def answer(field: FieldSpec, key: str, answers: dict[str, str]) -> Resolution | 
     asks_hispanic = key == "race_ethnicity" and bool(_HISPANIC_LABEL_RE.match(_plain(field.label)))
     hispanic = _stored(answers, "hispanic_latino")
     race = _stored(answers, key)
+    if _TWISTED_LABEL_RE.search(label):
+        return None
     if not label or _OTHER_QUESTION_RE.search(label) or not (hispanic if asks_hispanic else race):
         return None
     flag = "1" if asks_hispanic else "0"

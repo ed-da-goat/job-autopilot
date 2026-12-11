@@ -805,8 +805,9 @@ def test_derived_citizenship_us_person_category_list_and_a_tampered_pick_are_ref
     options = ["US citizen", "Lawful permanent resident (ie green card holder)",
                "Other work authorization or visa status", "Not a US person"]
     menu = field(ask, "select", options)
-    assert _derived(monkeypatch, menu, _EDU) == ["US citizen"]
-    assert _forged(monkeypatch, menu, "citizenship", "US citizen", _EDU) == "derived"
+    # v0.1.4: auto-send never answers citizenship or ITAR, whatever the option list
+    assert _derived(monkeypatch, menu, _EDU) == []
+    assert _forged(monkeypatch, menu, "citizenship", "US citizen", _EDU) == ""
     assert _forged(monkeypatch, menu, "citizenship", "Lawful permanent resident (ie green card holder)", _EDU) == ""
     assert _forged(monkeypatch, menu, "citizenship", "Not a US person", _EDU) == ""
     assert _forged(monkeypatch, menu, "citizenship", "US citizen", {}) == ""
