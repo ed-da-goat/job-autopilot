@@ -45,7 +45,7 @@ def home_of(http):
 
 def test_get_state_shape(http):
     body = http.get("/api/autopilot").json()
-    assert set(body) == {"armed", "armed_at", "submit", "dry_runs", "caps", "today", "run", "schedule", "recent", "needs_you", "questions"}
+    assert set(body) == {"armed", "armed_at", "submit", "dry_runs", "caps", "today", "run", "schedule", "recent", "needs_you", "questions", "job_questions"}
     assert body["armed"] is False
     assert body["dry_runs"] == {"done": 0, "needed": 10}
     assert body["caps"] == {"daily": 25, "per_company_30d": 3, "max_daily": 100}
