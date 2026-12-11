@@ -641,3 +641,13 @@ def test_derived_citizenship_passes_and_a_flipped_answer_is_refused(monkeypatch)
     assert _forged(monkeypatch, person, "citizenship", "No", _EDU) == ""
     assert _forged(monkeypatch, export, "citizenship", "Yes", _EDU) == ""
     assert _forged(monkeypatch, person, "citizenship", "Yes", {}) == ""  # nothing stored
+
+
+def test_derived_how_heard_synonym_passes_and_google_is_refused(monkeypatch):
+    menu = field("How did you hear about us?", "select", ["Career Page", "Google", "LinkedIn"])
+    said = {"how_heard": "Company website"}
+    args = ["Company website", "Coinbase"]
+    assert _derived(monkeypatch, menu, said) == ["Career Page"]
+    assert _forged(monkeypatch, menu, "how_heard", "Career Page", said, "how_heard_synonym", args) == "derived"
+    assert _forged(monkeypatch, menu, "how_heard", "Google", said, "how_heard_synonym", args) == ""
+    assert _forged(monkeypatch, menu, "how_heard", "Career Page", {"how_heard": "LinkedIn"}, "how_heard_synonym", args) == ""
