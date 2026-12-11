@@ -74,12 +74,20 @@ class LaneAnswers(dict):
     behind a value in click mode."""
 
     student: dict[str, str]
+    posting_id: int | None = None  # set when job answers are laid over; see job_source
 
 
-def lane_answers(stored: dict[str, str], posting: dict[str, str]) -> LaneAnswers:
-    merged = LaneAnswers({**stored, **posting})
+def lane_answers(
+    stored: dict[str, str], posting: dict[str, str],
+    job: dict[str, str] | None = None, posting_id: int | None = None,
+) -> LaneAnswers:
+    """`job` are the student's answers for this one posting (job_answers.get_for_posting),
+    keyed "job:<posting id>:<label>"; they stand behind a value for that posting only."""
+    job = job or {}
+    merged = LaneAnswers({**stored, **posting, **job})
     own = {k: posting[k] for k in _OWN_FILE_KEYS if posting.get(k)}
-    merged.student = {**own, **stored}
+    merged.student = {**own, **stored, **job}
+    merged.posting_id = posting_id if job else None
     return merged
 
 
@@ -121,6 +129,30 @@ def _standing_texts(key: str, standing: Any) -> list[str]:
         return [t for t in (standing.school, standing.education_text) if t]
     value = standing.rule_answers().get(key)
     return [value] if value else []
+
+
+def assents(text: str) -> bool:
+    """Whether a value says it agrees to, consents to or certifies something."""
+    return bool(_ASSENT_OPTION_RE.search(solve._plain(text)))
+
+
+def job_source(res: Resolution, key: str, value: str, answers: dict[str, str]) -> str:
+    """"stored" only for a value the student gave for THIS posting's form: the key is
+    job:<this posting's id>:<this field's own label>, the student stored exactly that value
+    under it, and nothing in the label or the value agrees to or certifies anything. Any other
+    posting, label or value is refused."""
+    pid = getattr(answers, "posting_id", None)
+    label = res.field.label or ""
+    if pid is None or res.option_rule or key != questions.job_key(pid, label):
+        return ""
+    stored = _text(getattr(answers, "student", {}), key)
+    if not stored or _norm(value) != _norm(stored) or assents(value):
+        return ""
+    if questions.job_refusal(label) or _CONSENT_LABEL_RE.search(solve._plain(label)):
+        return ""
+    if res.field.options and value not in res.field.options:
+        return ""
+    return "stored"
 
 
 def picked_assents(option: str) -> bool:
@@ -556,6 +588,8 @@ def source_of(res: Resolution, answers: dict[str, str], resume_path: str | None)
     value = str(res.value or "").strip()
     if not value:
         return ""
+    if key.startswith(questions.JOB_PREFIX):
+        return job_source(res, key, value, answers)
     if key in DEMOGRAPHIC_KEYS:
         if res.option_rule:
             return "eeo_decline" if res.option_rule == "decline" else ""

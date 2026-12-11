@@ -1076,7 +1076,9 @@ def _resolve_one(
 
     if key is None:
         if autoapply and not overridden:
-            resolution = citizenship.answer(field, answers)
+            resolution = _job_answer(field, answers)
+            if resolution is None:
+                resolution = citizenship.answer(field, answers)
             if resolution is None:
                 resolution = _autoapply_question(field, answers)
             if resolution is None:
@@ -1279,6 +1281,25 @@ def _option_words(text: str) -> str:
     if len(words) > 1 and words[0] == "yes":
         words = words[1:]
     return " ".join(words)
+
+
+def _job_answer(field: FieldSpec, answers: dict[str, str]) -> Resolution | None:
+    """The student's answer to this question for THIS posting (job_answers), when the lane laid
+    one over `answers` for this posting_id and the label matches exactly. A short answer only."""
+    pid = getattr(answers, "posting_id", None)
+    if pid is None or field.kind not in ("text", "number", "select", "radio"):
+        return None
+    label = field.label or ""
+    key = custom_questions.job_key(pid, label)
+    stored = str(answers.get(key) or "").strip()
+    if not stored or custom_questions.job_refusal(label):
+        return None
+    if field.kind in _CHOICE_KINDS:
+        found = [o for o in field.options if o.strip().casefold() == stored.casefold()]
+        if len(found) != 1 or custom_questions.is_consent_option(found[0]):
+            return None
+        return Resolution(field, key, "fill", value=found[0])
+    return Resolution(field, key, "fill", value=stored)
 
 
 def _custom_answer(field: FieldSpec, answers: dict[str, str]) -> Resolution | None:
