@@ -1578,3 +1578,71 @@ def test_a_submit_shaped_path_under_a_lever_host_still_reads_as_a_submit():
     reason = submit_guard.block_reason("POST", url)
     assert reason is not None and "bot challenge" not in reason
     assert not submit_guard.is_unknown_abort(reason)
+
+
+# --- LinkedIn badge form.submit() exemption (2026-12-11) -----------------------------
+
+_LI_APPLY = """<html><body>
+<form id="application-form" action="/post-target" method="post">
+  <input type="file" name="resume"><input name="first_name"><input type="email" name="email">
+  <button type="button">Go</button>
+</form>
+<form id="%(fid)s" action="%(action)s" method="post" style="display:none">%(inner)s</form>
+<script>document.getElementById("%(fid)s").submit();</script>
+</body></html>"""
+
+
+def _li_page(fid="li", action="https://www.linkedin.com/in-track", inner=""):
+    return _LI_APPLY % {"fid": fid, "action": action, "inner": inner}
+
+
+def _open(page, body):
+    site = Site(page, {f"{ELSEWHERE}/apply": body})
+    submit_guard.install(page)
+    page.goto(f"{ELSEWHERE}/apply")
+    return site
+
+
+def test_linkedin_form_submit_on_load_is_not_a_stop(page):
+    site = _open(page, _li_page())
+    assert submit_guard.blockers(page) == []
+    assert len(submit_guard.ignored(page)) == 1
+    assert site.posts() == [] and "linkedin" not in page.url
+    assert page.evaluate("document.getElementById('application-form').elements.length") == 4
+
+
+def test_linkedin_ignore_is_logged_once_per_page(page):
+    _open(page, _li_page())
+    page.evaluate("document.getElementById('li').submit()")
+    assert submit_guard.blockers(page) == []
+    assert len(submit_guard.ignored(page)) == 1
+
+
+def test_application_form_submit_still_stops(page):
+    _open(page, _li_page(action="/x"))
+    page.evaluate("document.getElementById('application-form').submit()")
+    found = submit_guard.blockers(page)
+    assert len(found) >= 1 and all("form.submit()" in f for f in found)
+
+
+def test_non_linkedin_hidden_form_submit_still_stops(page):
+    _open(page, _li_page(fid="other", action="https://tracker.example.test/t"))
+    found = submit_guard.blockers(page)
+    assert len(found) == 1 and "form#other" in found[0]
+    assert submit_guard.ignored(page) == []
+
+
+def test_linkedin_action_form_with_an_email_input_still_stops(page):
+    _open(page, _li_page(inner='<input type="email" name="e">'))
+    found = submit_guard.blockers(page)
+    assert len(found) == 1 and "form#li" in found[0]
+
+
+def test_form_wrapping_the_application_inputs_still_stops(page):
+    body = (
+        '<html><body><form id="w" action="https://www.linkedin.com/x">'
+        '<input type="file" name="resume"></form>'
+        '<script>document.getElementById("w").submit();</script></body></html>'
+    )
+    _open(page, body)
+    assert len(submit_guard.blockers(page)) == 1
