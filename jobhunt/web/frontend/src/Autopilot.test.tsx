@@ -126,6 +126,28 @@ describe("Autopilot", () => {
     expect(JSON.parse((call[1] as RequestInit).body as string)).toEqual({ id: "onsite_ok", value: "Yes" });
   });
 
+  it("answers a job-specific question for that job only, from the form's own options", async () => {
+    const label = "What is your top location preference?";
+    const withJq: AutopilotState = { ...base, job_questions: [
+      { posting_id: 3, company: "Initech", title: "Intern", id: "custom:what is your top location preference", label, kind: "choice", options: ["Costa Mesa, CA", "Fort Collins, CO"] },
+      { posting_id: 99, company: "Other", title: "Other", id: "custom:x", label: "Elsewhere question", kind: "text", options: [] }] };
+    const fetchMock = vi.fn((url: string, _init?: RequestInit) => Promise.resolve(
+      url === "/api/autopilot/answer-for-job" ? json(200, { ...withJq, job_questions: [] }) : json(200, withJq)));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Autopilot/>);
+    const menu = await screen.findByLabelText(label);
+    expect(screen.queryByText("Elsewhere question")).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Fort Collins, CO" })).toBeInTheDocument();
+    const save = screen.getByRole("button", { name: "Answer for this job" });
+    expect(save).toBeDisabled();
+    fireEvent.change(menu, { target: { value: "Fort Collins, CO" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.queryByLabelText(label)).not.toBeInTheDocument());
+    const call = fetchMock.mock.calls.find((c) => c[0] === "/api/autopilot/answer-for-job")!;
+    expect(JSON.parse((call[1] as RequestInit).body as string)).toEqual(
+      { posting_id: 3, id: "custom:what is your top location preference", value: "Fort Collins, CO" });
+  });
+
   it("shows a refusal from the server beside the question", async () => {
     const withQ: AutopilotState = { ...base, questions: [
       { id: "custom:do you hold a clearance", label: "Do you hold a clearance?", key: "", kind: "yesno", blocks: 1, companies: ["Acme"] }] };
