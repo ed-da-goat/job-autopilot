@@ -452,6 +452,9 @@ def _recomputed(res: Resolution, key: str, answers: dict[str, str], standing: An
         degree_gpa = solve._gpa_from_degree(_text(answers, "degree"))
         if degree_gpa is not None and not _text(answers, "gpa"):
             wanted.append(solve._derived_gpa_answer(field, key, degree_gpa, answers))
+    if key == "how_heard":
+        company = res.option_args[1] if len(res.option_args) > 1 else None
+        wanted.append(solve.how_heard_synonym_answer(field, key, answers, company))
     if key == "degree":
         wanted.append(solve._degree_answer(field, key, answers, None, None))
     if key == "citizenship":

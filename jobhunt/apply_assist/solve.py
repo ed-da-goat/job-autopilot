@@ -2062,10 +2062,18 @@ def pick_option(rule: str, args: list[str], options: list[str]) -> str | None:
         site = pick_option("company_site", args[:1], options)
         if site is not None:
             return site
+        synonym = _how_heard_synonym_option(options, company_name)
+        if synonym is not None:
+            return synonym
         if any(names_company_site(o, company_name) or _names_any_site(o, company_name) for o in options):
             return None
         others = [o for o in options if _OTHER_OPTION_RE.fullmatch(_plain(o))]
         return others[0] if len(others) == 1 else None
+    if rule == "how_heard_synonym":
+        # args = [stored text, company]: the one option that means the company's own site.
+        if not args or not names_company_site(args[0]):
+            return None
+        return _how_heard_synonym_option(options, args[1] if len(args) > 1 else None)
     if rule == "company_site":
         # The one option naming the company's own site in a generic wording ("Company
         # website", "Careers page"); with two, the one equal to the stored text. A
@@ -2133,7 +2141,52 @@ def _how_heard_answer(
         sites = [o for o in sites if o.strip().casefold() == stored] or sites
     if len(sites) == 1:
         return Resolution(field, key, "fill", value=sites[0])
-    return Resolution(field, key, "ask", reason=_NO_OPTION)
+    return how_heard_synonym_answer(field, key, answers, company) or Resolution(
+        field, key, "ask", reason=_NO_OPTION
+    )
+
+
+# Words that, before "website" or "careers page", still mean the company's own site.
+_SITE_OWNER_WORDS = ("company", "our", "corporate", "official", "employer", "the")
+_SITE_NOUN = r"(?:web\s*site|careers?\s+(?:page|site|web\s*site|portal))"
+
+
+def _how_heard_synonym_option(options: list[str], company: str | None) -> str | None:
+    """The ONE option that means the company's own site or careers page: "Company Website",
+    "Career Page", "Careers Page", "Company career site", "Website", "Our website", and
+    "<Company> Careers Page" when `company` is known (its first word or whole name). Never
+    Google, a job board, social media, a referral, an event or "Other". None when no option,
+    or two, does."""
+    owner = "|".join(re.escape(w) for w in _SITE_OWNER_WORDS)
+    pattern = re.compile(rf"(?:(?:{owner})\s+)?{_SITE_NOUN}")
+    named = None
+    name = _alnum(company or "")
+    if name:
+        # A company-named "website" ("DV Website") stays a needs-you case: only its careers page.
+        who = "|".join(re.escape(w) for w in {name, name.split()[0]})
+        named = re.compile(rf"(?:{who})\s+careers?\s+(?:page|site)")
+    hits = [
+        o
+        for o in options
+        if pattern.fullmatch(_alnum(o)) or (named and named.fullmatch(_alnum(o)))
+    ]
+    return hits[0] if len(hits) == 1 else None
+
+
+def how_heard_synonym_answer(field, key, answers, company) -> Resolution | None:
+    """A stored "company website" answer against a list that words it differently: the one
+    synonym option (_how_heard_synonym_option), else None (the caller asks). Carries the rule
+    so the click gate can recompute it from the stored answer."""
+    stored = str(answers.get(key) or "").strip()
+    if not _is_choice(field) or not names_company_site(stored):
+        return None
+    args = [stored, company or ""]
+    option = pick_option("how_heard_synonym", args, field.options)
+    if option is None:
+        return None
+    return Resolution(
+        field, key, "fill", value=option, option_rule="how_heard_synonym", option_args=args
+    )
 
 
 # An "Other" how-heard option: "Other", "Other (please specify)", "Other - please
