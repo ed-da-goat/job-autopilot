@@ -34,7 +34,7 @@ def test_get_setup_shape(http):
     body = http.get("/api/setup").json()
     assert set(body) == {"steps", "complete", "profile", "resume", "search", "fields", "jobs"}
     assert body["steps"] == {"profile": False, "resume": False, "search": False, "jobs": False}
-    assert set(body["profile"]) == set(STUDENT)
+    assert set(body["profile"]) == set(STUDENT) | {"citizenship"}
     assert set(body["resume"]) == {"present", "filename", "uploaded_at", "mode", "ai_found"}
     assert set(body["jobs"]) == {"state", "message", "found", "matched", "started_at", "finished_at"}
 
