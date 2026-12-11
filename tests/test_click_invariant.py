@@ -104,7 +104,7 @@ _DECLINE = re.compile(
     r"decline|prefer not|(?:do not|don'?t) (?:wish|want)|choose not|not to (?:say|disclose|answer|identify)", re.I
 )
 _NOT_THE_STUDENTS_NAME = re.compile(
-    r"company|employer|school|universit|referr|signature|certif|agree|acknowledg|reference|manager", re.I
+    r"company|employer|school|universit|referral|referrer|referred by|signature|certif|agree|acknowledg|reference|manager", re.I
 )
 
 

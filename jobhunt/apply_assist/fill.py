@@ -2009,8 +2009,8 @@ def run_assist(
     `autoapply` (default False) is the armed lane's mode. It scans Ashby's own
     widgets too (`scan_fields(autoapply=True)`), resolves with
     `solve.resolve(..., autoapply=True)`, gives a start-date picker the fixed
-    `autoapply_start_date()`, and executes "check" resolutions (required
-    acknowledgment boxes) and the answer clicks the module docstring allows, all
+    `autoapply_start_date()`, and executes "check" resolutions (a box a stored
+    answer names, never a consent) and the answer clicks the module docstring allows, all
     behind the dry-run submit guard: a page without it is never clicked. Without
     it nothing changes: the scan is one pass, a "check" is only a question, and
     fill never clicks."""
@@ -2078,6 +2078,10 @@ def run_assist(
             residual = [r for r in resolutions if r.action == "ask"]
 
     resolutions = provenance.annotate(resolutions, answers, resume_path)
+    if autoapply and not type_drafts:
+        # Click mode (the handoff lane is the one that types drafts): a value nothing the
+        # student said stands behind never reaches the page.
+        resolutions = provenance.park_unsourced(resolutions)
     residual = [r for r in resolutions if r.action == "ask"]
     draft_resolutions = [r for r in resolutions if r.draft]
 

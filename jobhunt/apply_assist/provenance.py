@@ -3,77 +3,351 @@
 Click mode (the lane submitting for the student) may only send values the student can
 stand behind. Each fill, upload or tick the resolver decides is tagged with one source:
 
-- "stored": an answer the student gave (application_answers, plus the posting's own facts).
+- "stored": an answer the student gave (application_answers and their answers file).
 - "standing": a value from the student's [standing_answers] table.
 - "resume": the resume file the student provided, uploaded as it is.
-- "derived": computed only from those (a first name split from the full name, a formatted
-  phone, a GPA read off the stored degree line, a country taken from the stored location).
+- "derived": computed only from those, with the same meaning (a first name split from the
+  full name, a GPA read off the stored degree line, a Yes/No worked out from a stored date
+  or address).
 - "eeo_decline": the "decline to self-identify" option of a demographic question.
 
-Anything else is untagged ("") or "draft" (AI-written), and the submit gate refuses to
-click while one is on the form. Default deny: a rule added to solve.py without a branch
-here is blocked, not trusted. Tagging is by the key the resolver named and by what the
-student actually stored for it, never by the value's shape.
+Anything else is untagged ("") or "draft" (AI-written). Default deny, on the VALUE: the key
+the resolver named is never enough. The value (or the option chosen for it, or the rule
+that will choose it from a menu) must say what the student's stored value says. A rule
+added to solve.py without a way to check it here is blocked, not trusted.
+
+The answers the posting decides (posting_answers: its city, its pay range, "never worked
+here" read off the tracker) are not the student's words: see `lane_answers`.
 """
 
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
 from dataclasses import replace
+from datetime import date
 from typing import Any
 
+from jobhunt.apply_assist import solve
+from jobhunt.apply_assist.keys import CHECKBOX_TITLE_SEP, names_company_site, years_at_least
 from jobhunt.apply_assist.schema import Resolution
 
 ALLOWED_SOURCES = frozenset({"stored", "standing", "resume", "derived", "eeo_decline"})
 
 DEMOGRAPHIC_KEYS = frozenset({"gender", "race_ethnicity", "veteran_status", "disability_status"})
-# Keys whose value is a constant of the lane, never something the student said: a consent
-# or acknowledgment ("I agree"), an SMS opt-out ("No"). Blocked unless the student stored it.
-CONSTANT_KEYS = frozenset({"consent", "acknowledgment", "sms_optin"})
-# key -> the stored answers it is computed from (any one of them must exist).
-DERIVED_FROM: dict[str, tuple[str, ...]] = {
-    "first_name": ("full_name", "last_name"),
-    "last_name": ("full_name", "first_name"),
-    "full_name": ("first_name", "last_name"),
-    "preferred_name": ("first_name", "full_name"),
-    "gpa": ("degree",),
-    "field_of_study": ("degree",),
-    "degree_completed": ("degree",),
-    "residence_country": ("country",),
-    "based_in": ("location", "address_city"),
-    "currently_in_nyc": ("location", "address_city"),
-    "state_resident": ("address_state", "location"),
-    "sponsorship_type": ("sponsorship",),
-    "skills": ("resume_skills",),
-    "work_location": ("work_location",),
-    "desired_location": ("desired_location",),
-    "prior_relationship": ("worked_here", "applied_before"),
-}
-# key -> the standing answer that settles it.
-STANDING_KEYS = frozenset(
-    {"start_availability", "startup_experience", "salary_expectation", "bonus_expectation",
-     "start_date", "school"}
+# A consent, an acknowledgment, a signature, an SMS opt-in or out: only the exact answer the
+# student stored under that name, never one worked out from anything else.
+CONSENT_KEYS = frozenset({"consent", "acknowledgment", "sms_optin", "e_signature"})
+# Lines of the student's own answers file that reach the lane through posting_answers.
+_OWN_FILE_KEYS = ("education_start", "over_18")
+
+_NUMBER_KEYS = frozenset(
+    {"years_experience", "years_since_graduation", "years_ma_experience", "gpa",
+     "salary_expectation", "bonus_expectation"}
 )
+_NAME_KEYS = frozenset({"first_name", "last_name", "full_name", "preferred_name"})
+
+# A label that asks the student to agree to, acknowledge or certify something. A stored
+# yes/no about relocating or sponsorship is not that agreement.
+_CONSENT_LABEL_RE = re.compile(
+    r"\b(?:i\s+(?:hereby\s+)?agree|do\s+you\s+agree|you\s+agree\s+to|consent\w*|acknowledg\w*"
+    r"|certify|certification|attest\w*|arbitration)\b"
+)
+# An option that assents to something, whatever word it opens with.
+_ASSENT_OPTION_RE = re.compile(
+    r"\b(?:agree\w*|consent\w*|acknowledg\w*|certif\w*|attest\w*|accept\w*|waive\w*"
+    r"|arbitrat\w*)\b"
+)
+_AFFIRMATIVE_RE = re.compile(
+    r"^(?:yes\b|no\b|i\s+(?:am|will|do|agree|acknowledge|consent|accept|confirm|understand"
+    r"|have)\b|acknowledg\w*|agree\w*|accept\w*|consent\w*|confirm\w*|understood)"
+)
+_NOT_WILLING_RE = re.compile(r"\b(?:not|no|never|only|unable|unwilling|cannot|won'?t)\b|n't\b")
 
 
-def _standing_values() -> dict[str, Any]:
+class LaneAnswers(dict):
+    """The answers the unattended lane resolves with: the stored ones with the posting's own
+    laid over them. `student` keeps only what the student said, which is all that can stand
+    behind a value in click mode."""
+
+    student: dict[str, str]
+
+
+def lane_answers(stored: dict[str, str], posting: dict[str, str]) -> LaneAnswers:
+    merged = LaneAnswers({**stored, **posting})
+    own = {k: posting[k] for k in _OWN_FILE_KEYS if posting.get(k)}
+    merged.student = {**own, **stored}
+    return merged
+
+
+def _standing() -> Any:
     try:
         from jobhunt import eligibility
 
-        st = eligibility.user_preferences().standing_answers
+        return eligibility.user_preferences().standing_answers
     except Exception:  # noqa: BLE001 - no readable standing answers means none stand behind anything
-        return {}
-    values: dict[str, Any] = dict(st.rule_answers())
-    values["start_availability"] = st.earliest_start
-    values["start_date"] = st.earliest_start
-    values["startup_experience"] = True if st.founder_experience is True else None
-    values["salary_expectation"] = st.salary
-    values["bonus_expectation"] = st.bonus
-    values["school"] = st.school or st.education_text
-    return values
+        from jobhunt.eligibility import StandingAnswers
+
+        return StandingAnswers()
 
 
-def _has(answers: dict[str, str], key: str) -> bool:
-    return bool(str(answers.get(key) or "").strip())
+def _text(answers: dict[str, str], key: str) -> str:
+    return str(answers.get(key) or "").strip()
+
+
+def _norm(text: object) -> str:
+    """Case, spacing, hyphens, curly quotes, required marks and a closing full stop aside."""
+    plain = solve._plain(str(text or "")).replace("*", " ").replace("✱", " ")
+    return " ".join(plain.replace("-", " ").split()).rstrip(" .")
+
+
+def _digits(text: str) -> str:
+    return re.sub(r"\D", "", text)
+
+
+def _standing_texts(key: str, standing: Any) -> list[str]:
+    """The ways the student's standing table says the answer to `key`; [] when it does not."""
+    if key in ("start_date", "start_availability"):
+        start = standing.earliest_start
+        return [start.isoformat(), standing.earliest_start_text] if start else []
+    if key == "salary_expectation":
+        return [str(standing.salary), standing.salary_text] if standing.salary is not None else []
+    if key == "bonus_expectation":
+        return [str(standing.bonus), standing.bonus_text] if standing.bonus is not None else []
+    if key == "school":
+        return [t for t in (standing.school, standing.education_text) if t]
+    value = standing.rule_answers().get(key)
+    return [value] if value else []
+
+
+def _same_yes_no(key: str, value: str, stored: str) -> bool:
+    """Whether the option `value` says the stored "yes" or "no": it opens with that word, or
+    (a stored yes to relocating or on-site work) is the statement that says so. An option
+    that also agrees to something is a different answer."""
+    option = solve._plain(value)
+    if _ASSENT_OPTION_RE.search(option):
+        return False
+    if re.match(stored + r"\b(?!')", option):
+        return True
+    return stored == "yes" and solve._affirmative_statement_option([value], key, "Yes") == value
+
+
+def _says(key: str, value: str, truth: str, res: Resolution) -> bool:
+    """Whether `value`, going into `res.field` under `key`, means what `truth` says."""
+    truth = truth.strip()
+    if not truth or not value.strip():
+        return False
+    if _norm(value) == _norm(truth):
+        return True
+    options = res.field.options
+    stored = _norm(truth)
+    if stored in ("yes", "no"):
+        return _same_yes_no(key, value, stored)
+    if key == "phone":
+        have, want = _digits(value), _digits(truth)
+        return len(want) >= 7 and have in (want, "1" + want, want.removeprefix("1"))
+    if key in ("location", "country", "work_location", "desired_location"):
+        return solve.same_place(truth, value)
+    if key == "address_state":
+        code = solve._state_code(truth)
+        return code is not None and solve._state_code(value) == code
+    if key in _NUMBER_KEYS:
+        number = solve._stored_number(truth)
+        if number is None:
+            return False
+        at_least = years_at_least(res.field) if key.startswith("years_") else None
+        if at_least is not None:
+            return _same_yes_no(key, value, "yes" if number >= at_least else "no")
+        if re.fullmatch(r"\d+(?:\.\d+)?", value.strip()):
+            return float(value) == number
+        return value in options and solve._range_option(number, options) == value
+    if key == "notice_period" and stored == "none":
+        option = solve._plain(value)
+        return value.strip() == "0" or bool(
+            solve._NO_NOTICE_OPTION_RE.search(option)
+            and not solve._NOTICE_NEGATION_RE.search(option)
+        )
+    if key == "how_heard":
+        if not names_company_site(truth):
+            return False
+        if names_company_site(value):
+            return True
+        return bool(
+            solve._OTHER_OPTION_RE.fullmatch(solve._plain(value))
+            and not any(names_company_site(o) or solve._names_any_site(o, None) for o in options)
+        )
+    if key.startswith("custom:"):
+        return not _ASSENT_OPTION_RE.search(solve._plain(value)) and (
+            solve._option_words(value) == solve._option_words(truth)
+        )
+    return False
+
+
+def _full_name_words(answers: dict[str, str]) -> list[str]:
+    return _text(answers, "full_name").split()
+
+
+def _derived(key: str, value: str, res: Resolution, answers: dict[str, str]) -> bool:
+    """Whether `value` is one of the documented derivations of something the student stored,
+    with the same meaning."""
+    text = solve._clean_text(f"{res.field.label} {res.field.placeholder}")
+    said = _norm(value)
+    if key in _NAME_KEYS:
+        words = _full_name_words(answers)
+        first = _text(answers, "first_name")
+        last = _text(answers, "last_name")
+        two = len(words) >= 2
+        if key == "full_name":
+            return bool(first and last) and said == _norm(f"{first} {last}")
+        if key == "last_name":
+            return two and said in {_norm(words[-1]), _norm(" ".join(words[1:]))}
+        firsts = {_norm(first)} if first else set()
+        if two:
+            firsts |= {_norm(words[0]), _norm(" ".join(words[:-1]))}
+        return said in firsts
+    if key == "address_street":
+        parts = [_text(answers, f"address_{p}") for p in ("street", "city", "state", "zip")]
+        return all(parts) and said == _norm(f"{parts[0]}, {parts[1]}, {parts[2]} {parts[3]}")
+    degree = _text(answers, "degree")
+    if key == "gpa":
+        gpa = solve._gpa_from_degree(degree)
+        return gpa is not None and _says(key, value, gpa, res)
+    if key == "field_of_study":
+        majors = solve._major_parts(degree) + [_text(answers, "field_of_study")]
+
+        def business(name: str) -> bool:
+            plain = " ".join(solve._plain(name).replace("&", " and ").replace("/", " and ").split())
+            return solve._BUSINESS_AND_MANAGEMENT_RE.match(plain) is not None
+
+        return any(m and (said == _norm(m) or (business(m) and business(value))) for m in majors)
+    bachelor = bool(solve._BACHELOR_RE.match(solve._plain(degree)))
+    graduated = solve._graduated(degree, date.today()) if bachelor else None
+    if key == "degree":
+        if not bachelor:
+            return False
+        if solve._COMPLETED_DEGREE_RE.search(text):
+            if graduated is None:
+                return False
+            if not graduated:
+                return bool(solve._IN_PROGRESS_OPTION_RE.search(solve._plain(value)))
+        return solve._plain(value).startswith("bachelor")
+    if key == "degree_completed":
+        return graduated is not None and _same_yes_no(key, value, "yes" if graduated else "no")
+    if key == "residence_country":
+        return bool(_text(answers, "country")) and solve.same_place(_text(answers, "country"), value)
+    city = solve._plain(solve._stored_city(answers))
+    if key == "based_in":
+        label = solve._plain(f"{res.field.label} {res.field.placeholder}")
+        places = [solve._plain(p) for p in solve._places_listed(label)]
+        if not places or not city:
+            return False
+        if city not in places and "new york" in places and solve._state_code(
+            _text(answers, "address_state")
+        ) in (None, "ny"):
+            return False  # a borough is New York too
+        return _same_yes_no(key, value, "yes" if city in places else "no")
+    if key == "currently_in_nyc":
+        state = solve._state_code(_text(answers, "address_state"))
+        outside = bool(city) and state not in (None, "ny") and not solve._NYC_PLACE_RE.search(city)
+        return outside and _same_yes_no(key, value, "no")
+    if key == "state_resident":
+        found = solve._STATE_RESIDENT_RE.match(text)
+        asked = solve._state_code(found.group("state")) if found else None
+        mine = solve._state_code(_text(answers, "address_state"))
+        if asked is None or mine is None:
+            return False
+        return _same_yes_no(key, value, "yes" if asked == mine else "no")
+    if key == "sponsorship_type":
+        return _text(answers, "sponsorship").casefold() == "no" and bool(
+            solve._NO_SPONSORSHIP_OPTION_RE.search(solve._plain(value))
+        )
+    return False
+
+
+def _derived_from_standing(key: str, value: str, res: Resolution, standing: Any) -> bool:
+    if key == "startup_experience":
+        return standing.founder_experience is True and _same_yes_no(key, value, "yes")
+    if key == "start_availability" and standing.earliest_start:
+        text = solve._clean_text(f"{res.field.label} {res.field.placeholder}")
+        asked = solve._START_BY_RE.search(text)
+        found = solve._month_year(text[asked.end():]) if asked else None
+        if found is None:
+            return False
+        start = standing.earliest_start
+        return _same_yes_no(key, value, "yes" if found >= (start.year, start.month) else "no")
+    if key == "school":
+        matcher = solve._school_option_re()
+        return bool(matcher and value in res.field.options and matcher.search(solve._plain(value)))
+    return False
+
+
+def _claim(key: str, value: str, res: Resolution, answers: dict[str, str], standing: Any) -> str:
+    """The source whose meaning `value` carries for `key`, or ""."""
+    stored = _text(answers, key)
+    if key == "preferred_name" and not stored:
+        stored = _text(answers, "first_name")
+    if stored and _says(key, value, stored, res):
+        return "stored"
+    if any(_says(key, value, t, res) for t in _standing_texts(key, standing)):
+        return "standing"
+    # A stored answer that says something else is never overruled by a derivation, except
+    # where the derivation reads that same answer (a degree line, a name).
+    if stored and key not in _NAME_KEYS | {"degree", "field_of_study", "gpa"}:
+        return ""
+    if _derived(key, value, res, answers):
+        return "derived"
+    return "standing" if _derived_from_standing(key, value, res, standing) else ""
+
+
+def _rule_holds(res: Resolution, key: str, value: str, claim: Callable[[str], bool],
+                answers: dict[str, str], standing: Any) -> bool:
+    """A react-select's option is picked by fill.py from `option_rule` and `option_args`, so
+    those must say what the student said too, not only `value`. "affirm" and "acknowledge"
+    can pick an "I agree" the student never gave, and so can an unknown rule: refused."""
+    rule, args = res.option_rule, res.option_args
+    if rule == "yes_no":
+        return args[:1] == [value] and _norm(value) in ("yes", "no")
+    if rule == "yes_no_statement":
+        return args == [value, key] and _norm(value) in ("yes", "no")
+    if rule == "first_unique_equal":
+        if key.startswith("education_"):
+            return False
+        return bool(args) and all(claim(a) for a in args)
+    if rule == "starts_with":
+        return key == "degree" and args == ["Bachelor"] and claim("Bachelor's")
+    if rule == "in_progress":
+        degree = _text(answers, "degree")
+        return key == "degree" and solve._graduated(degree, date.today()) is False
+    if rule == "country":
+        country = _text(answers, "country")
+        return bool(country) and args == [country] and solve.same_place(country, value)
+    if rule == "school":
+        return key == "school" and value == standing.school
+    if rule == "pronouns":
+        return key == "pronouns" and value == standing.pronouns
+    if rule in ("company_site", "company_site_or_other"):
+        stored = _text(answers, "how_heard")
+        return key == "how_heard" and args[:1] == [stored] and names_company_site(
+            stored, args[1] if len(args) > 1 else None
+        )
+    return False
+
+
+def _check_source(res: Resolution, key: str, answers: dict[str, str], standing: Any) -> str:
+    """A box is ticked only when a stored value says exactly what the box says: the student's
+    pronouns, or their stored Yes to relocating. Nothing else, and never a consent."""
+    own = solve._plain(res.field.label.partition(CHECKBOX_TITLE_SEP)[0])
+    if key == "pronouns":
+        matcher = solve._pronouns_option_re(standing.pronouns)
+        return "standing" if matcher and matcher.fullmatch(own) else ""
+    if key == "willing_to_relocate":
+        says_so = (
+            solve._RELOCATE_WORD_RE.search(own)
+            and not _NOT_WILLING_RE.search(own)
+            and not _CONSENT_LABEL_RE.search(solve._plain(res.field.label))
+        )
+        return "stored" if says_so and _text(answers, key).casefold() == "yes" else ""
+    return ""
 
 
 def source_of(res: Resolution, answers: dict[str, str], resume_path: str | None) -> str:
@@ -83,31 +357,44 @@ def source_of(res: Resolution, answers: dict[str, str], resume_path: str | None)
     key = res.semantic_key or ""
     if res.action == "upload":
         return "resume" if key == "resume" and resume_path and res.value == resume_path else ""
-    if res.action not in ("fill", "check"):
+    if res.action not in ("fill", "check") or not key:
+        return ""
+    student = getattr(answers, "student", answers)
+    standing = _standing()
+    if res.action == "check":
+        return _check_source(res, key, student, standing)
+    value = str(res.value or "").strip()
+    if not value:
         return ""
     if key in DEMOGRAPHIC_KEYS:
-        return "eeo_decline" if res.option_rule == "decline" or _is_decline(res.value) else ""
-    standing = _standing_values()
-    if key == "pronouns" and standing.get("pronouns"):
-        return "standing"
-    if res.action == "check":
-        return "standing" if "(standing answer)" in res.reason and standing else ""
-    if key in CONSTANT_KEYS:
-        return "stored" if _has(answers, key) else ""
-    if key in STANDING_KEYS and standing.get(key) is not None and not _has(answers, key):
-        return "standing"
-    if key in standing and key not in DERIVED_FROM and standing[key]:
-        return "standing"
-    if _has(answers, key):
-        return "stored"
-    if any(_has(answers, base) for base in DERIVED_FROM.get(key, ())):
-        return "derived"
-    return ""
+        if res.option_rule:
+            return "eeo_decline" if res.option_rule == "decline" else ""
+        return "eeo_decline" if _is_decline(value) else ""
+    if key in CONSENT_KEYS:
+        stored = _text(student, key)
+        same = stored and _norm(value) == _norm(stored)
+        return "stored" if same and not res.option_rule else ""
+    label = solve._plain(res.field.label)
+    if _CONSENT_LABEL_RE.search(label) and _AFFIRMATIVE_RE.match(solve._plain(value)):
+        return ""
+    if key in _NAME_KEYS and solve._SIGNATURE_LABEL_RE.search(label):
+        return ""
+    if res.fallback_value and not solve.same_place(_text(student, "country"), res.fallback_value):
+        return ""
+
+    def claim(candidate: str) -> str:
+        return _claim(key, candidate, res, student, standing)
+
+    if res.option_rule:
+        if not _rule_holds(res, key, value, lambda c: bool(claim(c)), student, standing):
+            return ""
+        if res.option_rule in ("starts_with", "in_progress"):
+            return "derived"
+    return claim(value)
 
 
-def _is_decline(value: str | None) -> bool:
-    text = (value or "").casefold()
-    return any(w in text for w in ("decline", "prefer not", "do not wish", "not to disclose"))
+def _is_decline(value: str) -> bool:
+    return bool(solve._DECLINE_OPTION_RE.search(solve._plain(value)))
 
 
 def annotate(
@@ -115,3 +402,26 @@ def annotate(
 ) -> list[Resolution]:
     """The same resolutions, each carrying its source."""
     return [replace(res, source=source_of(res, answers, resume_path)) for res in resolutions]
+
+
+def park_unsourced(resolutions: list[Resolution]) -> list[Resolution]:
+    """Click mode: whatever the gate would refuse is not typed or ticked at all. It becomes a
+    question left on the form, so a required one parks the application for the student."""
+    parked: list[Resolution] = []
+    for res in resolutions:
+        if (
+            res.action in ("fill", "upload", "check")
+            and not res.draft
+            and res.source not in ALLOWED_SOURCES
+        ):
+            res = replace(
+                res,
+                action="ask",
+                value=None,
+                option_rule="",
+                option_args=[],
+                fallback_value=None,
+                reason="no answer from you stands behind it",
+            )
+        parked.append(res)
+    return parked

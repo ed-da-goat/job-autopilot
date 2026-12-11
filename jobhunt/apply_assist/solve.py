@@ -20,7 +20,6 @@ from jobhunt.apply_assist.keys import (
     address_piece,
     allowed_keys_for,
     asks_where_you_are,
-    asks_yes_no,
     classify,
     is_legal_name_label,
     label_matches_any_key,
@@ -42,159 +41,32 @@ _WHITESPACE_RE = re.compile(r"\s+")
 _NO_OPTION = "stored value matches 0 or >1 options"
 
 
-# --- Legal acknowledgments (the unattended lane only) ------------------------------
+# --- Consents are the student's ---------------------------------------------------------
 #
-# 2026-10-24: "apply anyways" on the legal boxes. A REQUIRED checkbox whose
-# label is a legal acknowledgment (a consent, certification, acknowledgment,
-# agreement, privacy notice, terms or an arbitration agreement) and that names a legal
-# object (or is a bare "I acknowledge") is checked; a box that claims a fact about
-# them (a license, citizenship, clearance, years, commute, conviction) is asked. An
-# OPTIONAL box (marketing, SMS, talent community, sharing) is left unchecked, and
-# so is a required box that is really one of those. This is wording only: the
-# scans show most required checkboxes are the options of a group ("Yes", "No",
-# "Polish", "He/him"), which carry none of these words and so are asked about.
+# No rule here ticks or selects a consent, an acknowledgment, a certification, a signature,
+# an arbitration agreement, a data-sharing permission or an SMS opt-in (or opt-out). Each is
+# left on the form, so a required one parks the application for the student.
 
-_ACKNOWLEDGMENT_RE = re.compile(
-    r"\b(?:acknowledg\w*|certif\w*|attest\w*|agree\w*|consent\w*|confirm\w*"
-    r"|affirm\w*|i\s+understand|understood|privacy\s+(?:notice|policy|statement)"
-    r"|terms|arbitration)\b"
-)
 
-# The legal object a box must name to be checked (the candidate's Q5 approved legal consents,
-# certifications and acknowledgments only): terms, a policy, a notice, an agreement,
-# arbitration, a privacy statement, "the information ... is true/accurate/complete",
-# or consent to processing / a background check.
-_LEGAL_OBJECT_RE = re.compile(
-    r"\b(?:terms|policy|policies|notice|notices|agreement|arbitration|privacy"
-    r"|next\s+steps|statement|disclaimer|disclosures?|processing|process(?:ed)?|collect\w*|stor(?:e|ed|ing)"
-    r"|background\s+(?:check|screen\w*|investigation)|data\s+protection|gdpr|eula)\b"
-    r"|\binformation\b[^.?]{0,80}\b(?:true|accurate|complete|correct|truthful)\b"
-    r"|\b(?:true|accurate|complete|correct|truthful)\b[^.?]{0,40}\binformation\b"
-)
-
+# What fill.py's menu rules "acknowledge" and "affirm" read (pick_option). No resolver rule
+# asks for either, and the click gate refuses both: they exist for a human-approved fill.
 # An option that assents: "Yes", "Yes, I understand", "I acknowledge", "Acknowledge".
 _ACK_OPTION_RE = re.compile(
     r"^(?:yes\b|i\s+(?:acknowledge|agree|understand|accept|confirm|consent|have\s+read)"
     r"|acknowledg\w*|agree\w*|accept\w*|confirm\w*|consent\w*|understood)"
 )
-
-# A bare acknowledgment ("I acknowledge", "I affirm and agree"): the box names no
-# fact about them, only assent to the text the form shows beside it.
-_BARE_ACKNOWLEDGMENT_RE = re.compile(
-    r"^[\s*\u2731]*(?:i\s+|we\s+)?(?:(?:hereby\s+)?(?:acknowledg\w*|agree\w*|accept\w*"
-    r"|affirm\w*|certif\w*|consent\w*|confirm\w*|understand|attest\w*)"
-    r"(?:\s*(?:,|and|&)\s*)?\s*)+(?:this|the\s+above|the\s+foregoing|the\s+following)?"
-    r"[\s*\u2731.!]*$"
-)
-
-# A box that claims a fact about the candidate is theirs to answer, whatever legal word it
-# carries. "I have read and understood" and "I have provided accurate information"
-# claim nothing about them and are exempt from the "I have" pattern.
-_FACT_CLAIM_RE = re.compile(
-    r"\bi(?:'m|\s+am)\b"
-    r"|\bi(?:'ve|\s+have)\s+(?!read\b|reviewed\b|received\b|been\s+(?:informed|provided"
-    r"|given|notified|advised)\b|provided\b|submitted\b|answered\b|opened(?=[\s,]+(?:and\s+)?(?:read|reviewed|understood))|understood\s+(?:the|this|these)\b)"
-    r"|\bi\s+(?:hold|live|reside|possess|currently|work|worked|was|had|do|did|can|will|would"
-    r"|own|speak|require|need)\b"
-    r"|\b(?:i|we)(?:'ve|\s+have)\s+never\b|\bnever\b"
-    r"|\blicen[sc]e\w*|\bcitizen\w*|\bclearance\b|\bvisa\b|\bsponsor\w*"
-    r"|\bauthori[sz]ed\s+to\s+work\b|\bcommut\w*|\bconvict\w*|\bfelon\w*"
-    r"|\bmisdemeanor\w*|\bnon[\s-]*compete\b|\byears?\s+of\b|\b\d+\s*\+?\s*years?\b"
-    r"|\bexperience\b|\bresid(?:e|ent|ency)\b|\bsafe\s+sender\b|\bmarked\b"
-    # A commitment to relocate, to a work arrangement, to travel or to a schedule is
-    # theirs to make, even when it rides in a legal acknowledgment.
-    r"|\brelocat\w*|\bon[\s-]?site\b|\bin[\s-]office\b|\bin[\s-]person\b"
-    r"|\btravel\w*|\d+\s*%|\bavailab\w*|\b\d+\s*days?\b"
-)
-
-# "I certify that I have not knowingly withheld any information ..." certifies that what
-# they gave is complete: it claims nothing about them, so it is no fact claim and it is a
-# legal object. The phrase is cut out before the fact-claim patterns read the label.
-_COMPLETE_INFO_RE = re.compile(
-    r"\b(?:have|has)\s+not\s+(?:(?:knowingly|intentionally|willfully|wilfully|deliberately)\s+)?"
-    r"(?:withheld|omitted|misrepresented|concealed|falsified|misstated)\b"
-    r"(?:\s*(?:,|or|and)\s*(?:withheld|omitted|misrepresented|concealed|falsified|misstated)\b)*"
-    r"\s+(?:(?:any|all|the|such|other|material|relevant|requested)\s+){0,3}"
-    r"information\b"
-)
-
-# "... I am agreeing to be bound by the terms of the Arbitration Agreement" assents to
-# the text beside the box; it claims nothing about them. Cut out like the phrase above.
-_ASSENT_RE = re.compile(
-    r"\bi\s+(?:am\s+agreeing|am\s+consenting|agree|consent)\s+"
-    r"(?:to\s+be\s+bound\s+by|to\s+the\s+terms|to\s+abide\s+by)\b"
-)
-
-
-# "... or for immediate discharge if I am employed" is a consequence the certification
-# attaches to a misstatement, not a statement about them. Only the conditional "if I am
-# employed/hired/..." is cut out; a bare "I am employed" stays a fact claim.
-_IF_EMPLOYED_RE = re.compile(
-    r"\bif\s+i\s+am\s+(?:later\s+|subsequently\s+|ever\s+|ultimately\s+)?"
-    r"(?:employed|hired|selected|engaged|retained|offered\s+(?:employment|a\s+position))\b"
-)
-
-
-def _without_carve_outs(text: str) -> str:
-    """`text` with the phrases that sound like a fact claim and are not cut out."""
-    text = _IF_EMPLOYED_RE.sub(" ", text)
-    return _ASSENT_RE.sub(" ", _COMPLETE_INFO_RE.sub(" ", text))
-
-
-# A box that withholds the acknowledgment ("I do not agree") is never checked.
+# An option that withholds the assent ("I do not agree").
 _WITHHELD_RE = re.compile(
     r"\b(?:do\s+not|don'?t|does\s+not|doesn'?t|disagree\w*|decline\w*|refuse\w*"
     r"|withhold\w*|revoke\w*|opt(?:ed)?[\s-]*out)\b"
 )
 
-# Boxes that are optional in every form seen and that the candidate leaves unchecked even
-# when a form marks one required: marketing, SMS, a talent community or future
-# openings, and sharing their data with other companies.
-_OPTIONAL_KIND_RE = re.compile(
-    r"\b(?:marketing|promotion\w*|newsletters?|sms|text\s+messag\w*|whats\s*app"
-    r"|talent\s+(?:community|network|pool)|job\s+alerts?"
-    r"|future\s+(?:job\s+)?(?:opportunit\w*|roles?|positions?|openings?|employment))\b"
-)
-_SHARING_RE = re.compile(r"\b(?:shar(?:e|es|ed|ing)|transfer\w*|sell|sold|sale)\b")
-_OTHER_PARTIES_RE = re.compile(
-    r"\b(?:other|third[\s-]*part\w*|external|partners?|affiliat\w*|outside|employers?"
-    r"|compan(?:y|ies)|organi[sz]ations?)\b"
-)
 
-
-def _is_required_acknowledgment(field: FieldSpec) -> bool:
-    """Whether `field` is a required checkbox that is a legal acknowledgment the
-    unattended lane may check (see above). The caller has already established
-    that classify() named no key for it."""
-    if not field.required:
-        return False
-    raw = f"{field.label} {field.placeholder}".replace("\u2019", "'")
-    # An Ashby box's label is its own text, the separator, then its group's title; each
-    # part can be a bare acknowledgment on its own ("I agree" under "Privacy").
-    parts = [" ".join(part.split()).casefold() for part in raw.split(CHECKBOX_TITLE_SEP)]
-    text = " ".join(raw.replace(CHECKBOX_TITLE_SEP, " ").split()).casefold()
-    if not _ACKNOWLEDGMENT_RE.search(text):
-        return False
-    if len(parts) > 1:
-        # A group's title only supplies the legal object: the box's own text must be
-        # the acknowledgment, and must claim no fact ("Male | Acknowledgement",
-        # "CFA | Certifications" are options, not assent).
-        own = parts[0]
-        if not _ACKNOWLEDGMENT_RE.search(own) or _FACT_CLAIM_RE.search(
-            _without_carve_outs(own)
-        ):
-            return False
-    if _WITHHELD_RE.search(text) or _OPTIONAL_KIND_RE.search(text):
-        return False
-    if _SHARING_RE.search(text) and _OTHER_PARTIES_RE.search(text):
-        return False
-    if _FACT_CLAIM_RE.search(_without_carve_outs(text)):
-        return False
-    return bool(
-        _LEGAL_OBJECT_RE.search(text)
-        or _COMPLETE_INFO_RE.search(text)
-        or any(_BARE_ACKNOWLEDGMENT_RE.match(part) for part in [text, *parts])
-    )
+# A name box that is a signature: typing the name there agrees to or certifies something.
+_SIGNATURE_LABEL_RE = re.compile(
+    r"\b(?:signature|e[\s-]?sign\w*|sign\s+(?:here|below)|certify|certifies|attest\w*|i\s+agree"
+    r"|you\s+agree|acknowledg\w*|consent\w*|by\s+(?:typing|entering|signing))\b"
+)
 
 
 # --- Demographic questions (the unattended lane only) ----------------------------------
@@ -253,14 +125,11 @@ def _decline_demographic(field: FieldSpec, key: str) -> Resolution:
     return Resolution(field, key, "ask", reason=f"sensitive — answer by hand ({why})")
 
 
-
 # --- Standard factual questions (the unattended lane only) -------------------------------
 #
-# 2026-10-26: "you can always auto answer questions". These are the company
-# questions no stored key covers and that block a form when left to them: whether they
-# may be sent SMS/WhatsApp (No), whether they are based in the cities a posting lists,
-# whether their bachelor's is finished, and a pure acknowledgment of a privacy notice
-# on a list rather than a box. Each reads the label only, runs only for a field
+# Company questions no stored key covers that a stored fact still settles: which country
+# they live in, whether they are based in the cities a posting lists, and whether their
+# bachelor's is finished. Each reads the label only, runs only for a field
 # classify() named nothing for, and a question addressed to an AI or language model
 # is never answered (_AI_ADDRESSED_RE), nor a field of any other kind than a list,
 # a radio group or a one-line box (a textarea is prose; a checkbox is never ticked
@@ -272,13 +141,6 @@ _AI_ADDRESSED_RE = re.compile(
     r"|chat\s*gpt|gpt|chatbot|artificial\s+intelligence)\b"
 )
 _ANSWER_KINDS = frozenset({"select", "radio", "text"})
-_COMMS_OPT_IN_RE = re.compile(
-    r"\b(?:sms|text\s+messag\w*|whats\s*app|marketing|promotional)\b"
-)
-_COMMS_ASKED_RE = re.compile(
-    r"\b(?:receive|get|contact(?:ed)?|communicat\w*|opt|consent|permission|send|texts?"
-    r"|messag\w*)\b"
-)
 _BASED_IN_RE = re.compile(
     r"\bare\s+you\s+(?:currently\s+|now\s+)?(?:based|located|living|residing)\s+in\s+"
     r"(?P<places>[^?.:;(\n]+)"
@@ -310,120 +172,6 @@ _MONTH_YEAR_RE = re.compile(
     r"\b(" + "|".join(_MONTHS) + r")[a-z]*\.?\s+(20\d\d)\b", re.IGNORECASE
 )
 _YEAR_RE = re.compile(r"\b(20\d\d)\b")
-_ACK_EXCLUDED_RE = re.compile(
-    r"\b(?:background|arbitration|consumer\s+report|credit|fee|payment|charge|cost"
-    r"|waive\w*|release|indemnif\w*|non[\s-]*compete|garden\s+leave|non[\s-]*solicit\w*"
-    r"|restrictive\s+covenants?)\b|\bagreements?\b[^.?]{0,80}\brestrict\w*"
-)
-
-
-# Four required consents the candidate answers Yes on a select or radio (2026-10-27): a
-# background check, being recorded in an interview, an arbitration agreement and the
-# applicant privacy acknowledgement. _ACK_EXCLUDED_RE keeps the checkbox rule off the
-# first and third; these name them, and nothing else, so the AI policy and a "consider me
-# for future opportunities or portfolio companies" question stay theirs.
-_CONSENT_WORD = r"\b(?:consent\w*|authori[sz]\w*|agree\w*|acknowledg\w*)\b"
-_NAMED_CONSENT_RES = (
-    re.compile(r"\bbackground\s+(?:checks?|screen\w*|investigations?)\b"),
-    re.compile(
-        r"\b(?:interview|call|conversation|meeting|session)s?\b[^.?]{0,50}\brecord\w*"
-        r"|\brecord\w*[^.?]{0,50}\b(?:interview|call|conversation|meeting|session)s?\b"
-    ),
-    re.compile(r"\barbitration\s+agreements?\b"),
-    re.compile(
-        r"\b(?:applicant|candidate)\s+privacy\b|\bprivacy\s+(?:notice|policy|statement"
-        r"|acknowledg\w*|consent)\b|^privacy[\s*\u2731:.]*$"
-    ),
-)
-# Arbitration and privacy name the document, so the label needs no consent word; a
-# background check or a recording is a question until it says consent.
-_CONSENT_NEEDS_WORD = (True, True, False, False)
-_NOT_A_CONSENT_RE = re.compile(
-    r"\b(?:future|portfolio|talent\s+(?:community|network|pool)|newsletters?|marketing"
-    r"|do\s+not|don'?t|decline\w*|disagree\w*|withhold\w*)\b"
-)
-
-
-# "As part of our interview process, we may use AI notetakers to transcribe conversations ...":
-# the recorded-interview consent (2026-10-27) extended to a transcription / notetaker
-# notice. It names an AI, so it is read BEFORE the AI-addressed guard of _autoapply_question.
-# The company's notice only: a question about whether HE uses AI tools or notetakers ("Do you
-# use AI notetakers?"), a refusal or opt-out wording, and the _NOT_A_CONSENT_RE wordings are
-# asked, as is any label claiming a fact about them.
-_AI_NOTETAKER_RE = re.compile(
-    r"\bnote[\s-]?takers?\b|\bai\s+(?:powered\s+)?(?:transcri\w+|meeting\s+(?:assistants?"
-    r"|notes?)|scribes?)\b"
-)
-_NOTETAKER_CONTEXT_RE = re.compile(r"\b(?:interviews?|conversations?|calls?|meetings?)\b")
-_NOTETAKER_NOTICE_RE = re.compile(r"\b(?:we|our|us)\b|" + _CONSENT_WORD)
-_NOTETAKER_HIS_USE_RE = re.compile(
-    r"\b(?:do|did|have|would|will|are)\s+you\b[^.?]{0,25}\b(?:use|used|using|utili[sz]e\w*)\b"
-    r"|\bhow\s+(?:often|do\s+you)\b|\byour\s+(?:use|usage|experience)\b"
-)
-
-
-def _is_ai_notetaker_consent(text: str) -> bool:
-    """Whether the label (already plain) is the company's AI notetaker / transcription
-    notice for a call or interview, with nothing else attached (see above)."""
-    return bool(
-        _AI_NOTETAKER_RE.search(text)
-        and _NOTETAKER_CONTEXT_RE.search(text)
-        and _NOTETAKER_NOTICE_RE.search(text)
-        and not _NOTETAKER_HIS_USE_RE.search(text)
-        and not _NOT_A_CONSENT_RE.search(text)
-        and not _WITHHELD_RE.search(text)
-        and not _OPTIONAL_KIND_RE.search(text)
-        and not _FACT_CLAIM_RE.search(_without_carve_outs(text))
-    )
-
-
-# Palantir's required "Please share my resume and contact information with external
-# Palantir partners for job seeking purposes." (Lever, 2026-10-27). 2026-10-27: Yes.
-# Only their own resume, application or contact information shared with the company's partners
-# or affiliates for job seeking, recruiting or employment. Privacy, data-processing,
-# background-check, terms and marketing consents are other rules' (or theirs), and so is a
-# label that does not say what the sharing is for.
-_PARTNER_SHARE_RE = re.compile(
-    r"\bshar(?:e|es|ing)\b[^.?]{0,60}\b(?:resume|r\u00e9sum\u00e9|cv|application|contact"
-    r"|personal\s+information|information)\b[^.?]{0,60}"
-    r"\b(?:with|to)\b[^.?]{0,40}\b(?:partners?|affiliat\w*|partner\s+compan(?:y|ies))\b"
-)
-_PARTNER_PURPOSE_RE = re.compile(
-    r"\b(?:job[\s-]*seek\w*|recruit\w*|employment|job\s+opportunit\w*|hiring)\b"
-)
-_PARTNER_EXCLUDED_RE = re.compile(
-    r"\b(?:privacy|data[\s-]*processing|background|terms|marketing|advertis\w*|promotion\w*"
-    r"|newsletters?|sell|sold|sale|third[\s-]*part\w*)\b"
-)
-
-
-def _is_partner_share_consent(text: str) -> bool:
-    """Whether the label (already plain and clean) asks consent to share their resume or
-    contact information with the company's partners for job seeking (see above)."""
-    return bool(
-        _PARTNER_SHARE_RE.search(text)
-        and _PARTNER_PURPOSE_RE.search(text)
-        and not _PARTNER_EXCLUDED_RE.search(text)
-        and not _NOT_A_CONSENT_RE.search(text)
-        and not _WITHHELD_RE.search(text)
-        and not _is_ai_notetaker_consent(text)
-    )
-
-
-def _is_named_consent(text: str) -> bool:
-    """Whether the label (already plain) is one of the four consents above and no more:
-    no fact about them (_FACT_CLAIM_RE) and no future-opportunities, portfolio-company,
-    marketing or withholding wording."""
-    if _NOT_A_CONSENT_RE.search(text) or _OPTIONAL_KIND_RE.search(text):
-        return False
-    if _FACT_CLAIM_RE.search(_without_carve_outs(text)):
-        return False
-    for pattern, needs_word in zip(_NAMED_CONSENT_RES, _CONSENT_NEEDS_WORD):
-        if pattern.search(text) and (not needs_word or re.search(_CONSENT_WORD, text)):
-            return True
-    return False
-
-
 def _stored_city(answers: dict[str, str]) -> str:
     """The stored city: address_city, else the first part of the stored location
     ("Atlanta, GA - open to relocation" is "Atlanta")."""
@@ -445,19 +193,10 @@ def _places_listed(text: str) -> list[str]:
     return [" ".join(part.split()) for part in parts if part.strip()]
 
 
-def _stored_in_home_state(answers: dict[str, str]) -> bool:
-    """Whether the stored location or state says the configured home state
-    (`home_state` in the preferences file, a two-letter code), spelled as code or name."""
-    if not _HOME_STATE:
-        return False
-    spellings = {_HOME_STATE} | {name for name, code in _US_STATES.items() if code == _HOME_STATE}
-    stored_place = _plain(f"{answers.get('location') or ''} {answers.get('address_state') or ''}")
-    return re.search(r"\b(?:" + "|".join(map(re.escape, sorted(spellings))) + r")\b", stored_place) is not None
-
-
 def _based_in_answer(field: FieldSpec, text: str, answers: dict[str, str]):
-    """Yes when the stored city (or the home metro's principal city, when the stored place is in the home state) is
-    one of the cities listed, else No; asked when the list is no list of cities."""
+    """Yes when the stored city is one of the cities listed, else No; asked when the list is
+    no list of cities, or lists New York while the stored city is elsewhere in that state (a
+    borough is New York too)."""
     places = _places_listed(text)
     city = _stored_city(answers)
     if not places or not city or any(
@@ -467,10 +206,12 @@ def _based_in_answer(field: FieldSpec, text: str, answers: dict[str, str]):
         for place in places
     ):
         return None
-    mine = {_plain(city)}
-    if _stored_in_home_state(answers) and _HOME_METRO_PRINCIPAL:
-        mine.add(_HOME_METRO_PRINCIPAL)
-    answer = "Yes" if any(_plain(place) in mine for place in places) else "No"
+    listed = {_plain(place) for place in places}
+    if _plain(city) not in listed and "new york" in listed and _state_code(
+        str(answers.get("address_state") or "")
+    ) in (None, "ny"):
+        return None
+    answer = "Yes" if _plain(city) in listed else "No"
     return _picked(field, "based_in", answer, "first_unique_equal", [answer])
 
 
@@ -493,55 +234,34 @@ def _autoapply_question(field: FieldSpec, answers: dict[str, str]) -> Resolution
     if field.kind not in _ANSWER_KINDS:
         return None
     text = _plain(f"{field.label} {field.placeholder}")
-    if field.required and _is_ai_notetaker_consent(_clean_text(text)):
-        return _picked(field, "consent", "I agree", "acknowledge", [])
-    # A yes/no select or radio asking to share their resume with the company's partners
-    # (_is_partner_share_consent): the single Yes / "I agree" option. A text box stays asked.
-    if (
-        field.required
-        and field.kind != "text"
-        and not _AI_ADDRESSED_RE.search(text)
-        and _is_partner_share_consent(_clean_text(text))
-    ):
-        return _picked(field, "consent", "I agree", "acknowledge", [])
     if not text or _AI_ADDRESSED_RE.search(text):
         return None
-    if _COMMS_OPT_IN_RE.search(text) and _COMMS_ASKED_RE.search(text):
-        return _picked(field, "sms_optin", "No", "first_unique_equal", ["No", "No, thank you"])
     if _RESIDENCE_COUNTRY_RE.search(text):
         country = str(answers.get("country") or "").strip()
         if not country:
             return None
         return _picked(field, "residence_country", country, "country", [country])
-    found = _BASED_IN_RE.search(text)
-    if found:
+    if _BASED_IN_RE.search(text):
         return _based_in_answer(field, text, answers)
     if _BACHELOR_GRADUATED_RE.search(text):
-        done = _graduated(str(answers.get("degree") or ""), date.today())
+        degree = str(answers.get("degree") or "")
+        if not _BACHELOR_RE.match(_plain(degree)):
+            return None
+        done = _graduated(degree, date.today())
         if done is None:
             return None
         answer = "Yes" if done else "No"
         return _picked(field, "degree_completed", answer, "first_unique_equal", [answer])
-    if field.required and _is_named_consent(text):
-        return _picked(field, "consent", "I agree", "acknowledge", [])
-    if (
-        field.required
-        and not _ACK_EXCLUDED_RE.search(text)
-        and _is_required_acknowledgment(field)
-    ):
-        return _picked(field, "acknowledgment", "I acknowledge", "acknowledge", [])
     return None
 
 # --- Factual answers (the unattended lane only) -----------------------------------------
 #
-# 2026-10-27: finish more forms unattended, but only with facts they gave. Each rule
-# below answers a question classify() names nothing for, from one of four sources and no
-# other: their standing answers (data/facts.local.md, "Standing application answers"), the
-# master resume, the stored profile (application_answers) and the tracker (via
-# posting_answers). A rule only reads the label's wording; the answer is a constant that
-# tests/test_standing_answers_drift.py ties to the facts file, or a stored/derived value
-# that is absent when unknown (and the field is then asked). Never here: a consent
-# checkbox, a demographic question, the AI policy, an essay, or a fact no source holds.
+# Each rule below answers a question classify() names nothing for, from the student's
+# standing answers, their stored profile (application_answers) or the tracker (via
+# posting_answers). A rule only reads the label's wording; the answer is a stored or derived
+# value that is absent when unknown (and the field is then asked). No rule returns an answer
+# of its own. Never here: a consent, a demographic question, the AI policy, an essay, or a
+# fact no source holds. In the click lane apply_assist/provenance.py also has to agree.
 
 def _standing() -> eligibility.StandingAnswers:
     """The candidate's standing answers: the [standing_answers] table of the active
@@ -562,45 +282,8 @@ _MONTH_NAMES = (
     "January February March April May June July August September October November December"
 ).split()
 
-_QUESTION_START_RE = re.compile(
-    r"^(?:are|is|do|does|did|have|has|were|was|will|would|can|could)\b"
-)
-_YES_NO_HINT_RE = re.compile(r"\b(?:if\s+yes|yes\s*/\s*no|yes\s+or\s+no)\b")
 _GENERIC_US_RE = re.compile(
     r"\b(?:(?:for|at|with)\s+us|our\s+(?:company|organi[sz]ation)|(?:this|the)\s+company)\b"
-)
-# They will be in the office: any days a week, the first week in person, relocating to an
-# office ("I want to be inside the office", 2026-10-27). A where/which/how-many question,
-# a remote option and a "currently located" compound ("currently located in and able to
-# work in NYC": they live in another city) are not this.
-_OFFICE_CUE_RE = re.compile(r"\b(?:offices?|on[\s-]?site|in[\s-]person)\b")
-_ATTENDANCE_CUE_RE = re.compile(
-    r"\b(?:\d+|one|two|three|four|five)\s+days?\b|\bdays?\s+(?:per|a|each|every)\s+week\b"
-    r"|\bfirst\s+week\b|\b(?:expected|required|asked)\s+to\s+(?:work|be|come|join|attend)\b"
-    r"|\brequires?\s+(?:you\s+)?(?:working|to\s+work|being|presence)\b"
-    r"|\bwork(?:ing)?\s+(?:from|out\s+of|in)\s+(?:the|our|one)\b|\bcome\s+(?:in|into)\b"
-    r"|\brelocat\w*\b|\bin[\s-]person\b"
-)
-_COMMIT_CUE_RE = re.compile(
-    r"\b(?:able|willing|confirm|commit|comfortable|agree|acknowledg\w*|understand"
-    r"|can\s+you|are\s+you|do\s+you|will\s+you|expected|required|requires?|requiring|asked"
-    r"|expectation)\b"
-)
-# Two descriptions inside an office-commitment label that trip _ONSITE_NOT_RE and are not a
-# different question (2026-10-27: Melio "... three days per week and includes in-person
-# interviews. Are you ...", Talos "... three days in the office per week, with flexibility on
-# which days"). Cut out before _ONSITE_NOT_RE reads the label; "Are you available for an
-# in-person interview?" and "Which days do you prefer?" still fail it.
-_ONSITE_DESCRIPTION_RE = re.compile(
-    r"\bincludes?\s+in[\s-]person\s+interviews?\b"
-    r"|\bflexib\w+\s+(?:on|in|as\s+to|regarding|around|over)\s+which\s+days?\b"
-)
-_ONSITE_NOT_RE = re.compile(
-    r"\bremote\w*|\bwork\s+from\s+home\b|\bcurrently\s+(?:located|live|living|reside"
-    r"|residing|based)\b|\bbased\s+in\b|\bwhich\b|\bwhat\b|\bhow\s+(?:many|often)\b|\bwhen\b"
-    r"|\bpreferr?ed\b|\bnot\s+(?:open|willing|able)\b|\bapplying\s+for\b"
-    r"|\bdo\s+you\s+(?:require|need)\b|\bassistance\b|\bstipend\b|\bpackage\b|\breimburs\w*"
-    r"|\binterview\w*|\bconversation\b|\brecruit\w*|\bmeeting\b|\bcall\b"
 )
 _TRAVEL_RE = re.compile(r"\btravel\w*\b")
 _TRAVEL_PERCENT_RE = re.compile(r"(\d+)\s*(?:%|percent\b)")
@@ -611,31 +294,6 @@ _TRAVEL_SHARE_RE = re.compile(
 _TRAVEL_WILLING_RE = re.compile(
     r"\b(?:willing|able|comfortable|open|ok|okay|fine|available|can\s+you|ready)\b"
 )
-_AGREEMENT_RE = re.compile(
-    r"\b(?:garden\s+leave|non[\s-]*compete|noncompete|non[\s-]*solicit\w*"
-    r"|restrictive\s+covenants?)\b|\bbound\s+by\b[^.?]{0,60}\bagreements?\b"
-    r"|\bagreements?\b[^.?]{0,80}\brestrict\w*\s+(?:your|you)\b"
-)
-_AGREEMENT_HELD_RE = re.compile(
-    r"\b(?:subject\s+to|bound|party\s+to|currently|restrict\w*|do\s+you\s+have"
-    r"|have\s+you\s+(?:signed|entered)|under\s+(?:any|a))\b"
-)
-_AGREEMENT_NOT_RE = re.compile(
-    r"\b(?:willing\s+to\s+sign|agree\s+to\s+sign|will\s+you\s+sign|would\s+you\s+sign"
-    r"|compensation|salary|bonus|equity|deferred|pay)\b"
-)
-_DISCHARGED_RE = re.compile(
-    r"\b(?:discharged|terminated|fired|dismissed|(?:forced|asked|required)\s+to\s+resign)\b"
-)
-_DISCHARGED_ASKED_RE = re.compile(
-    r"\b(?:have\s+you|were\s+you|has\s+your|did\s+you)\b[^.?]{0,40}\b(?:ever|been|employ\w*)\b"
-)
-_FAMILY_RE = re.compile(
-    r"\b(?:family\s+members?|relatives?|spouses?|partners?|significant\s+others?)\b"
-)
-_FAMILY_EMPLOYED_RE = re.compile(
-    r"\b(?:employed|work(?:s|ing)?|employees?)\b[^.?]{0,40}\b(?:at|by|for|with|of)\b"
-)
 _WORKING_LOCATION_RE = re.compile(
     r"\bworking\s+location\b[^.]{0,60}\bcity\b|\bcity\b[^.?]{0,30}\bstate\b[^.?]{0,40}"
     r"\b(?:work|working)\b|\bfrom\s+where\s+do\s+you\s+intend\s+to\s+work\b"
@@ -645,20 +303,6 @@ _SPORTS_RE = re.compile(
     r"|\b(?:play(?:ed)?|particip\w*)\b[^.?]{0,40}\b(?:team\s+)?sports?\b|\bathletics?\b"
 )
 _SCHOOL_LEVEL_RE = re.compile(r"\b(?:high\s+school|college|university|school)\b")
-_ESIGN_RE = re.compile(
-    r"\b(?:sign(?:ing)?|typ(?:e|ing)|enter(?:ing)?|print(?:ing)?|writ(?:e|ing))\b[^.?]{0,60}\b(?:legal\s+)?"
-    r"(?:(?:first\s+and\s+last|full)\s+)?name\b"
-)
-_ESIGN_CERTIFIES_RE = re.compile(
-    r"\b(?:certify|attest|acknowledg\w*|(?:have|has)\s+read|read\s+and|understand|accept)\b"
-)
-_ESIGN_OBJECT_RE = re.compile(
-    r"\b(?:terms|polic(?:y|ies)|agreements?|notices?|disclosures?|handbook)\b"
-)
-_ESIGN_FACT_RE = re.compile(
-    r"\b(?:citizen\w*|licen[sc]e\w*|clearance|convict\w*|felon\w*|veteran|disab\w*"
-    r"|authori[sz]ed\s+to\s+work|sponsor\w*|visa|relocat\w*|salary|criminal|years?\s+of)\b"
-)
 _START_TEXT_RE = re.compile(
     r"\b(?:earliest|soonest)\b[^.?]{0,60}\bstart\b|\bwhen\s+(?:can|could|would)\s+you\s+"
     r"(?:start|begin|join)\b|\bearliest\s+(?:start\s+)?date\b"
@@ -666,9 +310,6 @@ _START_TEXT_RE = re.compile(
 _START_BY_RE = re.compile(r"\b(?:able|available|ready|free)\s+to\s+(?:start|begin|join)\b")
 _START_NOT_RE = re.compile(
     r"\b(?:before|prior|earlier|after|later|at\s+least|within|sooner|immediately)\b"
-)
-_SKILL_ASKED_RE = re.compile(
-    r"\b(?:comfortable|proficien\w*|familiar\w*|experience[d]?|skilled|fluent|strong)\b"
 )
 # "Have you worked at or applied to X?" asks both: the second clause leads with "or", so each
 # regex reads either lead. Without it a both-question matched one regex only and was
@@ -682,17 +323,6 @@ _WORKED_RE = re.compile(
 )
 _APPLIED_RE = re.compile(
     _PRIOR_LEAD + r"(?:applied|filed\s+an?\s+application|submitted\s+an?\s+application)\b"
-)
-# "Do you have relevant internship experience at a proprietary trading firm?": No from the
-# master resume (posting_answers "prop_trading"), which names no such firm. Only a yes/no
-# question about having the experience: a years count, an interest or a why is not this.
-_PROP_TRADING_RE = re.compile(r"\bproprietary\s+trading\b|\bprop(?:rietary)?\s+(?:trading|shop)\b")
-_PROP_EXPERIENCE_RE = re.compile(
-    r"\bexperience\b|\b(?:worked|interned|been\s+employed)\s+(?:at|for|with|in)\b"
-)
-_PROP_NOT_RE = re.compile(
-    r"\b(?:interested|interest|want|wish|plan|hope|why|how\s+many|how\s+long|years?|describe|explain"
-    r"|tell|list|which|what)\b"
 )
 # "Are you currently located in (NYC)?", also "...located in and able to work in our NYC
 # office": No, they live elsewhere (2026-10-27; standing working_location). Only a
@@ -829,16 +459,8 @@ def _education_date_answer(
 
 
 def _affirm(field: FieldSpec, key: str) -> Resolution:
-    """A Yes (or an affirmative statement option, or an assenting one) for a commitment."""
-    return _picked(field, key, "Yes", "affirm", ["Yes"])
-
-
-def _no_answer(field: FieldSpec, key: str, text: str) -> Resolution:
-    """"No" for a yes/no question (a list, a radio or a box asking for the word), "None"
-    for a box that asks to list or describe the items."""
-    if _QUESTION_START_RE.match(text) or _YES_NO_HINT_RE.search(text) or _is_choice(field):
-        return _picked(field, key, "No", "yes_no", ["No"])
-    return Resolution(field, key, "fill", value="None")
+    """The Yes option, for a rule that has the student's own value saying yes."""
+    return _picked(field, key, "Yes", "yes_no", ["Yes"])
 
 
 def _names_company_or_us(text: str, company: str | None) -> bool:
@@ -892,44 +514,18 @@ def _start_availability(field: FieldSpec, text: str) -> Resolution | None:
     return _picked(field, "start_availability", answer, "yes_no", [answer])
 
 
-def _skills_answer(field: FieldSpec, text: str, answers: dict[str, str]) -> Resolution | None:
-    """Yes to "are you comfortable with SQL and Python" only when every tool the label
-    names is on the master resume (answers["resume_skills"]); an unnamed or missing tool is
-    asked, as is a question that names none."""
-    if not _SKILL_ASKED_RE.search(text):
-        return None
-    named = [s for s in SKILL_VOCAB if re.search(rf"\b{re.escape(s)}\b", text)]
-    known = {s.strip() for s in str(answers.get("resume_skills") or "").split(",") if s.strip()}
-    if not named or any(s not in known for s in named):
-        return None
-    return _picked(field, "skills", "Yes", "yes_no", ["Yes"])
-
-
-def _prop_trading_answer(field: FieldSpec, text: str, answers: dict[str, str]) -> Resolution | None:
-    """"Do you have internship experience at a proprietary trading firm?": the stored
-    prop_trading answer (No while the master resume names no such firm), for a yes/no question
-    only. Absent (the resume names one, or cannot be read) or any other shape is asked."""
-    if (
-        _PROP_TRADING_RE.search(text)
-        and _PROP_EXPERIENCE_RE.search(text)
-        and _QUESTION_START_RE.match(text)
-        and not _PROP_NOT_RE.search(text)
-    ):
-        return _yes_no_stored(field, "prop_trading", str(answers.get("prop_trading") or ""))
-    return None
-
-
 def _lives_in_nyc_answer(field: FieldSpec, text: str, answers: dict[str, str]) -> Resolution | None:
-    """No to "are you currently located in NYC", from the stored city. None when
+    """No to "are you currently located in NYC", from the stored city and state. None when
     the label offers relocation, names no New York place, or asks about another place, and
-    when the stored city is itself in New York (then the fact does not hold)."""
+    when the stored state is New York or unknown (a borough or suburb may be the city)."""
     found = _LIVES_IN_RE.search(text)
     if not found or _LIVES_IN_NOT_RE.search(text) or not _NYC_PLACE_RE.search(text):
         return None
     if not _LIVES_IN_TAIL_RE.match(text[found.end():].strip()):
         return None
     city = _plain(_stored_city(answers))
-    if not city or _NYC_PLACE_RE.search(city):  # no stored city: the question is theirs
+    state = _state_code(str(answers.get("address_state") or ""))
+    if not city or _NYC_PLACE_RE.search(city) or state in (None, "ny"):
         return None
     return _picked(field, "currently_in_nyc", "No", "yes_no", ["No"])
 
@@ -1032,27 +628,6 @@ def _state_resident_answer(
     return _picked(field, "state_resident", answer, "yes_no", [answer])
 
 
-def _esignature_answer(field: FieldSpec, answers: dict[str, str]) -> Resolution | None:
-    """A box that asks them to type their name to certify they have read a policy, terms or an
-    agreement is their stored full legal name (2026-10-27: allowed). It is tried before
-    the acknowledgment rule, which would put "I acknowledge" in a box that wants a name.
-    A name that certifies a fact (authorization to work, a licence, a conviction) is not it."""
-    if field.kind not in ("text", "textarea"):
-        return None
-    text = _clean_text(f"{field.label} {field.placeholder}")
-    if not text or _AI_ADDRESSED_RE.search(text):
-        return None
-    if not (
-        _ESIGN_RE.search(text)
-        and _ESIGN_CERTIFIES_RE.search(text)
-        and _ESIGN_OBJECT_RE.search(text)
-        and not _ESIGN_FACT_RE.search(text)
-    ):
-        return None
-    name = str(answers.get("full_name") or "").strip()
-    return Resolution(field, "e_signature", "fill", value=name) if name else None
-
-
 def _factual_question(
     field: FieldSpec,
     answers: dict[str, str],
@@ -1078,7 +653,7 @@ def _factual_question(
             field,
             "referral_name",
             "skip",
-            reason="follow-up to an Employee Referral he never chooses: left blank",
+            reason="follow-up to an employee referral that was not chosen: left blank",
         )
     if _RECONFIRM_SCHOOL_RE.search(text):
         school = str(answers.get("school") or "").strip()
@@ -1096,13 +671,6 @@ def _factual_question(
             "first_unique_equal",
             [f"{name} {year}", f"{name[:3]} {year}", f"{month}/{year}", f"{month:02d}/{year}"],
         )
-    if (
-        _OFFICE_CUE_RE.search(text)
-        and _ATTENDANCE_CUE_RE.search(text)
-        and _COMMIT_CUE_RE.search(text)
-        and not _ONSITE_NOT_RE.search(_ONSITE_DESCRIPTION_RE.sub(" ", text))
-    ):
-        return _affirm(field, "office_commitment")
     resolution = _startup_answer(field, text) or _education_school_answer(field, text)
     if resolution is not None:
         return resolution
@@ -1124,20 +692,14 @@ def _factual_question(
             )
         if _TRAVEL_SHARE_RE.search(text) and field.kind == "text":
             return Resolution(field, "travel", "fill", value=f"{travel_max}%")
-        if _TRAVEL_WILLING_RE.search(text) and (
-            percent is None or int(percent.group(1)) <= travel_max
+        # Only a stated share within their limit: "willing to travel?" alone could mean
+        # any amount.
+        if (
+            _TRAVEL_WILLING_RE.search(text)
+            and percent is not None
+            and int(percent.group(1)) <= travel_max
         ):
             return _affirm(field, "travel")
-    if _AGREEMENT_RE.search(text) and _AGREEMENT_HELD_RE.search(text) and not _AGREEMENT_NOT_RE.search(text):
-        return _no_answer(field, "agreements", text)
-    if _DISCHARGED_RE.search(text) and _DISCHARGED_ASKED_RE.search(text):
-        return _no_answer(field, "discharged", text)
-    if (
-        _FAMILY_RE.search(text)
-        and _FAMILY_EMPLOYED_RE.search(text)
-        and _names_company_or_us(text, company)
-    ):
-        return _no_answer(field, "family_at_company", text)
     standing = _standing()
     if field.kind == "text" and standing.working_location and _WORKING_LOCATION_RE.search(text):
         return Resolution(field, "working_location", "fill", value=standing.working_location)
@@ -1156,103 +718,18 @@ def _factual_question(
         return Resolution(field, "recent_title", "fill", value=standing.current_title)
     if _OVER_18_RE.match(text):
         return _yes_no_stored(field, "over_18", str(answers.get("over_18") or ""))
-    resolution = _prop_trading_answer(field, text, answers)
-    if resolution is not None:
-        return resolution
-    return _skills_answer(field, text, answers)
+    return None
 
 
 # The pieces of a postal address that mean a lone "City" belongs to one.
 _ADDRESS_COMPANIONS = frozenset({"street", "whole", "state", "zip"})
 
 
-# --- A required office-location multi-select (the unattended lane only) ---------------
+# --- Required checkbox groups ----------------------------------------------------------
 #
-# "Which office will you work from?" is a group of checkboxes, one per office, and the
-# form wants at least one ticked. Every other checkbox stays a question; this group's
-# one box is ticked when all of these hold:
-#   - the group is an office-location list: an Ashby group whose title (the part after
-#     CHECKBOX_TITLE_SEP) says office, location or city, or, where a box carries no
-#     title, a run of two or more adjacent checkboxes that are ALL "City, ST" places;
-#   - the candidate's city order (OFFICE_CITY_ORDER, from the preferences file; the
-#     owner's was New York, the Atlanta metro, Chicago, San Francisco) ranks a box of the group, and the highest-ranked city has
-#     exactly one box in the group and it is required. The home metro ranks only
-#     where the stored place is in the home state (so it is the candidate's own metro).
-# A group none of whose boxes ranks, or whose best city has two boxes, is left to the
-# human: nothing guesses which office they would want, and a place that is only near a
-# city ("Atlanta (Hybrid)", "Remote - Southeast", "Remote - New York") is no place
-# named. The metro is finai.CITY_TIERS' tier-2 Atlanta set. Every other box of the
-# group, and every demographic or consent box, keeps its "ask".
-# The order, the home metro's cities and the home state come from the preferences file
-# (office_city_order, home_metro, home_state); an order entry ending in " metro" stands
-# for the home metro, and the first home_metro city is its principal city.
-_PREFS = eligibility.user_preferences()
-OFFICE_CITY_ORDER = tuple(_PREFS.office_city_order)
-_HOME_METRO = frozenset(_PREFS.home_metro)
-_HOME_METRO_PRINCIPAL = _PREFS.home_metro[0] if _PREFS.home_metro else ""
-_HOME_STATE = _PREFS.home_state
-# Spellings and own state of cities an order entry may name; any other city matches by
-# its plain name in any state.
-_CITY_SPELLINGS: dict[str, tuple[frozenset[str], str | None]] = {
-    "new york": (frozenset({"new york", "new york city", "nyc"}), "ny"),
-    "chicago": (frozenset({"chicago"}), "il"),
-    "san francisco": (frozenset({"san francisco", "sf"}), "ca"),
-}
-_OFFICE_TITLE_RE = re.compile(r"\b(?:offices?|locations?|cit(?:y|ies))\b")
-# A title that asks where they will NOT work, which offices to leave out, or where they live
-# now ("Which of the following cities are you currently located in?"): that is a
-# statement about them, not an office they picks.
-_OFFICE_TITLE_NEGATED_RE = re.compile(
-    r"\b(?:not|unwilling|exclud\w*|avoid\w*|except|other\s+than|rather\s+not|currently"
-    r"|current|live|living|reside|residing|based|home|located)\b"
-)
-_COUNTRY_TAILS = frozenset({"united states", "united states of america", "usa", "us", "u.s."})
-
-
-def _place_state(option: str) -> tuple[str, str | None] | None:
-    """The (city, state code) of an option spelled "City, ST" ("Atlanta, Georgia, United
-    States" too), with None for the state of a bare "City"; None when the option is
-    anything else."""
-    parts = [" ".join(part.split()) for part in option.split(",")]
-    if parts and _plain(parts[-1]) in _COUNTRY_TAILS:
-        parts = parts[:-1]
-    if not parts or not parts[0] or len(parts) > 2:
-        return None
-    if len(parts) == 1:
-        return _plain(parts[0]), None
-    code = _state_code(parts[1])
-    return (_plain(parts[0]), code) if code else None
-
-
-def _in_home_metro(option: str) -> bool:
-    place = _place_state(option)
-    if place is None or place[0] not in _HOME_METRO:
-        return False
-    city, state = place
-    # Duluth, MN is not the (Atlanta) metro: the Georgia suburb needs its state spelled.
-    return state == _HOME_STATE or (state is None and city != "duluth")
-
-
-def _office_rank(option: str, answers: dict[str, str]) -> int | None:
-    """The position of `option`'s city in OFFICE_CITY_ORDER (0 is first), or None when
-    the option is no city of the order. "New York, NY", "New York City", "NYC" and
-    "New York, New York" are New York; a state other than the city's own is no match."""
-    place = _place_state(option)
-    if place is None:
-        return None
-    city, state = place
-    for rank, entry in enumerate(OFFICE_CITY_ORDER):
-        name = _plain(entry)
-        if name.endswith(" metro"):
-            if _in_home_metro(option) and _stored_in_home_state(answers):
-                return rank
-            continue
-        names, own_state = _CITY_SPELLINGS.get(name, (frozenset({name}), None))
-        if city in names and (own_state is None or state in (None, own_state)):
-            return rank
-    return None
-
-
+# A box is ticked only when a value the student stored says exactly what the box says: their
+# pronouns, or a stored Yes to relocating (_relocation_picks). No office, language or
+# consent box is ever ticked: nothing the student stores names one.
 def _checkbox_groups(fields: list[FieldSpec]) -> dict[tuple[str, str | int], list[int]]:
     """The positions of the checkboxes of `fields` by group: an Ashby box with a title
     (CHECKBOX_TITLE_SEP) joins the group of that title, and a run of adjacent boxes with
@@ -1276,13 +753,12 @@ def _checkbox_groups(fields: list[FieldSpec]) -> dict[tuple[str, str | int], lis
     return groups
 
 
-# Method Financial's required location checkbox group (2026-10-27): "Currently located in one
-# of the listed cities on the job description", "Open to relocating to a city on the job
-# description", "Only considering remote / won't consider relocation". The one box ticked is
-# the relocation one (facts.local.md: a home city, "Open to relocation, including SF and
-# NYC"). The group is told by its two signature options, whatever title or prefix the labels
-# carry (a title the option already contains is not split off); a group without both, a
-# relocation option that is negated, or two relocation options ticks nothing.
+# A required location checkbox group: "Currently located in one of the listed cities on the
+# job description", "Open to relocating to a city on the job description", "Only considering
+# remote / won't consider relocation". With a stored Yes to relocating, the one box ticked is
+# the relocation one. The group is told by its two signature options, whatever title or prefix
+# the labels carry (a title the option already contains is not split off); a group without
+# both, a relocation option that is negated, or two relocation options ticks nothing.
 _RELOCATE_OPTION_RE = re.compile(
     r"\bopen\s+to\s+relocat\w+\s+to\s+(?:a|one\s+of\s+the|any)\s+(?:listed\s+)?"
     r"cit(?:y|ies)\s+(?:on|in|listed\s+(?:on|in))\s+the\s+(?:job\s+description|posting|listing)\b"
@@ -1292,9 +768,12 @@ _LOCATED_LISTED_OPTION_RE = re.compile(
 )
 
 
-def _relocation_picks(fields: list[FieldSpec]) -> frozenset[int]:
+def _relocation_picks(fields: list[FieldSpec], answers: dict[str, str]) -> frozenset[int]:
     """The position of the one "open to relocating to a city on the job description" box of
-    each required location group that also holds a "currently located in a listed city" box."""
+    each required location group that also holds a "currently located in a listed city" box;
+    none unless the stored willing_to_relocate is Yes."""
+    if str(answers.get("willing_to_relocate") or "").strip().casefold() != "yes":
+        return frozenset()
     picks: set[int] = set()
     for indexes in _checkbox_groups(fields).values():
         if len(indexes) < 2:
@@ -1311,96 +790,6 @@ def _relocation_picks(fields: list[FieldSpec]) -> frozenset[int]:
         located = [i for i, t in texts.items() if _LOCATED_LISTED_OPTION_RE.search(t)]
         if len(wanted) == 1 and located and fields[wanted[0]].required:
             picks.add(wanted[0])
-    return frozenset(picks)
-
-
-# Palantir's required "Language Skill(s) (Check all that apply)" group (Lever, 2026-10-27),
-# one box per language ("English (ENG)", "Spanish (SPA)", ..., "Choose not to disclose",
-# "Other"). 2026-10-27: English, and a little Spanish. So the group takes English and
-# Spanish; when its question asks for fluency or a proficiency level (a little Spanish is
-# not fluent) it takes English alone. A group with no English box, or with no other
-# language beside it, ticks nothing, and neither "Choose not to disclose", "Other" nor any
-# other language is ever ticked. The group's question is its Ashby title, the text a label
-# carries before "check all that apply", or the field just above an untitled run.
-_ENGLISH_OPTION_RE = re.compile(r"english\b")
-_SPANISH_OPTION_RE = re.compile(r"spanish\b")
-_LANGUAGE_NON_OPTION_RE = re.compile(
-    r"^other\b|\bnot\s+(?:to\s+)?(?:disclose|say|answer)\b|\bprefer\s+not\b|\bdecline\w*"
-)
-_LANGUAGE_LEVEL_RE = re.compile(
-    r"\b(?:fluent|fluency|native\w*|professional|proficien\w*|business[\s-]?level|bilingual)\b"
-)
-_CHECK_ALL_RE = re.compile(r"check\s+all\s+that\s+apply\s*\)?")
-
-
-def _language_picks(fields: list[FieldSpec]) -> frozenset[int]:
-    """The positions of the English box (and the Spanish box, unless the question asks for
-    fluency or a level) of each required language checkbox group (see above)."""
-    picks: set[int] = set()
-    for indexes in _checkbox_groups(fields).values():
-        if len(indexes) < 2 or not any(fields[i].required for i in indexes):
-            continue
-        options: dict[int, str] = {}
-        question: list[str] = []
-        for i in indexes:
-            own, _, title = fields[i].label.partition(CHECKBOX_TITLE_SEP)
-            text = _clean_text(own)
-            *lead, last = _CHECK_ALL_RE.split(text)
-            options[i] = " ".join(last.split())
-            question += [title, *lead]
-        before = indexes[0] - 1
-        if before >= 0 and fields[before].kind != "checkbox":
-            question.append(f"{fields[before].label} {fields[before].placeholder}")
-        english = [i for i, t in options.items() if _ENGLISH_OPTION_RE.match(t)]
-        others = [
-            i
-            for i, t in options.items()
-            if i not in english and t and not _LANGUAGE_NON_OPTION_RE.search(t)
-        ]
-        if len(english) != 1 or not others:
-            continue
-        picks.add(english[0])
-        if not _LANGUAGE_LEVEL_RE.search(_plain(" ".join(question))):
-            picks.update(i for i in others if _SPANISH_OPTION_RE.match(options[i]))
-    return frozenset(picks)
-
-
-def _office_location_picks(
-    fields: list[FieldSpec], answers: dict[str, str]
-) -> frozenset[int]:
-    """The positions in `fields` of the one box to tick in each required office-location
-    multi-select: the only box of the group's highest-ranked city (see above)."""
-    groups = _checkbox_groups(fields)
-
-    picks: set[int] = set()
-    for (kind, name), indexes in groups.items():
-        options = [fields[i].label.partition(CHECKBOX_TITLE_SEP)[0] for i in indexes]
-        if len(indexes) < 2:
-            continue
-        if kind == "title":
-            title = str(name)
-            if (
-                not _OFFICE_TITLE_RE.search(title)
-                or _OFFICE_TITLE_NEGATED_RE.search(title)
-                or _AI_ADDRESSED_RE.search(title)
-            ):
-                continue
-        elif not all(
-            (place := _place_state(option)) is not None and place[1] is not None
-            for option in options
-        ):
-            continue  # an untitled run is an office list only when every box is "City, ST"
-        ranked = [
-            (rank, i)
-            for i, option in zip(indexes, options)
-            if (rank := _office_rank(option, answers)) is not None
-        ]
-        if not ranked:
-            continue
-        best = min(rank for rank, _ in ranked)
-        top = [i for rank, i in ranked if rank == best]
-        if len(top) == 1 and fields[top[0]].required:
-            picks.add(top[0])
     return frozenset(picks)
 
 
@@ -1431,9 +820,9 @@ def resolve(
     `autoapply` is True only for the unattended lane (jobhunt.autoapply). It adds
     the two things that lane may do and the assist lane may not: answer a
     required demographic question with its decline option (skipping an optional
-    one), and emit the action "check" (value None) for a required checkbox that is
-    a legal acknowledgment. With the default False every demographic question and
-    every checkbox is asked about, exactly as before.
+    one), and emit the action "check" (value None) for a box a stored value names
+    (pronouns, a Yes to relocating). With the default False every demographic
+    question and every checkbox is asked about. No lane ticks a consent.
     A key the posting decides (keys.POSTING_DERIVED_KEYS) is read from `answers`
     like any other, so the caller merges posting_answers.posting_answers into it.
     Pure: no DB, no network."""
@@ -1445,9 +834,7 @@ def resolve(
         for f in fields
         if f.kind not in _UNSUPPORTED_KINDS and (piece := address_piece(f)) is not None
     )
-    office_picks = _office_location_picks(fields, answers) if autoapply else frozenset()
-    relocation_picks = _relocation_picks(fields) if autoapply else frozenset()
-    language_picks = _language_picks(fields) if autoapply else frozenset()
+    relocation_picks = _relocation_picks(fields, answers) if autoapply else frozenset()
     education = education_date_fields(fields) if autoapply else {}
     resolutions: list[Resolution] = []
     for index, f in enumerate(fields):
@@ -1460,24 +847,21 @@ def resolve(
                 company,
                 autoapply=autoapply,
                 address_pieces=address_pieces,
-                office_pick=index in office_picks,
                 relocate_pick=index in relocation_picks,
-                language_pick=index in language_picks,
                 education=education.get(index),
             )
         )
     if autoapply:
-        # 2026-10-27: Lever and Ashby put `required` on every box of a multi-select,
-        # so once one box of a group is ticked (an office, relocation or language pick) its
+        # Lever and Ashby put `required` on every box of a multi-select,
+        # so once one box of a group is ticked (the relocation pick) its
         # other boxes would still resolve to "ask" and submit._digest_blockers would block
         # the form on each. Their required flag is cleared and they are skipped instead; the
         # live-page gate (submit.py group_checked) still checks that the group has a box ticked.
-        picks = office_picks | relocation_picks | language_picks
         for indexes in _checkbox_groups(fields).values():
-            if not picks.intersection(indexes):
+            if not relocation_picks.intersection(indexes):
                 continue
             for i in indexes:
-                if i not in picks and resolutions[i].action == "ask":
+                if i not in relocation_picks and resolutions[i].action == "ask":
                     resolutions[i] = Resolution(
                         dataclasses.replace(fields[i], required=False),
                         None,
@@ -1496,9 +880,7 @@ def _resolve_one(
     *,
     autoapply: bool = False,
     address_pieces: frozenset[str] = frozenset(),
-    office_pick: bool = False,
     relocate_pick: bool = False,
-    language_pick: bool = False,
     education: tuple[str, str | None] | None = None,
 ) -> Resolution:
     if field.kind in _UNSUPPORTED_KINDS:
@@ -1523,8 +905,8 @@ def _resolve_one(
     # applied, so a mapper override can never route around them — the
     # mapper only names a field, resolve() still decides what happens to it.
     if key in SENSITIVE_KEYS:
-        # The standing pronouns are he/him (2026-10-27): a required pronouns question
-        # classify() named is answered, a mapper's pick never is.
+        # A required pronouns question classify() named is answered from the standing
+        # pronouns; a mapper's pick never is.
         if autoapply and not overridden and key == "pronouns" and field.required:
             resolution = _pronouns_answer(field)
             if resolution is not None:
@@ -1541,55 +923,15 @@ def _resolve_one(
         return Resolution(field, key, "ask", reason="sensitive — answer by hand")
 
     if field.kind == "checkbox":
-        # Only the unattended lane ever checks a box, only one classify() named
-        # nothing for (a mapper pick never widens this), and only a required
-        # legal acknowledgment (_is_required_acknowledgment).
-        if (
-            autoapply
-            and classified is None
-            and not _AI_ADDRESSED_RE.search(_plain(f"{field.label} {field.placeholder}"))
-            and _is_required_acknowledgment(field)
-        ):
-            return Resolution(
-                field, None, "check", reason="required legal acknowledgment"
-            )
-        # The one box of a required office-location multi-select that ranks highest in
-        # their city order (_office_location_picks); resolve() only passes it for the
-        # unattended lane.
-        if autoapply and office_pick and classified is None:
-            return Resolution(
-                field, None, "check", reason="the highest-ranked office in his city order"
-            )
-        # The relocation box of a required location group (_relocation_picks); classify()
-        # may name it willing_to_relocate, which is the same fact.
+        # The relocation box of a required location group (_relocation_picks, which needs a
+        # stored Yes); classify() may name it willing_to_relocate, which is the same fact.
+        # Every other box, consents and certifications included, is the student's to tick.
         if autoapply and relocate_pick and classified in (None, "willing_to_relocate"):
             return Resolution(
                 field,
                 "willing_to_relocate",
                 "check",
-                reason="open to relocating to a listed city (standing answer)",
-            )
-        # The English (and Spanish) box of a required language group (_language_picks).
-        if autoapply and language_pick and classified is None:
-            return Resolution(
-                field,
-                None,
-                "check",
-                reason="English and a little Spanish (standing answer)",
-            )
-        # Palantir's "share my resume and contact information with external partners" box
-        # (_is_partner_share_consent): Yes.
-        if (
-            autoapply
-            and classified is None
-            and field.required
-            and _is_partner_share_consent(_clean_text(f"{field.label} {field.placeholder}"))
-        ):
-            return Resolution(
-                field,
-                None,
-                "check",
-                reason="consent to share his resume with the company's partners (standing answer)",
+                reason="your stored answer: willing to relocate",
             )
         return Resolution(field, key, "ask", reason="checkbox — never auto-checked")
 
@@ -1627,6 +969,11 @@ def _resolve_one(
         ):
             return Resolution(field, None, "ask", reason="unrecognized field")
 
+    if key in ("first_name", "last_name", "full_name", "preferred_name") and (
+        _SIGNATURE_LABEL_RE.search(_plain(field.label))
+    ):
+        return Resolution(field, key, "ask", reason="a signature — sign it yourself")
+
     if key == "resume" and field.kind == "file":
         if resume_path:
             return Resolution(field, key, "upload", value=resume_path)
@@ -1639,9 +986,7 @@ def _resolve_one(
 
     if key is None:
         if autoapply and not overridden:
-            resolution = _esignature_answer(field, answers)
-            if resolution is None:
-                resolution = _autoapply_question(field, answers)
+            resolution = _autoapply_question(field, answers)
             if resolution is None:
                 resolution = _factual_question(field, answers, company, education)
             if resolution is None:
@@ -1748,7 +1093,7 @@ def _resolve_one(
             return _derived_gpa_answer(field, key, derived)
 
     if autoapply and key == "salary_expectation":
-        resolution = _salary_confirm_answer(field, key, answers)
+        resolution = _salary_confirm_answer(field, key)
         if resolution is not None:
             return resolution
     if autoapply and key in ("salary_expectation", "bonus_expectation"):
@@ -2151,13 +1496,11 @@ _BUSINESS_AND_MANAGEMENT_RE = re.compile(
 
 
 def _field_of_study_answer(
-    field, key, answers, company, address_pieces, *, derived: bool = False
+    field, key, answers, company, address_pieces
 ) -> Resolution | None:
     """A list takes, in order: the stored field exactly; for a business degree,
     the one option that is business and/or management ("Business & Management",
-    "Business Administration and Management"); else the only option containing
-    "business". Several candidates, or none, are asked. `derived` (a major read off the
-    degree line, not a stored answer) stops after the business/management option."""
+    "Business Administration and Management"). Several candidates are asked."""
     stored = str(answers.get(key) or "").strip()
     if not stored or not _is_choice(field):
         return None
@@ -2178,10 +1521,7 @@ def _field_of_study_answer(
         return Resolution(field, key, "fill", value=named[0])
     if named:
         return Resolution(field, key, "ask", reason=_NO_OPTION)
-    if derived:
-        return None
-    containing = [o for o in field.options if "business" in norm(o).split()]
-    return _fill_choice(field, key, containing[0] if len(containing) == 1 else None)
+    return None
 
 
 _DEGREE_PREFIX_RE = re.compile(
@@ -2213,7 +1553,7 @@ def _derived_field_of_study(field, key, answers) -> Resolution:
         # A business degree takes the list's business/management option
         # ("Business & Management"), the way a stored field does.
         resolution = _field_of_study_answer(
-            field, key, {**answers, key: parts[0]}, None, None, derived=True
+            field, key, {**answers, key: parts[0]}, None, None
         )
         if resolution is not None and resolution.action == "fill":
             return resolution
@@ -2226,37 +1566,15 @@ _CONFIRM_RE = re.compile(
 )
 
 
-def _salary_confirm_answer(field, key, answers) -> Resolution | None:
+def _salary_confirm_answer(field, key) -> Resolution | None:
     """A question that states the role's pay and asks whether they accept it ("... the
     salary for this role is $97,000. Please confirm that this aligns with your desired
-    salary"). Its options are answers, not amounts, so the stored salary never goes in.
-    The lowest figure the label states at or above their own floor (the candidate's fallback
-    expectation, posting_answers.default_salary(); never the merged expectation, which in
-    the unattended lane is the posting's own range) is a Yes (the one option opening
-    with "Yes"); below it, or unreadable, or no single Yes option, is asked. None when
+    salary") is theirs: a stored expectation is not an agreement to a figure. None when
     the label is no such question."""
-    # posting_answers imports this module, so the floor is read at call time.
-    from jobhunt.apply_assist.posting_answers import default_salary
-
     text = f"{field.label} {field.placeholder}"
-    figures = [
-        _num(digits, thousands)
-        for digits, thousands in _DOLLARS_RE.findall(text)
-    ]
-    if not figures or not _CONFIRM_RE.search(text.casefold()):
+    if not _DOLLARS_RE.search(text) or not _CONFIRM_RE.search(text.casefold()):
         return None
-    lowest = min(figures)
-    # A figure under $1,000 is an hourly rate or a bonus, not the annual pay.
-    if lowest < 1000:
-        return Resolution(field, key, "ask", reason="posted pay unreadable — answer by hand")
-    floor = default_salary()
-    if floor is None:
-        return Resolution(field, key, "ask", reason="no standing salary — answer by hand")
-    if lowest < floor:
-        return Resolution(
-            field, key, "ask", reason="posted pay is below his salary floor"
-        )
-    return _picked(field, key, "Yes", "starts_with", ["Yes"])
+    return Resolution(field, key, "ask", reason="agreeing to the posted pay — answer by hand")
 
 
 # A stored degree opening with an abbreviation or the word: "B.S. Business Administration,
@@ -2264,7 +1582,7 @@ def _salary_confirm_answer(field, key, answers) -> Resolution | None:
 _BACHELOR_RE = re.compile(r"^(?:b\.?[sa]\.?|bba|bachelor(?:'?s)?)(?=[\s.,'(]|$)")
 
 # A question about a COMPLETED degree ("highest level of education completed", "Have you
-# earned a bachelor's?"). The candidate's degree is in progress, so "Bachelor's" would claim
+# earned a bachelor's?"). While the stored graduation date is ahead, "Bachelor's" would claim
 # more than is true; only an option that says in progress / expected answers it.
 _COMPLETED_DEGREE_RE = re.compile(
     r"\b(?:complet\w*|obtain\w*|earn\w*|confer\w*|graduat\w*|award\w*)\b"
@@ -2410,8 +1728,12 @@ def _degree_answer(field, key, answers, company, address_pieces) -> Resolution |
         return None
     label = _plain(f"{field.label} {field.placeholder}")
     if _COMPLETED_DEGREE_RE.search(label):
-        # Their degree is not finished: only a single in-progress option is true.
-        return _picked(field, key, stored, "in_progress", [])
+        graduated = _graduated(stored, date.today())
+        if graduated is None:
+            return Resolution(field, key, "ask", reason="degree finished or not is unknown")
+        if not graduated:
+            # Not finished: only a single in-progress option is true.
+            return _picked(field, key, stored, "in_progress", [])
     if _is_choice(field):
         wanted = _plain(stored)
         exact = [o for o in field.options if _plain(o) == wanted]
@@ -2423,8 +1745,8 @@ def _degree_answer(field, key, answers, company, address_pieces) -> Resolution |
 def _how_heard_answer(
     field, key, answers, company, address_pieces
 ) -> Resolution | None:
-    """A list takes the option that names the company's own website or careers
-    page, and is asked when it has none (or two); a text box takes the stored
+    """When the stored answer is the company's site, a list takes the option that names the
+    company's own website or careers page, and is asked when it has none (or two); a text box takes the stored
     answer, except a react-select (its options are unseen), which gets the rule that
     picks the menu's generic company-site option when the stored answer is one."""
     if not _is_choice(field):
@@ -2432,8 +1754,10 @@ def _how_heard_answer(
         if field.kind == "text" and names_company_site(stored, company):
             return _picked(field, key, stored, "company_site", [stored])
         return None
-    sites = [o for o in field.options if names_company_site(o, company)]
     stored = str(answers.get(key) or "").strip().casefold()
+    if not names_company_site(stored, company):
+        return None  # the ordinary path: the option that is their answer, or ask
+    sites = [o for o in field.options if names_company_site(o, company)]
     if len(sites) > 1:
         sites = [o for o in sites if o.strip().casefold() == stored] or sites
     if len(sites) == 1:
@@ -2587,30 +1911,13 @@ def _pronouns_answer(field: FieldSpec) -> Resolution | None:
     return None
 
 
-def _employment_status_answer(
-    field, key, answers, company, address_pieces
-) -> Resolution | None:
-    """ "Self-employed" when the list offers it (the candidate's own venture); a plain "Are you
-    currently employed?" yes/no gets Yes. Anything else is the stored answer's."""
-    if _is_choice(field):
-        selfs = [
-            o for o in field.options if re.search(r"self[\s-]*employed", _plain(o))
-        ]
-        if len(selfs) == 1:
-            return Resolution(field, key, "fill", value=selfs[0])
-        if asks_yes_no(field) and _yes_no_option(field.options, "Yes"):
-            return _fill_choice(field, key, _yes_no_option(field.options, "Yes"))
-    elif asks_yes_no(field):
-        return Resolution(field, key, "fill", value="Yes")
-    return None
-
-
 def _desired_job_type_answer(
     field, key, answers, company, address_pieces
 ) -> Resolution | None:
-    """Full-time (unless another type is stored). A list takes the one option that
-    says full time."""
-    stored = str(answers.get(key) or "").strip() or "Full-time"
+    """The stored job type. A list takes the one option that says it."""
+    stored = str(answers.get(key) or "").strip()
+    if not stored:
+        return None
     if not _is_choice(field):
         return Resolution(field, key, "fill", value=stored)
     wanted = re.sub(r"[\s-]+", " ", _plain(stored))
@@ -2796,7 +2103,6 @@ _SPECIAL_ANSWERS = {
     "degree": _degree_answer,
     "how_heard": _how_heard_answer,
     "salary_expectation": _salary_answer,
-    "employment_status": _employment_status_answer,
     "desired_job_type": _desired_job_type_answer,
     "address_street": _address_street_answer,
     "address_state": _address_state_answer,
