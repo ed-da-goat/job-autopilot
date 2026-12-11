@@ -260,9 +260,9 @@ def test_a_commitment_inside_a_legal_acknowledgment_is_asked(label):
         "I confirm I have read the privacy policy",
     ],
 )
-def test_a_required_legal_acknowledgment_checkbox_is_checked(label):
+def test_a_required_legal_acknowledgment_checkbox_is_left_for_them(label):
     res = _one(_field(label, "checkbox"))
-    assert (res.action, res.value, res.semantic_key) == ("check", None, None)
+    assert (res.action, res.value) == ("ask", None)
 
 
 @pytest.mark.parametrize(
@@ -330,8 +330,8 @@ def test_a_required_checkbox_that_claims_a_fact_about_him_is_asked(label):
         "I consent to a background check",
     ],
 )
-def test_a_required_checkbox_naming_a_legal_object_is_checked(label):
-    assert _one(_field(label, "checkbox")).action == "check"
+def test_a_required_checkbox_naming_a_legal_object_is_left_for_them(label):
+    assert _one(_field(label, "checkbox")).action == "ask"
 
 
 def test_a_checkbox_that_withholds_the_acknowledgment_is_asked():
@@ -594,11 +594,11 @@ def test_field_of_study_takes_the_business_and_management_option(business):
     assert res.value == business
 
 
-def test_field_of_study_takes_the_only_option_containing_business():
+def test_field_of_study_does_not_take_a_different_business_major():
     res = _one(
         _field("Major", "select", ["Biology", "International Business", "Physics"])
     )
-    assert res.value == "International Business"
+    assert (res.action, res.value) == ("ask", None)
 
 
 def test_field_of_study_with_two_business_candidates_is_asked():
@@ -821,20 +821,23 @@ def test_a_posting_derived_key_with_no_answer_is_asked():
 # --- employment ----------------------------------------------------------------------
 
 
-def test_employment_status_picks_self_employed_when_offered():
-    res = _one(
-        _field(
-            "What is your current employment status?",
-            "select",
-            ["Employed", "Self-employed", "Student"],
-        )
-    )
-    assert (res.semantic_key, res.value) == ("employment_status", "Self-employed")
+def test_employment_status_is_never_self_employed_unless_stored():
+    options = ["Employed", "Self-employed", "Student"]
+    label = "What is your current employment status?"
+    res = _one(_field(label, "select", options))
+    assert (res.action, res.value) == ("ask", None)
+    res = _one(_field(label, "select", options), {**ANSWERS, "employment_status": "Student"})
+    assert (res.semantic_key, res.value) == ("employment_status", "Student")
 
 
-def test_a_plain_currently_employed_yes_no_gets_yes():
+def test_a_plain_currently_employed_yes_no_is_asked_when_nothing_is_stored():
     res = _one(_field("Are you currently employed? ✱", "radio", ["Yes", "No"]))
-    assert (res.semantic_key, res.value) == ("employment_status", "Yes")
+    assert (res.action, res.value) == ("ask", None)
+    res = _one(
+        _field("Are you currently employed? ✱", "radio", ["Yes", "No"]),
+        {**ANSWERS, "employment_status": "No"},
+    )
+    assert (res.semantic_key, res.value) == ("employment_status", "No")
 
 
 def test_an_employment_status_list_with_nothing_to_pick_is_asked():
@@ -847,10 +850,12 @@ def test_an_employment_status_list_with_nothing_to_pick_is_asked():
 @pytest.mark.parametrize(
     "options", [["Full-time", "Part-time", "Internship"], ["Full Time", "Part Time"]]
 )
-def test_desired_job_type_gets_full_time(options):
+def test_desired_job_type_is_asked_unless_stored(options):
     res = _one(_field("Type of employment desired: ✱", "radio", options))
-    assert (res.semantic_key, res.action) == ("desired_job_type", "fill")
-    assert res.value == options[0]
+    assert (res.semantic_key, res.action) == ("desired_job_type", "ask")
+    stored = {**ANSWERS, "desired_job_type": "Full-time"}
+    res = _one(_field("Type of employment desired: ✱", "radio", options), stored)
+    assert (res.action, res.value) == ("fill", options[0])
 
 
 def test_desired_job_type_with_two_full_time_options_is_asked():
@@ -864,11 +869,10 @@ def test_desired_job_type_with_two_full_time_options_is_asked():
     assert res.action == "ask"
 
 
-def test_desired_job_type_in_a_textbox_is_full_time():
-    assert _outcome(_one(_field("Type of employment desired:"))) == (
-        "fill",
-        "Full-time",
-    )
+def test_desired_job_type_in_a_textbox_is_asked_unless_stored():
+    assert _one(_field("Type of employment desired:")).action == "ask"
+    stored = {**ANSWERS, "desired_job_type": "Internship"}
+    assert _outcome(_one(_field("Type of employment desired:"), stored)) == ("fill", "Internship")
 
 
 # --- address -------------------------------------------------------------------------
@@ -1011,7 +1015,7 @@ CERT_TITLE = (
         "Applicant Arbitration Agreement Acknowledgement",
         f"{ARB}{SEP}Applicant Arbitration Agreement Acknowledgement",
         ARB,
-        # A certification that the information is complete claims nothing about him.
+        # A certification that the information is complete claims nothing about them.
         CERT_TITLE,
         f"I confirm I have read the above.{SEP}{CERT_TITLE}",
         "I certify that I have not omitted or misrepresented any information",
@@ -1020,9 +1024,9 @@ CERT_TITLE = (
         f"I agree{SEP}Privacy",
     ],
 )
-def test_a_required_acknowledgment_in_an_ashby_group_is_checked(label):
+def test_a_required_acknowledgment_in_an_ashby_group_is_left_for_them(label):
     res = _one(_field(label, "checkbox"))
-    assert (res.action, res.value, res.semantic_key) == ("check", None, None)
+    assert (res.action, res.value) == ("ask", None)
 
 
 @pytest.mark.parametrize(
@@ -1049,9 +1053,9 @@ def test_the_fact_claim_cases_still_ask_with_the_complete_information_carve_out(
     assert _one(_field(label, "checkbox")).action == "ask"
 
 
-def test_a_certification_label_needs_no_legal_noun_to_be_checked_when_it_says_complete():
+def test_a_certification_that_the_information_is_complete_is_left_for_them():
     res = _one(_field("I certify that I have not knowingly withheld any information", "checkbox"))
-    assert res.action == "check"
+    assert res.action == "ask"
 
 
 NO_RULE_ANSWERS = {k: v for k, v in ANSWERS.items() if k not in (
@@ -1273,9 +1277,9 @@ def test_an_option_under_a_legal_group_title_is_asked_not_checked(label):
     assert _one(_field(label, "checkbox")).action == "ask"
 
 
-def test_openais_real_box_under_its_arbitration_title_is_still_checked():
+def test_a_real_box_under_an_arbitration_title_is_left_for_them():
     label = f"I confirm I have read the above.{SEP}Applicant Arbitration Agreement Acknowledgement"
-    assert _one(_field(label, "checkbox")).action == "check"
+    assert _one(_field(label, "checkbox")).action == "ask"
 
 
 @pytest.mark.parametrize(
@@ -1302,8 +1306,8 @@ def test_a_fact_claim_the_read_exemptions_are_too_wide_for_is_asked(label):
         "I certify that I have not withheld any relevant information",
     ],
 )
-def test_the_narrowed_exemptions_still_check_the_real_acknowledgments(label):
-    assert _one(_field(label, "checkbox")).action == "check"
+def test_real_acknowledgments_worded_as_i_have_are_left_for_them(label):
+    assert _one(_field(label, "checkbox")).action == "ask"
 
 
 def test_years_experience_over_ranges_no_range_fits_is_asked():
@@ -1364,9 +1368,9 @@ CERT_GROUP = (
         "I acknowledge that I have received the Candidate Privacy Notice",
     ],
 )
-def test_a_real_legal_acknowledgment_with_i_am_agreeing_or_i_have_read_is_checked(label):
+def test_a_real_legal_acknowledgment_with_i_am_agreeing_or_i_have_read_is_left_for_them(label):
     res = _one(_field(label, "checkbox"))
-    assert (res.action, res.value, res.semantic_key) == ("check", None, None)
+    assert (res.action, res.value) == ("ask", None)
 
 
 @pytest.mark.parametrize(
@@ -1564,9 +1568,9 @@ YES_NO = [
 
 
 @pytest.mark.parametrize("pay", ["97,000", "85,000", "$85,000 - $110,000".lstrip("$")])
-def test_a_stated_pay_at_or_above_the_stored_expectation_is_a_yes(pay):
+def test_agreeing_to_a_stated_pay_is_left_for_them(pay):
     res = _one(_field(SALARY_Q.format(pay=pay), "select", YES_NO))
-    assert (res.semantic_key, res.action, res.value) == ("salary_expectation", "fill", YES_NO[0])
+    assert (res.semantic_key, res.action, res.value) == ("salary_expectation", "ask", None)
 
 
 def test_a_stated_pay_below_the_stored_expectation_is_asked():
@@ -1579,9 +1583,9 @@ def test_a_range_is_judged_by_its_lowest_figure():
     assert res.action == "ask"
 
 
-def test_a_stated_pay_in_k_is_read():
+def test_agreeing_to_a_stated_pay_in_k_is_left_for_them():
     res = _one(_field(SALARY_Q.format(pay="97k"), "select", YES_NO))
-    assert _outcome(res) == ("fill", YES_NO[0])
+    assert _outcome(res) == ("ask", None)
 
 
 @pytest.mark.parametrize(
@@ -1606,10 +1610,9 @@ def test_a_pay_that_cannot_be_read_is_asked_and_the_raw_salary_never_goes_in():
     assert res.action == "ask"
 
 
-def test_a_react_select_confirmation_carries_the_yes_rule_not_the_salary():
+def test_a_react_select_confirmation_carries_neither_a_yes_nor_the_salary():
     res = _one(_field(SALARY_Q.format(pay="97,000"), "text"))
-    assert (res.action, res.value) == ("fill", "Yes")
-    assert (res.option_rule, res.option_args) == ("starts_with", ["Yes"])
+    assert (res.action, res.value, res.option_rule) == ("ask", None, "")
 
 
 def test_the_salary_confirmation_rule_is_for_the_unattended_lane_only():
@@ -1624,14 +1627,11 @@ def test_a_plain_salary_question_with_no_confirmation_is_unchanged():
     assert _outcome(_one(field)) == ("fill", "$85,000 base plus $15,000 bonus")
 
 
-def test_the_salary_floor_is_his_own_fallback_not_the_postings_range():
-    # In the unattended lane the merged salary_expectation is the posting's own range, so
-    # comparing against it would always agree. The floor is his $85,000 fallback.
+def test_a_confirmation_is_asked_above_and_below_their_own_figure():
     posting_range = {**ANSWERS, "salary_expectation": "$60,000"}
-    low = _one(_field(SALARY_Q.format(pay="60,000"), "select", YES_NO), posting_range)
-    assert (low.action, low.value) == ("ask", None)
-    ok = _one(_field(SALARY_Q.format(pay="85,000"), "select", YES_NO), posting_range)
-    assert _outcome(ok) == ("fill", YES_NO[0])
+    for pay in ("60,000", "85,000"):
+        res = _one(_field(SALARY_Q.format(pay=pay), "select", YES_NO), posting_range)
+        assert (res.action, res.value) == ("ask", None)
 
 
 # --- pick_option ---------------------------------------------------------------------------
@@ -1701,9 +1701,9 @@ OPENAI_NOTE = (
         "I certify that I have not omitted any information; I may be discharged if I am hired",
     ],
 )
-def test_a_certification_with_a_conditional_employed_clause_is_checked(label):
+def test_a_certification_with_a_conditional_employed_clause_is_left_for_them(label):
     res = _one(_field(label, "checkbox"))
-    assert (res.action, res.value) == ("check", None)
+    assert (res.action, res.value) == ("ask", None)
 
 
 @pytest.mark.parametrize(
@@ -1753,7 +1753,10 @@ def test_other_is_not_taken_unless_the_stored_how_heard_names_the_company_site(s
     if stored is not None:
         answers["how_heard"] = stored
     res = _one(_field("How did you hear about us?", "select", VEEVA_HOW_HEARD), answers)
-    assert (res.action, res.reason) == ("ask", "stored value matches 0 or >1 options")
+    if stored == "LinkedIn":  # their own answer is on the list: that option, never "Other"
+        assert (res.action, res.value) == ("fill", "LinkedIn")
+    else:
+        assert (res.action, res.value) == ("ask", None)
 
 
 @pytest.mark.parametrize(
@@ -1934,15 +1937,14 @@ def test_have_you_worked_at_the_company_is_no_in_a_react_select():
 
 
 @pytest.mark.parametrize("kind", ["radio", "select"])
-def test_the_sms_and_whatsapp_opt_in_is_no_on_a_list(kind):
+def test_the_sms_and_whatsapp_opt_in_is_left_for_them_on_a_list(kind):
     res = _one(_field(DD_SMS, kind, YES_NO + ["Maybe later"]), DD_ANSWERS, company="DoorDash")
-    assert _outcome(res) == ("fill", "No")
+    assert _outcome(res) == ("ask", None)
 
 
-def test_the_sms_and_whatsapp_opt_in_is_no_in_a_react_select():
+def test_the_sms_and_whatsapp_opt_in_is_left_for_them_in_a_react_select():
     res = _one(_field(DD_SMS, "text"), DD_ANSWERS, company="DoorDash")
-    assert (res.action, res.value, res.option_rule) == ("fill", "No", "first_unique_equal")
-    assert res.option_args == ["No", "No, thank you"]
+    assert (res.action, res.value, res.option_rule) == ("ask", None, "")
 
 
 def test_the_sms_opt_in_checkbox_is_never_ticked():
@@ -2003,17 +2005,16 @@ def test_a_bachelors_with_no_stored_date_is_asked():
     assert _one(_field(DD_GRADUATED, "select", YES_NO), {**DD_ANSWERS, "degree": "Bachelor's"}).action == "ask"
 
 
-def test_a_privacy_acknowledgment_list_takes_the_assenting_option():
+def test_a_privacy_acknowledgment_list_is_left_for_them():
     options = ["Select...", "I acknowledge", "I do not acknowledge"]
     res = _one(_field(DD_PRIVACY, "select", options), DD_ANSWERS)
-    assert _outcome(res) == ("fill", "I acknowledge")
-    assert _outcome(_one(_field(DD_PRIVACY, "radio", YES_NO), DD_ANSWERS)) == ("fill", "Yes")
+    assert _outcome(res) == ("ask", None)
+    assert _outcome(_one(_field(DD_PRIVACY, "radio", YES_NO), DD_ANSWERS)) == ("ask", None)
 
 
-def test_a_privacy_acknowledgment_react_select_gets_the_acknowledge_rule():
+def test_a_privacy_acknowledgment_react_select_is_left_for_them():
     res = _one(_field(DD_PRIVACY, "text"), DD_ANSWERS)
-    # The applicant privacy notice is one of the four named consents (2026-10-27).
-    assert (res.action, res.semantic_key, res.option_rule) == ("fill", "consent", "acknowledge")
+    assert (res.action, res.option_rule) == ("ask", "")
 
 
 def test_an_optional_or_assist_lane_acknowledgment_is_left_alone():
@@ -2034,8 +2035,8 @@ def test_a_costly_or_marketing_acknowledgment_list_is_never_answered(label):
     assert _one(_field(label, "select", YES_NO), DD_ANSWERS).value != "Yes"
 
 
-def test_the_next_steps_acknowledgment_checkbox_is_ticked_but_not_the_safe_sender_claim():
-    assert _one(_field(DD_NEXT_STEPS, "checkbox"), DD_ANSWERS).action == "check"
+def test_neither_the_next_steps_acknowledgment_nor_the_safe_sender_claim_is_ticked():
+    assert _one(_field(DD_NEXT_STEPS, "checkbox"), DD_ANSWERS).action == "ask"
     claim = DD_NEXT_STEPS + " and I have marked noreply@example.com as a safe sender"
     assert _one(_field(claim, "checkbox"), DD_ANSWERS).action == "ask"
 
@@ -2114,23 +2115,17 @@ def _checked(resolutions):
 
 
 @pytest.mark.parametrize("atlanta", ["Atlanta, GA", "Atlanta", "Atlanta, Georgia, United States"])
-def test_the_one_atlanta_box_of_a_titled_office_group_is_checked(atlanta):
+def test_no_box_of_a_titled_office_group_is_checked(atlanta):
     group = _office_group(["San Francisco, CA", atlanta, "Chicago, IL", "Denver, CO"])
     resolutions = _resolve_all(group)
-    assert _checked(resolutions) == [group[1].label]
-    atlanta_res = resolutions[1]
-    assert (atlanta_res.action, atlanta_res.value) == ("check", None)
-    # Every other office is left unticked and no longer required (2026-10-27), so
-    # the digest does not block on a residual "ask" once the group has its one box.
-    others = [r for r in resolutions if r is not atlanta_res]
-    assert [r.action for r in others] == ["skip"] * 3
-    assert [r.field.required for r in others] == [False] * 3
+    assert _checked(resolutions) == []
+    assert [r.action for r in resolutions] == ["ask"] * 4
+    assert [r.field.required for r in resolutions] == [True] * 4
 
 
-def test_the_one_atlanta_box_of_an_untitled_run_of_cities_is_checked():
-    # Greenhouse: the group's question is not in the box labels, so the run is the group.
+def test_no_box_of_an_untitled_run_of_cities_is_checked():
     group = _office_group(["Boston, MA", "Atlanta, GA", "Miami, FL"], titled=False)
-    assert _checked(_resolve_all(group)) == ["Atlanta, GA"]
+    assert _checked(_resolve_all(group)) == []
 
 
 def test_an_office_group_with_no_city_of_his_order_is_asked():
@@ -2151,8 +2146,8 @@ def test_a_place_only_near_atlanta_is_not_the_metro(option):
     assert _checked(_resolve_all(group)) == []
 
 
-def test_duluth_is_the_metro_only_with_georgia_spelled():
-    assert _checked(_resolve_all(_office_group(["Duluth, GA", "Denver, CO"]))) == ["Duluth, GA | Office Location"]
+def test_no_metro_suburb_is_ticked_either():
+    assert _checked(_resolve_all(_office_group(["Duluth, GA", "Denver, CO"]))) == []
     assert _checked(_resolve_all(_office_group(["Duluth", "Denver, CO"]))) == []
 
 
@@ -2193,8 +2188,8 @@ def test_other_checkboxes_beside_an_office_group_stay_asked():
     pronouns = _office_group(["She/Her/Hers", "They/Them/Theirs"], "Preferred Pronouns")
     offices = _office_group(["Atlanta, GA", "Denver, CO"])
     resolutions = _resolve_all([*pronouns, *offices])
-    assert _checked(resolutions) == ["Atlanta, GA | Office Location"]
-    assert [r.action for r in resolutions[:2]] == ["ask", "ask"]
+    assert _checked(resolutions) == []
+    assert [r.action for r in resolutions] == ["ask"] * 4
 
 
 def test_an_office_box_is_not_checked_when_a_key_names_it():

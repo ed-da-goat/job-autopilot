@@ -28,7 +28,7 @@ from dataclasses import replace
 from datetime import date
 from typing import Any
 
-from jobhunt.apply_assist import solve
+from jobhunt.apply_assist import questions, solve
 from jobhunt.apply_assist.keys import CHECKBOX_TITLE_SEP, names_company_site, years_at_least
 from jobhunt.apply_assist.schema import Resolution
 
@@ -241,9 +241,11 @@ def _derived(key: str, value: str, res: Resolution, answers: dict[str, str]) -> 
         places = [solve._plain(p) for p in solve._places_listed(label)]
         if not places or not city:
             return False
-        if city not in places and "new york" in places and solve._state_code(
-            _text(answers, "address_state")
-        ) in (None, "ny"):
+        if (
+            city not in places
+            and any(solve._NYC_PLACE_RE.search(p) for p in places)
+            and solve._state_code(_text(answers, "address_state")) in (None, "ny")
+        ):
             return False  # a borough is New York too
         return _same_yes_no(key, value, "yes" if city in places else "no")
     if key == "currently_in_nyc":
@@ -409,6 +411,7 @@ def park_unsourced(resolutions: list[Resolution]) -> list[Resolution]:
     question left on the form, so a required one parks the application for the student."""
     parked: list[Resolution] = []
     for res in resolutions:
+        key = res.semantic_key or ""
         if (
             res.action in ("fill", "upload", "check")
             and not res.draft
@@ -421,7 +424,10 @@ def park_unsourced(resolutions: list[Resolution]) -> list[Resolution]:
                 option_rule="",
                 option_args=[],
                 fallback_value=None,
-                reason="no answer from you stands behind it",
+                # The first wording is what the questions list offers to store an answer for.
+                reason=f"no stored answer for '{key}'"
+                if key in questions.WORDING
+                else "no answer from you stands behind it",
             )
         parked.append(res)
     return parked

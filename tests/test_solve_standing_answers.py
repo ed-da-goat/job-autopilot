@@ -233,7 +233,8 @@ def test_an_optional_salary_or_bonus_box_is_still_left_blank():
 def test_the_salary_confirmation_question_is_not_the_standing_salary():
     label = "The salary for this role is $97,000. Please confirm that this aligns with your desired salary"
     res = _one(_field(label, "select", ["Yes", "No"]))
-    assert (res.semantic_key, _outcome(res)) == ("salary_expectation", ("fill", "Yes"))
+    # Agreeing to a figure is theirs: neither the standing salary nor a Yes.
+    assert (res.semantic_key, res.action, res.value) == ("salary_expectation", "ask", None)
 
 
 @pytest.mark.parametrize(
@@ -415,12 +416,12 @@ CONSENTS = [
 
 @pytest.mark.parametrize("kind", ["select", "radio"])
 @pytest.mark.parametrize(("label", "options", "expected"), CONSENTS)
-def test_a_required_named_consent_list_takes_the_assenting_option(label, options, expected, kind):
+def test_a_required_named_consent_list_is_left_for_them(label, options, expected, kind):
     res = _one(_field(label, kind, options))
-    assert (res.semantic_key, _outcome(res)) == ("consent", ("fill", expected))
+    assert (res.action, res.value) == ("ask", None), res
 
 
-def test_interview_recording_is_covered_in_several_wordings():
+def test_interview_recording_consent_is_left_for_them_in_several_wordings():
     for label in (
         "I consent to the recording of my interview",
         "Do you consent to your interview being recorded?",
@@ -429,7 +430,7 @@ def test_interview_recording_is_covered_in_several_wordings():
         "Do you consent to recording of the conversation?",
     ):
         res = _one(_field(label, "radio", YES_NO))
-        assert (res.semantic_key, _outcome(res)) == ("consent", ("fill", "Yes")), label
+        assert (res.action, res.value) == ("ask", None), label
 
 
 @pytest.mark.parametrize(
@@ -440,14 +441,14 @@ def test_interview_recording_is_covered_in_several_wordings():
     ],
 )
 @pytest.mark.parametrize("kind", ["text", "radio"])
-def test_a_video_interview_recording_consent_is_a_consent_not_the_camera_answer(label, kind):
+def test_a_video_interview_recording_consent_is_left_for_them_not_the_camera_answer(label, kind):
     res = _one(_field(label, kind, YES_NO))
-    assert (res.semantic_key, res.action) == ("consent", "fill")
+    assert (res.action, res.value) == ("ask", None), res
 
 
-def test_a_named_consent_in_a_menu_with_hidden_options_is_applied_by_rule():
+def test_a_named_consent_in_a_menu_with_hidden_options_is_left_for_them():
     res = _one(_field("Do you consent to a background check?"))
-    assert (res.semantic_key, res.action, res.option_rule) == ("consent", "fill", "acknowledge")
+    assert (res.action, res.option_rule) == ("ask", "")
 
 
 @pytest.mark.parametrize("kind", ["select", "radio"])
@@ -474,9 +475,9 @@ def test_a_question_that_is_not_one_of_the_four_consents_is_asked(label, kind):
     assert res.semantic_key != "consent"
 
 
-def test_a_marketing_opt_in_stays_the_existing_no_never_a_consent_yes():
+def test_a_marketing_opt_in_is_left_for_them():
     res = _one(_field("I consent to receive marketing communications", "select", YES_NO))
-    assert (res.semantic_key, _outcome(res)) == ("sms_optin", ("fill", "No"))
+    assert (res.action, res.value) == ("ask", None), res
 
 
 def test_a_consent_list_with_two_assenting_options_or_none_is_asked():
@@ -518,32 +519,34 @@ def _checked(options, answers=None, **kw):
     ]
 
 
-def test_the_office_city_order_constant():
-    assert solve.OFFICE_CITY_ORDER == ("New York", "Atlanta metro", "Chicago", "San Francisco")
+def test_the_preferences_city_order_ticks_nothing():
+    order = user_preferences().office_city_order
+    assert order
+    assert _checked([f"{city}" for city in order]) == []
 
 
 @pytest.mark.parametrize("new_york", ["New York, NY", "New York City", "NYC", "New York, New York"])
-def test_new_york_beats_every_other_city(new_york):
+def test_no_office_is_picked_even_with_new_york_listed(new_york):
     options = ["San Francisco, CA", "Chicago, IL", "Atlanta, GA", new_york]
-    assert _checked(options) == [new_york]
+    assert _checked(options) == []
 
 
-def test_atlanta_beats_chicago_and_san_francisco():
-    assert _checked(["San Francisco, CA", "Chicago, IL", "Atlanta, GA"]) == ["Atlanta, GA"]
-    assert _checked(["Alpharetta, GA", "San Francisco, CA", "Boston, MA"]) == ["Alpharetta, GA"]
+def test_no_office_is_picked_for_living_nearby():
+    assert _checked(["San Francisco, CA", "Chicago, IL", "Atlanta, GA"]) == []
+    assert _checked(["Alpharetta, GA", "San Francisco, CA", "Boston, MA"]) == []
 
 
-def test_chicago_beats_san_francisco():
-    assert _checked(["San Francisco, CA", "Chicago, IL", "Denver, CO"]) == ["Chicago, IL"]
+def test_no_office_is_picked_between_two_far_cities():
+    assert _checked(["San Francisco, CA", "Chicago, IL", "Denver, CO"]) == []
 
 
 @pytest.mark.parametrize("sf", ["San Francisco, CA", "San Francisco", "SF"])
-def test_san_francisco_is_ticked_when_it_is_the_only_city_of_his_order(sf):
-    assert _checked([sf, "Denver, CO", "Austin, TX"]) == [sf]
+def test_no_office_is_picked_when_only_one_city_was_in_the_old_order(sf):
+    assert _checked([sf, "Denver, CO", "Austin, TX"]) == []
 
 
-def test_the_untitled_run_of_cities_follows_the_same_order():
-    assert _checked(["Boston, MA", "San Francisco, CA", "New York, NY"], titled=False) == ["New York, NY"]
+def test_an_untitled_run_of_cities_is_left_for_them():
+    assert _checked(["Boston, MA", "San Francisco, CA", "New York, NY"], titled=False) == []
 
 
 def test_two_boxes_of_the_best_city_are_asked_not_guessed():
@@ -552,8 +555,8 @@ def test_two_boxes_of_the_best_city_are_asked_not_guessed():
 
 
 @pytest.mark.parametrize("option", ["Remote - New York", "New York (Hybrid)", "Tri-State Area", "Albany, NY"])
-def test_a_place_only_near_new_york_is_not_new_york(option):
-    assert _checked([option, "Chicago, IL", "Denver, CO"]) == ["Chicago, IL"]
+def test_a_place_near_new_york_ticks_nothing_either(option):
+    assert _checked([option, "Chicago, IL", "Denver, CO"]) == []
 
 
 def test_a_city_in_another_state_is_not_his_city():
@@ -561,10 +564,10 @@ def test_a_city_in_another_state_is_not_his_city():
     assert _checked(["New York, TX", "Denver, CO"]) == []
 
 
-def test_atlanta_ranks_only_for_a_georgia_home():
+def test_no_office_is_picked_for_any_home_state():
     elsewhere = {**ANSWERS, "location": "Denver, Colorado", "address_state": "CO", "address_city": "Denver"}
-    assert _checked(["Atlanta, GA", "San Francisco, CA"], elsewhere) == ["San Francisco, CA"]
-    assert _checked(["Atlanta, GA", "New York, NY"], elsewhere) == ["New York, NY"]
+    assert _checked(["Atlanta, GA", "San Francisco, CA"], elsewhere) == []
+    assert _checked(["Atlanta, GA", "New York, NY"], elsewhere) == []
 
 
 def test_the_office_group_is_still_ticked_only_when_required_and_in_the_auto_lane():
@@ -589,23 +592,23 @@ NOTETAKER = (
 
 @pytest.mark.parametrize("kind", ["select", "radio"])
 @pytest.mark.parametrize(
-    ("label", "options", "expected"),
+    ("label", "options"),
     [
-        (NOTETAKER, YES_NO, "Yes"),
-        (NOTETAKER, ["I consent", "I do not consent"], "I consent"),
-        ("Do you consent to an AI notetaker recording your interview?", YES_NO, "Yes"),
-        ("We may use an AI transcription tool during your calls. Do you agree?", YES_NO, "Yes"),
-        ("I acknowledge that an AI notetaker may join my interview", ["I acknowledge", "No"], "I acknowledge"),
+        (NOTETAKER, YES_NO),
+        (NOTETAKER, ["I consent", "I do not consent"]),
+        ("Do you consent to an AI notetaker recording your interview?", YES_NO),
+        ("We may use an AI transcription tool during your calls. Do you agree?", YES_NO),
+        ("I acknowledge that an AI notetaker may join my interview", ["I acknowledge", "No"]),
     ],
 )
-def test_a_required_ai_notetaker_notice_takes_the_assenting_option(label, options, expected, kind):
+def test_a_required_ai_notetaker_notice_is_left_for_them(label, options, kind):
     res = _one(_field(label, kind, options))
-    assert (res.semantic_key, _outcome(res)) == ("consent", ("fill", expected))
+    assert (res.action, res.value) == ("ask", None), res
 
 
-def test_an_ai_notetaker_notice_in_a_menu_with_hidden_options_is_applied_by_rule():
+def test_an_ai_notetaker_notice_in_a_menu_with_hidden_options_is_left_for_them():
     res = _one(_field(NOTETAKER))
-    assert (res.semantic_key, res.action, res.option_rule) == ("consent", "fill", "acknowledge")
+    assert (res.action, res.option_rule) == ("ask", "")
 
 
 @pytest.mark.parametrize("kind", ["select", "radio"])
@@ -642,7 +645,8 @@ REMOTE_ONLY = "Only considering remote / won't consider relocation"
 
 def _method(labels, *, required=True, autoapply=True):
     fields = [_field(label, "checkbox", required=required) for label in labels]
-    resolutions = solve.resolve(fields, ANSWERS, RESUME, autoapply=autoapply)
+    answers = {**ANSWERS, "willing_to_relocate": "Yes"}  # a box needs their stored Yes
+    resolutions = solve.resolve(fields, answers, RESUME, autoapply=autoapply)
     return [r.action for r in resolutions], resolutions
 
 
@@ -691,5 +695,8 @@ def test_the_relocation_box_among_other_checkbox_groups_stays_unchecked_elsewher
         _field(RELOCATE, "checkbox"),
         _field(LISTED, "checkbox"),
     ]
+    res = solve.resolve(fields, {**ANSWERS, "willing_to_relocate": "Yes"}, RESUME, autoapply=True)
+    assert [r.action for r in res if r.field.kind == "checkbox"] == ["ask", "ask", "check", "skip"]
+    # Without a stored Yes no box of it is ticked.
     res = solve.resolve(fields, ANSWERS, RESUME, autoapply=True)
-    assert [r.action for r in res] == ["ask", "ask", "ask", "check", "skip"]
+    assert [r.action for r in res if r.field.kind == "checkbox"] == ["ask"] * 4

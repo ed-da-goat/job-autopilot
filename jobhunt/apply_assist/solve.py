@@ -207,9 +207,11 @@ def _based_in_answer(field: FieldSpec, text: str, answers: dict[str, str]):
     ):
         return None
     listed = {_plain(place) for place in places}
-    if _plain(city) not in listed and "new york" in listed and _state_code(
-        str(answers.get("address_state") or "")
-    ) in (None, "ny"):
+    if (
+        _plain(city) not in listed
+        and any(_NYC_PLACE_RE.search(place) for place in listed)
+        and _state_code(str(answers.get("address_state") or "")) in (None, "ny")
+    ):
         return None
     answer = "Yes" if _plain(city) in listed else "No"
     return _picked(field, "based_in", answer, "first_unique_equal", [answer])
