@@ -966,13 +966,15 @@ class _Run:
             if reason is not None:
                 self.skips[reason] += 1
                 continue
-            if self._needs_tailor(cand) and self.tailor_calls >= self.tailor_cap:
+            own_only = self._own_resume_only()
+            if not own_only and self._needs_tailor(cand) and self.tailor_calls >= self.tailor_cap:
                 self.stop = f"tailor cap reached ({self.tailor_cap} tailor calls)"
                 return
-            if self.cfg.resume_mode == "base" and not self._base_pdf().is_file():
+            if own_only and not self._base_pdf().is_file():
+                hint = " (or switch [resume] mode to tailor)" if self.cfg.handoff else ""
                 self.fatal = (
-                    f"no resume PDF at {self.cfg.base_pdf}: add your resume there (or switch "
-                    f"[resume] mode to tailor); run stopped, posting #{cand.posting_id} not blocked"
+                    f"no resume PDF at {self.cfg.base_pdf}: add your resume there{hint}; "
+                    f"run stopped, posting #{cand.posting_id} not blocked"
                 )
                 continue
             self._ensure_browser()  # fail before a tailoring call is spent, not after
@@ -1106,10 +1108,14 @@ class _Run:
     def _base_pdf(self) -> Path:
         return Path(self.cfg.base_pdf).expanduser()
 
+    def _own_resume_only(self) -> bool:
+        """Click mode (armed or rehearsed) uploads the student's own file, never an AI rewrite."""
+        return self.cfg.resume_mode == "base" or not self.cfg.handoff
+
     def _tailor(self, cand: _Candidate) -> Path | None:
         """The tailored PDF to upload, or None when the posting is dropped or failed."""
         pdf = _tailored_pdf(cand.posting_id)
-        if self.cfg.resume_mode == "base":
+        if self._own_resume_only():
             # No AI: the student's own PDF, copied to the per-posting path so the upload, the
             # audit and the screenshots work as they do for a tailored one.
             pdf.parent.mkdir(parents=True, exist_ok=True)
