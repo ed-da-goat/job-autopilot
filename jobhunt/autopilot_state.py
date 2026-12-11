@@ -366,7 +366,7 @@ def _all_questions(conn: sqlite3.Connection) -> list[dict]:
     which companies), then the standard questions nobody has been asked yet (blocks 0).
     Sorted by blocks, most first."""
     answers = profile_store.get_answers(conn)
-    standing = provenance._standing_values()
+    standing = provenance.standing_values()
     found: dict[str, dict] = {}
     for item in autoapply.needs_you(conn, root=_root(), detail=True):
         if item.get("status") not in ("blocked", None, ""):

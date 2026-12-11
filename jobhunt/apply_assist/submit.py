@@ -1022,7 +1022,14 @@ def _honesty_blockers(digest: TriageDigest) -> list[str]:
     source blocks the click; the form is parked with the question it could not honestly answer."""
     blockers: list[str] = []
     for outcome in digest.filled:
-        if outcome.error or outcome.source in provenance.ALLOWED_SOURCES:
+        if outcome.error:
+            continue
+        if outcome.source in provenance.ALLOWED_SOURCES:
+            if outcome.source != "eeo_decline" and provenance.picked_assents(outcome.picked):
+                blockers.append(
+                    f'honesty gate: the menu choice for "{_question_text(outcome.field)}" '
+                    "agrees to something; answer it yourself"
+                )
             continue
         blockers.append(
             f'honesty gate: no answer from you stands behind "{_question_text(outcome.field)}" '

@@ -16,6 +16,7 @@ import re
 import pytest
 
 from jobhunt.apply_assist import solve
+from jobhunt.apply_assist.schema import FieldSpec
 from jobhunt.eligibility import user_preferences
 from tests.conftest import operator_file
 
@@ -136,23 +137,24 @@ def test_the_office_city_order_matches_the_standing_answer():
     value = _bullet(_standing_bullets(), "city order")
     # The bullet opens with the order, then says how it is used.
     order = tuple(city.strip() for city in value.split(".")[0].split(","))
-    assert order == solve.OFFICE_CITY_ORDER, (
-        f"the office city order is now {order!r}: update OFFICE_CITY_ORDER and "
-        "office_city_order in the search preferences to match facts.local.md"
+    configured = user_preferences().office_city_order
+    assert order == tuple(configured), (
+        f"the office city order is now {order!r}: update office_city_order in the search "
+        "preferences to match facts.local.md"
     )
 
 
-def test_the_four_named_consents_are_not_in_the_facts_file_yet():
-    """The background check, interview recording, arbitration and privacy consents are
-    answered Yes (solve._NAMED_CONSENT_RES) on the candidate's word of 2026-10-27, but
-    facts.local.md has no bullet for them. When it gets one, check it here."""
-    bullets = _standing_bullets()
-    hits = [v for label, v in bullets.items() if "consent" in label or "background check" in label]
-    if not hits:
-        pytest.skip("facts.local.md has no consent bullet: the four named consents are unverified")
-    assert all(re.search(r"\byes\b", v.casefold()) for v in hits), (
-        f"a consent standing answer is now {hits!r}: update solve._NAMED_CONSENT_RES to match"
-    )
+def test_no_consent_is_answered_whatever_the_facts_file_says():
+    """A consent is never answered from a facts file or a rule: it is left on the form."""
+    for label in (
+        "Do you consent to a background check?",
+        "I consent to the recording of my interview",
+        "I agree to the arbitration agreement",
+        "Applicant privacy notice acknowledgment",
+    ):
+        field = FieldSpec(selector="#c", kind="radio", label=label, options=["Yes", "No"], required=True)
+        (res,) = solve.resolve([field], {}, None, autoapply=True)
+        assert res.action == "ask", res
 
 
 def _facts_section(heading: str) -> str:
@@ -198,7 +200,7 @@ def test_the_relocation_tick_rests_on_the_open_to_relocation_fact():
     he is open to relocation, including NYC."""
     looking = _facts_section("What Alex is looking for (motivation grounding)")
     assert re.search(r"open to relocation", looking, re.IGNORECASE), (
-        "the open-to-relocation fact changed: retire solve._relocation_picks"
+        "the open-to-relocation fact changed: store willing_to_relocate = No"
     )
     if SA.working_location:
         assert SA.working_location in _standing_bullets().values(), UPDATE_HINT

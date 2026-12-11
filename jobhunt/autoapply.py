@@ -71,7 +71,7 @@ from typing import Any
 from jobhunt import applylock, eligibility
 from jobhunt import finai as finai_module
 from jobhunt.apply_assist import detect as detect_module
-from jobhunt.apply_assist import profile_store
+from jobhunt.apply_assist import profile_store, provenance
 from jobhunt.apply_assist import submit_guard
 from jobhunt.apply_assist import submitwatch
 from jobhunt.hardreq import hard_requirement
@@ -1380,7 +1380,9 @@ class _Run:
         digest says so: the form is then likelier to come out blocked, but the run goes on."""
         stored = self.answers or {}
         try:
-            return {**stored, **self.posting_answers_fn(self.conn, cand.posting_id)}
+            # LaneAnswers remembers which values are the student's own: only those can
+            # stand behind anything click mode sends.
+            return provenance.lane_answers(stored, self.posting_answers_fn(self.conn, cand.posting_id))
         except Exception as exc:
             why = _one_line(f"{type(exc).__name__}: {exc}", 120)
             self.answer_failures.append((cand.posting_id, why))

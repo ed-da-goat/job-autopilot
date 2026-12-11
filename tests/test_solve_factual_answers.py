@@ -176,20 +176,18 @@ def test_a_degree_with_no_graduation_month_leaves_the_end_date_asked():
     "label",
     [
         "By typing your name below you acknowledge that you have read and agree to the Terms of Use",
-        # "legal name" would classify as full_name (the same value, a different key), so this
-        # label says "name" alone: the shape that reaches the e-signature rule.
         "By entering your name below you attest that you have read the Candidate Agreement",
+        "Type your full legal name to certify that you have read our privacy policy",
     ],
 )
-def test_a_typed_name_certifying_a_policy_is_the_stored_full_name(label):
-    _filled(_one(_field(label)), "e_signature", "Sam Rivera")
+def test_a_typed_name_certifying_a_policy_is_left_for_them_to_sign(label):
+    _asked(_one(_field(label)))
 
 
-def test_a_name_box_that_the_acknowledgment_rule_would_have_taken_gets_the_name_instead():
-    # Without the e-signature rule this box would be answered "I acknowledge".
+def test_a_signature_box_gets_neither_the_name_nor_an_acknowledgment():
     label = "By typing your name below you acknowledge that you have read and agree to the Terms of Use"
-    assert _one(_field(label)).value == "Sam Rivera"
-    assert _one(_field(label, "textarea")).value == "Sam Rivera"
+    _asked(_one(_field(label)))
+    _asked(_one(_field(label, "textarea")))
 
 
 def test_a_typed_name_certifying_a_fact_is_not_an_e_signature():
@@ -270,18 +268,15 @@ def test_reconfirming_a_graduation_date_with_no_month_in_the_degree_is_asked():
         "Our team works in person in the New York office four days a week. Are you able to commit to this schedule?",
     ],
 )
-def test_an_office_attendance_commitment_is_yes(label):
-    res = _one(_field(label, "select", options=YES_NO))
-    assert (res.semantic_key, res.action, res.value) in {
-        ("office_commitment", "fill", "Yes"),
-        ("onsite_ok", "fill", "Yes"),
-    }, res
+def test_an_office_attendance_commitment_is_asked(label):
+    _asked(_one(_field(label, "select", options=YES_NO)))
+    _asked(_one(_field(label, "select", options=YES_NO), {**ANSWERS, "onsite_ok": "No"}))
 
 
-def test_an_office_commitment_in_a_react_select_is_the_affirm_rule():
+def test_an_office_commitment_in_a_react_select_is_never_the_affirm_rule():
     label = "This role requires working in our New York office five days a week. Do you confirm you are able to do so?"
     res = _one(_field(label, "text"))
-    assert res.action == "fill" and res.value == "Yes"
+    assert (res.action, res.value, res.option_rule) == ("ask", None, ""), res
 
 
 @pytest.mark.parametrize(
@@ -312,8 +307,8 @@ def test_travel_up_to_the_stated_percent_is_yes():
     label = "Are you willing to travel up to 25% of the time?"
     res = _one(_field(label, "select", options=YES_NO))
     assert (res.semantic_key, res.action, res.value) == ("travel", "fill", "Yes")
-    res = _one(_field("Are you willing to travel for this role?", "select", options=YES_NO))
-    assert (res.semantic_key, res.value) == ("travel", "Yes")
+    # No share stated: it could be any amount, so it is theirs.
+    _asked(_one(_field("Are you willing to travel for this role?", "select", options=YES_NO)))
 
 
 def test_travel_beyond_the_stated_percent_is_asked():
@@ -339,14 +334,13 @@ def test_a_travel_restriction_text_box_and_a_travel_share_text_box():
         "Do you have any non-solicitation obligations to a current or former employer?",
     ],
 )
-def test_a_non_compete_or_garden_leave_question_is_no(label):
-    res = _one(_field(label, "select", options=YES_NO))
-    assert (res.semantic_key, res.action, res.value) == ("agreements", "fill", "No"), res
+def test_a_non_compete_or_garden_leave_question_is_asked(label):
+    _asked(_one(_field(label, "select", options=YES_NO)))
 
 
-def test_a_non_compete_list_box_is_none():
+def test_a_non_compete_list_box_is_asked():
     label = "List any non-compete or garden leave agreements you are subject to"
-    _filled(_one(_field(label, "text")), "agreements", "None")
+    _asked(_one(_field(label, "text")))
 
 
 @pytest.mark.parametrize(
@@ -361,24 +355,21 @@ def test_a_question_about_signing_or_paying_for_an_agreement_stays_asked(label):
     assert _one(_field(label, "select", options=YES_NO)).semantic_key != "agreements"
 
 
-def test_ever_discharged_or_asked_to_resign_is_no():
+def test_ever_discharged_or_asked_to_resign_is_asked():
     label = "Have you ever been discharged, terminated or asked to resign from a position?"
-    res = _one(_field(label, "select", options=YES_NO))
-    assert (res.semantic_key, res.value) == ("discharged", "No")
+    _asked(_one(_field(label, "select", options=YES_NO)))
 
 
-def test_family_at_the_company_is_no_only_when_the_label_names_the_company_or_us():
+def test_family_at_the_company_is_asked():
     label = "Do you have any family members employed at Acme Corp?"
-    res = _one(_field(label, "select", options=YES_NO), company="Acme Corp")
-    assert (res.semantic_key, res.action, res.value) == ("family_at_company", "fill", "No")
-    res = _one(_field("Are any relatives of yours employed by the company?", "radio", options=YES_NO))
-    assert (res.semantic_key, res.value) == ("family_at_company", "No")
+    _asked(_one(_field(label, "select", options=YES_NO), company="Acme Corp"))
+    _asked(_one(_field("Are any relatives of yours employed by the company?", "radio", options=YES_NO)))
     _asked(_one(_field(label, "select", options=YES_NO), company="Another Co"))
 
 
-def test_family_list_box_is_none():
+def test_family_list_box_is_asked():
     label = "Please list any relatives working at the company"
-    _filled(_one(_field(label, "text")), "family_at_company", "None")
+    _asked(_one(_field(label, "text")))
 
 
 # --- Working location, start dates ---------------------------------------------------
@@ -521,10 +512,9 @@ def test_a_question_about_another_company_is_not_answered_from_this_ones_record(
 # --- Skills named on the resume -------------------------------------------------------
 
 
-def test_a_skill_the_resume_names_is_yes():
+def test_a_skill_the_resume_names_is_still_theirs_to_claim():
     label = "Are you comfortable working with Excel and Python?"
-    res = _one(_field(label, "select", options=YES_NO))
-    assert (res.semantic_key, res.action, res.value) == ("skills", "fill", "Yes")
+    _asked(_one(_field(label, "select", options=YES_NO)))
 
 
 def test_a_skill_the_resume_does_not_name_stays_asked():
@@ -537,12 +527,13 @@ def test_a_skill_the_resume_does_not_name_stays_asked():
         _asked(_one(_field(label, "select", options=YES_NO)))
 
 
-def test_sql_is_yes_once_the_resume_skills_list_it_and_a_sibling_unnamed_tool_still_asks():
-    # posting_answers lists sql when the resume shows Postgres, SQLite or SQLAlchemy.
+def test_a_skill_in_the_resume_skills_list_is_never_answered_yes_for_them():
     answers = {**ANSWERS, "resume_skills": "excel,postgres,python,sql"}
-    res = _one(_field("Are you proficient in SQL?", "select", options=YES_NO), answers)
-    assert (res.semantic_key, res.action, res.value) == ("skills", "fill", "Yes")
-    for label in ("Are you comfortable with SQL and Pandas?", "Are you comfortable with SQL and Tableau?"):
+    for label in (
+        "Are you proficient in SQL?",
+        "Are you comfortable with SQL and Pandas?",
+        "Are you comfortable with SQL and Tableau?",
+    ):
         _asked(_one(_field(label, "select", options=YES_NO), answers))
 
 
@@ -565,8 +556,8 @@ def test_a_skill_question_with_no_known_skill_or_no_resume_skills_is_asked():
         "This role is hybrid (minimum 2 days/week in our NYC-Flatiron office). Are you currently located in and able to work i...",
     ],
 )
-def test_currently_living_in_new_york_is_no_because_he_lives_in_marietta(label):
-    answers = {**ANSWERS, "address_city": "Alpharetta"}
+def test_currently_living_in_new_york_is_no_when_the_stored_address_is_another_state(label):
+    answers = {**ANSWERS, "address_city": "Alpharetta", "address_state": "GA"}
     # "Are you currently located in New York City?" is the older based_in rule's, the same No.
     keys = {"currently_in_nyc", "based_in"}
     for kind, options in (("radio", YES_NO), ("select", YES_NO)):
@@ -574,6 +565,9 @@ def test_currently_living_in_new_york_is_no_because_he_lives_in_marietta(label):
         assert (res.action, res.value) == ("fill", "No") and res.semantic_key in keys, res
     res = _one(_field(label, "text"), answers)
     assert (res.action, res.value) == ("fill", "No") and res.semantic_key in keys, res
+    # A New York state address may be inside the city (a borough): theirs to say.
+    queens = {**ANSWERS, "address_city": "Astoria", "address_state": "NY"}
+    _asked(_one(_field(label, "radio", options=YES_NO), queens))
 
 
 def test_the_located_in_and_able_to_work_compound_is_the_currently_in_nyc_rule():
@@ -581,7 +575,8 @@ def test_the_located_in_and_able_to_work_compound_is_the_currently_in_nyc_rule()
         "This role is hybrid (minimum 2 days/week in our NYC-Flatiron office). "
         "Are you currently located in and able to work i..."
     )
-    res = _one(_field(label, "radio", options=YES_NO), {**ANSWERS, "address_city": "Alpharetta"})
+    answers = {**ANSWERS, "address_city": "Alpharetta", "address_state": "GA"}
+    res = _one(_field(label, "radio", options=YES_NO), answers)
     assert (res.semantic_key, res.action, res.value) == ("currently_in_nyc", "fill", "No"), res
 
 
@@ -615,13 +610,11 @@ def test_living_in_new_york_is_asked_when_the_stored_city_is_in_new_york():
     assert res.semantic_key != "currently_in_nyc", res
 
 
-def test_proprietary_trading_experience_is_the_stored_no():
+def test_proprietary_trading_experience_is_not_inferred_from_the_resume():
     answers = {**ANSWERS, "prop_trading": "No"}
     label = "Do you have relevant internship experience at a proprietary trading firm?*"
-    res = _one(_field(label, "select", options=YES_NO), answers)
-    assert (res.semantic_key, res.action, res.value) == ("prop_trading", "fill", "No"), res
-    res = _one(_field(label, "text"), answers)
-    assert (res.semantic_key, res.action, res.value) == ("prop_trading", "fill", "No"), res
+    _asked(_one(_field(label, "select", options=YES_NO), answers))
+    _asked(_one(_field(label, "text"), answers))
 
 
 @pytest.mark.parametrize(
@@ -804,17 +797,16 @@ def _ticked(fields, answers=None):
     return [f.label.partition(CHECKBOX_TITLE_SEP)[0] for f, r in zip(fields, results) if r.action == "check"]
 
 
-def test_an_office_list_ticks_only_the_top_ranked_city():
+def test_an_office_list_ticks_nothing():
     fields = _office_group(
         "In what cities are you available to work?*",
         ["Chicago", "Denver", "London", "New York City", "San Francisco", "Paris"],
     )
-    assert _ticked(fields) == ["New York City"]
+    assert _ticked(fields) == []
     two = _office_group("Which office will you work from?", ["San Francisco", "Atlanta", "Chicago"])
-    assert _ticked(two, {**ANSWERS, "address_state": "GA"}) == ["Atlanta"]
-    # Atlanta ranks only when he lives in Georgia; with no stored state it is no ranked city.
-    assert _ticked(two) == ["Chicago"]
-    assert _ticked(_office_group("Which office will you work from?", ["San Francisco", "Chicago"])) == ["Chicago"]
+    assert _ticked(two, {**ANSWERS, "address_state": "GA"}) == []
+    assert _ticked(two) == []
+    assert _ticked(_office_group("Which office will you work from?", ["San Francisco", "Chicago"])) == []
 
 
 def test_an_office_list_with_no_ranked_city_stays_asked():
@@ -1105,9 +1097,8 @@ TALOS = (
 
 @pytest.mark.parametrize("kind", ["radio", "select"])
 @pytest.mark.parametrize("label", [MELIO, TALOS])
-def test_a_new_york_onsite_or_hybrid_commitment_is_yes(label, kind):
-    res = _one(_field(label, kind, YES_NO), STORED)
-    assert (res.semantic_key, res.action, res.value) == ("office_commitment", "fill", "Yes")
+def test_a_new_york_onsite_or_hybrid_commitment_is_not_assumed(label, kind):
+    _asked(_one(_field(label, kind, YES_NO), STORED))
 
 
 @pytest.mark.parametrize(
@@ -1206,21 +1197,20 @@ def _checked(fields, answers=None, **kw):
     return [f.label for f, r in zip(fields, out) if r.action == "check"], out
 
 
-def test_the_palantir_language_group_ticks_english_and_spanish_only():
-    # The title is carried on the field above the run of boxes.
+def test_a_language_group_ticks_no_language():
     boxes, title = _language_group()
     fields = [_field(title, "text", required=True), *boxes]
     names, out = _checked(fields)
-    assert names == ["English (ENG)", "Spanish (SPA)"], out
-    assert all("standing answer" in r.reason for r in out if r.action == "check")
+    assert names == [], out
+    assert all(r.action == "ask" for r in out[1:]), out
 
 
-def test_the_language_group_title_can_ride_in_each_label_or_as_an_ashby_title():
+def test_a_language_group_ticks_nothing_however_its_title_is_carried():
     title = "Language Skill(s) (Check all that apply) ✱"
     carried = [_field(f"{title} {o}", "checkbox") for o in LANGUAGES]
-    assert _checked(carried)[0] == [carried[0].label, carried[1].label]
+    assert _checked(carried)[0] == []
     titled = [_field(f"{o}{CHECKBOX_TITLE_SEP}Languages", "checkbox") for o in LANGUAGES]
-    assert _checked(titled)[0] == [titled[0].label, titled[1].label]
+    assert _checked(titled)[0] == []
 
 
 @pytest.mark.parametrize(
@@ -1233,10 +1223,10 @@ def test_the_language_group_title_can_ride_in_each_label_or_as_an_ashby_title():
         "Are you bilingual? Check all that apply",
     ],
 )
-def test_a_language_group_that_asks_for_fluency_ticks_english_only(title):
+def test_a_language_group_that_asks_for_fluency_ticks_nothing(title):
     boxes, _ = _language_group()
     names, _ = _checked([_field(title, "text", required=True), *boxes])
-    assert names == ["English (ENG)"]
+    assert names == []
 
 
 def test_a_language_group_with_no_english_option_ticks_nothing():
@@ -1265,21 +1255,15 @@ PARTNER = (
 )
 
 
-def test_the_partner_resume_sharing_checkbox_is_checked():
-    res = _one(_field(PARTNER, "checkbox"), company="Palantir")
-    assert (res.action, res.value) == ("check", None), res
-    assert "standing answer" in res.reason
+def test_the_partner_resume_sharing_checkbox_is_left_for_them():
+    _asked(_one(_field(PARTNER, "checkbox"), company="Palantir"))
 
 
-def test_the_partner_resume_sharing_question_takes_the_yes_option():
+def test_the_partner_resume_sharing_question_is_left_for_them():
     for kind in ("select", "radio"):
-        res = _one(_field(PARTNER, kind, ["Yes", "No"]), company="Palantir")
-        assert (res.action, res.value) == ("fill", "Yes"), res
-    res = _one(_field(PARTNER, "select", ["I agree", "I do not agree"]))
-    assert (res.action, res.value) == ("fill", "I agree"), res
-    assert _one(_field(PARTNER, "select", ["Yes", "Yes, please"])).action == "ask"
-    assert _one(_field(PARTNER, "select", ["Maybe", "No"])).action == "ask"
-    assert _one(_field(PARTNER, "text")).action == "ask"
+        _asked(_one(_field(PARTNER, kind, ["Yes", "No"]), company="Palantir"))
+    _asked(_one(_field(PARTNER, "select", ["I agree", "I do not agree"])))
+    _asked(_one(_field(PARTNER, "text")))
 
 
 @pytest.mark.parametrize(
@@ -1293,10 +1277,9 @@ def test_the_partner_resume_sharing_question_takes_the_yes_option():
         "Do you agree to share your resume with third parties?",
     ],
 )
-def test_other_consents_are_not_the_partner_resume_sharing_rule(label):
-    from jobhunt.apply_assist import solve as s
-
-    assert not s._is_partner_share_consent(s._clean_text(label))
+def test_no_sharing_or_privacy_consent_is_ever_given(label):
+    _asked(_one(_field(label, "checkbox")))
+    _asked(_one(_field(label, "select", ["Yes", "No"])))
 
 
 def test_the_partner_resume_sharing_consent_is_asked_in_the_assist_lane():
@@ -1311,15 +1294,12 @@ def test_the_partner_resume_sharing_consent_is_asked_in_the_assist_lane():
 # assist lane, keep every box asked.
 
 
-def test_the_other_boxes_of_the_palantir_language_group_are_skipped_not_required():
+def test_every_box_of_a_required_language_group_stays_a_question():
     options = ["English (ENG)", "Spanish (SPA)", "French (FRA)", "Choose not to disclose", "Other"]
     fields = [_field(o, "checkbox", required=True) for o in options]
     out = _resolve(fields)
-    assert [r.action for r in out] == ["check", "check", "skip", "skip", "skip"]
-    assert [r.field.required for r in out] == [True, True, False, False, False]
-    assert {r.reason for r in out[2:]} == {"left unticked: another box of this required group is ticked"}
-    assert all(r.value is None and r.semantic_key is None for r in out[2:])
-    assert [r.field.label for r in out] == options
+    assert [r.action for r in out] == ["ask"] * 5
+    assert [r.field.required for r in out] == [True] * 5
 
 
 def test_the_other_boxes_of_the_method_location_group_are_skipped_not_required():
@@ -1329,9 +1309,12 @@ def test_the_other_boxes_of_the_method_location_group_are_skipped_not_required()
         "Only considering remote / won't consider relocation",
     ]
     fields = [_field(label, "checkbox", required=True) for label in labels]
-    out = _resolve(fields)
+    out = _resolve(fields, {**ANSWERS, "willing_to_relocate": "Yes"})
     assert [r.action for r in out] == ["skip", "check", "skip"]
     assert [r.field.required for r in out] == [False, True, False]
+    # With no stored Yes (or a stored No) nothing is ticked and the group stays required.
+    for answers in (ANSWERS, {**ANSWERS, "willing_to_relocate": "No"}):
+        assert [r.action for r in _resolve(fields, answers)] == ["ask"] * 3
 
 
 def test_a_required_group_with_no_pick_keeps_every_box_asked_and_required():
@@ -1350,11 +1333,16 @@ def test_the_unticked_boxes_of_a_group_with_a_pick_stay_asked_in_the_assist_lane
 
 
 def test_a_group_with_a_pick_does_not_change_the_boxes_of_another_group():
+    location = [
+        "Currently located in one of the listed cities on the job description",
+        "Open to relocating to a city on the job description",
+        "Only considering remote / won't consider relocation",
+    ]
     fields = [
-        *[_field(o, "checkbox", required=True) for o in ["English (ENG)", "Spanish (SPA)", "French (FRA)"]],
+        *[_field(o, "checkbox", required=True) for o in location],
         _field("Tell us more", "text", required=False),
         *[_field(o, "checkbox", required=True) for o in ["London", "Paris"]],
     ]
-    out = _resolve(fields)
-    assert [r.action for r in out[:3]] == ["check", "check", "skip"]
+    out = _resolve(fields, {**ANSWERS, "willing_to_relocate": "Yes"})
+    assert [r.action for r in out[:3]] == ["skip", "check", "skip"]
     assert [(r.action, r.field.required) for r in out[4:]] == [("ask", True)] * 2

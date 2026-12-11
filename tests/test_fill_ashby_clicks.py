@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from jobhunt.apply_assist import fill, solve, submit_guard
+from jobhunt.apply_assist import fill, provenance, solve, submit_guard
 from jobhunt.apply_assist.schema import FieldSpec, Resolution
 from jobhunt.eligibility import user_preferences
 from tests import test_fill_browser as _browser_fixtures
@@ -805,6 +805,8 @@ def test_run_assist_in_autoapply_scans_resolves_and_fills_behind_the_guard(
     site = make_page(typing=True)
     calls: list[dict] = []
     monkeypatch.setattr(solve, "resolve", _fake_resolve(calls))
+    # This is about the clicking: the fake plan counts as the student's own answers.
+    monkeypatch.setattr(provenance, "source_of", lambda *a: "stored")
     digest = fill.run_assist(page, 7, URL, {}, None, autoapply=True)
     assert calls == [{"autoapply": True}]
     assert digest.errors == []
@@ -824,6 +826,7 @@ def test_run_assist_in_autoapply_on_an_unguarded_page_clicks_nothing(
 ):
     site = make_page(guard=False)
     monkeypatch.setattr(solve, "resolve", _fake_resolve([]))
+    monkeypatch.setattr(provenance, "source_of", lambda *a: "stored")
     digest = fill.run_assist(page, 7, URL, {}, None, autoapply=True)
     clicked = [o for o in digest.filled if "submit guard is not installed" in o.error]
     assert len(clicked) == 5  # all five Ashby widgets refused, the date picker included
