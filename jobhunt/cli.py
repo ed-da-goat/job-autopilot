@@ -22,6 +22,7 @@ from jobhunt import db as db_module
 from jobhunt import dedupe as dedupe_module
 from jobhunt import digest as digest_module
 from jobhunt import discover as discover_module
+from jobhunt import eligibility
 from jobhunt.eligibility import load_preferences
 from jobhunt import expand as expand_module
 from jobhunt import finai as finai_module
@@ -556,8 +557,9 @@ def finai_record(
 
 autoapply_app = typer.Typer(
     help=(
-        "Greenhouse/Lever/Ashby apply lane. Dry (never clicks) until armed; armed, it fills "
-        "the form and hands you a visible browser at Submit. It never clicks Submit itself."
+        "Greenhouse/Lever/Ashby apply lane. Dry (sends nothing) until armed. Armed, it follows "
+        "submit in [autoapply]: handoff (default) fills each form and you click Submit; click "
+        "means the tool clicks Submit itself."
     )
 )
 app.add_typer(autoapply_app, name="autoapply")
@@ -629,7 +631,7 @@ def autoapply_run(
         None, "--limit", help="Cap on postings taken to the browser this run."
     ),
 ) -> None:
-    """Tailor, fill and gate postings. Dry until `autoapply arm`; armed, it fills a stack of forms in their own tabs, then hands you the whole stack at once (you click Submit and clear any check)."""
+    """Fill and gate postings. Dry until `autoapply arm`. Armed with submit = "handoff" (default) it hands you a stack of filled forms and you click Submit; with submit = "click" the tool clicks Submit itself."""
     conn = db_module.connect()
     try:
         summary = autoapply_module.run_autoapply(conn, limit=limit)
@@ -663,14 +665,20 @@ def autoapply_arm(
         ..., "--approved", help="Your approval, in your words; stored with the arm time."
     ),
 ) -> None:
-    """Switch from dry to live. Refused until the dry-run quota has been recorded."""
+    """Switch from dry to live. Refused until enough practice (dry) runs count."""
     try:
         state = autoapply_module.arm(approved=approved)
     except autoapply_module.ArmError as exc:
         print(f"autoapply arm: {exc}", file=sys.stderr)
         raise typer.Exit(code=1) from exc
-    print(f"armed at {state['armed_at']}: the next run fills each form and hands you the browser at Submit; "
-        "you click Submit and clear any check. Stop it with `autoapply disarm`.")
+    if eligibility.user_preferences().autoapply.submit == "click":
+        what = "the next run fills each form and clicks Submit itself, using your own resume file."
+    else:
+        what = (
+            "the next run fills each form and hands you the browser at Submit; you click Submit "
+            "and clear any check."
+        )
+    print(f"armed at {state['armed_at']}: {what} Stop it with `autoapply disarm`.")
 
 
 @autoapply_app.command("disarm")

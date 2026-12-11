@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import dataclasses
 import re
+from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
-from jobhunt import applylock, autoapply, eligibility
+from jobhunt import applylock, autoapply, cli, eligibility
 from jobhunt.apply_assist import fill, provenance, submit
 from jobhunt.apply_assist.mapper import MapperResult
 from jobhunt.apply_assist.schema import FieldSpec, FillOutcome, Resolution, TriageDigest
@@ -263,3 +265,22 @@ def test_the_daily_cap_defaults_to_25_and_never_passes_100(monkeypatch, tmp_path
     hand_edited(monkeypatch, tmp_path, "daily_cap", 5000)
     assert autoapply.AutoApplyConfig().daily_cap == 100
     assert autoapply.AutoApplyConfig(daily_cap=5000).daily_cap == 100
+
+
+# --- what the tool says about itself -------------------------------------------------
+
+
+def test_the_text_does_not_say_the_tool_never_clicks_submit(root, monkeypatch):
+    help_text = cli.autoapply_app.info.help
+    assert "never clicks Submit" not in help_text and "clicks Submit itself" in help_text
+    prefs = eligibility.user_preferences()
+    prefs = dataclasses.replace(prefs, autoapply=dataclasses.replace(prefs.autoapply, submit="click"))
+    monkeypatch.setattr(eligibility, "user_preferences", lambda: prefs)
+    write_state(autoapply.default_root(), good_runs())
+    armed = CliRunner().invoke(cli.app, ["autoapply", "arm", "--approved", "yes"])
+    assert armed.exit_code == 0 and "clicks Submit itself" in armed.output
+    repo = Path(__file__).resolve().parents[1]
+    readme = (repo / "README.md").read_text(encoding="utf-8")
+    assert "known problem" not in readme.lower()
+    assert "auto-send always uploads your own resume file" in readme
+    assert "has no CLI flag" not in (repo / "Makefile").read_text(encoding="utf-8")

@@ -55,7 +55,7 @@ The app opens on **Setup**. There are four steps.
 
 Click **Autopilot** on the left. Under **Practice runs**, click **Run practice applications**. Chrome opens by itself and fills in real application forms. Nothing is sent. Leave that Chrome window alone while it works.
 
-You need 10 practice runs before you can turn on sending. A form it could not finish counts too. Practice uses at most one job per company, and at most four from each of the three application systems.
+You need 10 practice runs before you can turn on sending. A run counts when it reached a filled form you can look over; a sign-in page, a CAPTCHA or a closed posting does not. At least one of the 10 must be filled completely. Practice counts at most one job per company, and at most four from each of the three application systems.
 
 If you end up with fewer than 10, go to **Setup**, add more places, click **Save what you're looking for**, then click **Look again**. Then go back and practice again.
 
@@ -70,8 +70,6 @@ Look at **Questions holding up applications**. Type or choose an answer and clic
 Some things are never saved as answers, such as essays and legal statements. Those applications show up under **Needs you**. Click **Open the posting** and finish them yourself.
 
 ### 5. Turn on sending
-
-Read [the known problem](#known-problem-three-boxes-it-can-tick-wrongly) first.
 
 Under **Turn on auto-send**, pick one:
 
@@ -106,24 +104,14 @@ The daily run does not search for new jobs. Every few days, go to **Setup** and 
 - Apply anywhere except forms on Greenhouse, Lever and Ashby. It does not apply through LinkedIn or Indeed.
 - Create an account or type a password. A form behind a sign-in is left for you.
 - Solve or get around a CAPTCHA, an "are you human" check or an emailed code. Those are yours to do.
-- Make up an answer to a required question. The application waits for you under **Needs you**. There is one exception, the known problem below.
-- Send AI-written text by itself.
+- Make up an answer to a required question. The application waits for you under **Needs you**.
+- Send AI-written text by itself. With **Send applications for me**, the resume it uploads is always your own file.
 - Apply to the same posting twice.
 
 ### What it fills in that you might not expect
 
 - Gender, race, veteran and disability questions: if one is required, it picks the "decline to answer" choice. If it is optional, it leaves it blank. If there is no way to decline, the application waits for you.
 - Required "I agree" boxes, such as a privacy notice, a promise that your answers are true, or sometimes an arbitration agreement. With **Fill them and let me press Send**, it ticks the box and you read it before you submit. With **Send applications for me**, that form is not sent.
-
-### Known problem: three boxes it can tick wrongly
-
-The tool can tick these even though you never told it to, and **Send applications for me** will send them:
-
-- In a required list of languages, it ticks English, and usually Spanish too.
-- A required box saying you are willing to move for the job.
-- A required box that lets the company share your resume with its partner companies.
-
-If any of these would not be true for you, or you would not agree to it, use **Fill them and let me press Send** and untick the box before you submit.
 
 ### Limits
 
@@ -259,10 +247,10 @@ flowchart LR
     B --> B1["Pre-fill in a visible browser"] --> B2["You review and submit"]
 ```
 
-**Auto-apply lane.** Greenhouse, Lever and Ashby only. It uploads your resume PDF (or an AI-tailored one, if you turn that on), fills the form from your stored answers, and runs a submit gate that blocks on sign-in walls, CAPTCHAs, human checks and required fields it cannot answer. Until armed it is dry: it fills and gates but sends nothing. Once armed it follows `submit` in `[autoapply]`:
+**Auto-apply lane.** Greenhouse, Lever and Ashby only. It uploads your resume PDF (with `submit = "handoff"`, an AI-tailored one if you turn that on; auto-send always uploads your own resume file, byte for byte), fills the form from your stored answers, and runs a submit gate that blocks on sign-in walls, CAPTCHAs, human checks and required fields it cannot answer. Until armed it is dry: it fills and gates but sends nothing. Once armed it follows `submit` in `[autoapply]`:
 
 - `"handoff"` (default): leaves each filled form open in a visible browser tab. You click Submit.
-- `"click"`: clicks Submit once and never retries. It also refuses any form holding a value that does not trace to something you gave (`jobhunt/apply_assist/provenance.py`). Three checkbox rules currently pass that check when they should not: see [the known problem](#known-problem-three-boxes-it-can-tick-wrongly).
+- `"click"`: clicks Submit once and never retries. It also refuses any form holding a value that does not trace to something you gave (`jobhunt/apply_assist/provenance.py`). It always uploads your own resume file, never an AI-tailored one.
 
 **Assisted lane.** Every other ATS. `jobhunt apply` and `jobhunt apply-queue` pre-fill the hosted form in a visible browser, and you review and submit.
 
@@ -314,7 +302,7 @@ To build and install a wheel yourself: `make ui-build`, then `uv build --wheel`,
 
    The `[lane]` table decides which postings auto-apply works on. The default preset, `target_roles`, takes titles matching your `target_roles` (or `include_title_terms`), drops `exclude_title_terms`, keeps configured cities and US-remote roles, and can require JD keywords (`require_jd_terms`) or a `min_score`. `preset = "finance_ai"` switches to the author's original finance x AI routing.
 
-   The `[standing_answers]` table holds answers auto-apply may give for you: earliest start, salary, travel, current employer, school and similar. An unset answer is not guessed (apart from the known problem above). Every value must be true of you.
+   The `[standing_answers]` table holds answers auto-apply may give for you: earliest start, salary, travel, current employer, school and similar. An unset answer is not guessed. Every value must be true of you.
 
    `[autoapply]` sets `submit`, `daily_cap` (default 25) and `per_company_30d` (default 3). The config file caps both numbers at 100; the web page limits the per-company number to 3.
 
@@ -345,7 +333,7 @@ To build and install a wheel yourself: `make ui-build`, then `uv build --wheel`,
 
 ### Auto-apply from the terminal
 
-1. **Dry runs first.** `jobhunt autoapply run` is dry until armed: it fills, gates and screenshots, and records the result. Arming is refused until 10 dry runs are recorded, with at most 4 per ATS and 1 per company.
+1. **Dry runs first.** `jobhunt autoapply run` is dry until armed: it fills, gates and screenshots, and records the result. Arming is refused until 10 dry runs count: each reached a filled form you can review, at most 4 per ATS and 1 per company, and at least one filled completely. Live mode is honored only while those records are there.
 2. **Review them.** Read the daily digest under `data/autoapply/` and check `jobhunt autoapply status`. Anything the gate blocked is listed with the reason.
 3. **Arm.** Set `submit = "click"` under `[autoapply]` first if you want it to click Submit.
 
