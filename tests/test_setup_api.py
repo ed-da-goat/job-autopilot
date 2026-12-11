@@ -133,3 +133,13 @@ def test_testserver_host_only_allowed_in_test_mode(http, monkeypatch):
     monkeypatch.setattr(guard, "TEST_HOSTS", set())
     assert http.post("/api/setup/search", json=SEARCH).status_code == 403
     assert TestClient(app, base_url="http://127.0.0.1:8787").post("/api/setup/search", json=SEARCH).status_code == 200
+
+
+def test_terms_and_preferred_name_round_trip_over_the_api(http):
+    r = http.post("/api/setup/search", json={**SEARCH, "terms": ["summer"]})
+    assert r.status_code == 200 and r.json()["search"]["terms"] == ["summer"]
+    assert http.get("/api/setup").json()["search"]["terms"] == ["summer"]
+    r = http.post("/api/setup/search", json={**SEARCH, "terms": ["monsoon"]})
+    assert r.status_code == 422 and set(r.json()["errors"]) == {"terms"}
+    r = http.post("/api/setup/profile", json={**STUDENT, "preferred_name": "Jo"})
+    assert r.status_code == 200 and r.json()["profile"]["preferred_name"] == "Jo"

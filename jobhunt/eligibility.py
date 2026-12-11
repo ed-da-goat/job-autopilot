@@ -18,6 +18,7 @@ from pathlib import Path
 
 from jobhunt.text_extract import extract_text
 from jobhunt import paths
+from jobhunt import terms as _terms
 
 DATA_DIR = paths.data_dir()
 LOCAL_PREFERENCES_PATH = DATA_DIR / "search-preferences.local.toml"
@@ -204,6 +205,8 @@ class SearchPreferences:
     # original software/new-grad behaviour. Named field_id because `field` is dataclasses.field.
     field_id: str = ""
     seeking: tuple[str, ...] = ()
+    # Top-level `terms`: internship/co-op terms wanted (summer, fall, spring, winter). () means all.
+    terms: tuple[str, ...] = ()
 
 
 LANE_PRESETS = ("target_roles", "finance_ai")
@@ -491,6 +494,7 @@ def load_preferences(path: Path | None = None) -> SearchPreferences:
         ai=load_ai(data.get("ai")),
         field_id=load_field(data.get("field")),
         seeking=load_seeking(data.get("seeking")),
+        terms=_terms.load_terms(data.get("terms")),
     )
 
 

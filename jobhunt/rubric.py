@@ -135,8 +135,13 @@ def load_rubric(path: Path | str | None = None) -> dict:
         return rubric
     from jobhunt import eligibility, gradwindow
 
-    candidate = gradwindow.load_candidate(eligibility.load_preferences())
-    return {**rubric, "grad_window": candidate} if candidate else rubric
+    prefs = eligibility.load_preferences()
+    candidate = gradwindow.load_candidate(prefs)
+    if candidate:
+        rubric = {**rubric, "grad_window": candidate}
+    if prefs.terms:
+        rubric = {**rubric, "terms": list(prefs.terms)}
+    return rubric
 
 
 def _load_rubric(path: Path | str | None = None) -> dict:

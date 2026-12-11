@@ -7,11 +7,11 @@ const base: SetupState = {
   steps: { profile: false, resume: false, search: false, jobs: false },
   complete: false,
   profile: {
-    full_name: "", email: "", phone: "", city: "", state: "", school: "", degree: "", major: "",
+    full_name: "", preferred_name: "", email: "", phone: "", city: "", state: "", school: "", degree: "", major: "",
     grad_month: null, grad_year: null, gpa: "", linkedin: "", work_authorization: "", earliest_start: "",
   },
   resume: { present: false, filename: "", uploaded_at: "", mode: "base", ai_found: false },
-  search: { field: "", seeking: [], locations: [], remote_ok: false },
+  search: { field: "", seeking: [], locations: [], remote_ok: false, terms: [] },
   fields: [{ id: "software", label: "Software engineering" }, { id: "finance", label: "Finance" }],
   jobs: { state: "idle", message: "", found: 0, matched: 0, started_at: "", finished_at: "" },
 };
