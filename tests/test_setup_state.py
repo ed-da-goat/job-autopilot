@@ -456,3 +456,18 @@ def test_pipeline_stops_at_first_failed_step(home, monkeypatch):
     job = setup_state._read_job()
     assert job["state"] == "failed" and "internet" in job["message"]
     assert paths.home() == home
+
+
+def test_citizenship_round_trip_and_gating(home, conn):
+    setup_state.save_profile(conn, dict(STUDENT, citizenship="permanent_resident"))
+    assert setup_state.read_profile()["citizenship"] == "permanent_resident"
+    assert profile_store.get_answers(conn)["citizenship"] == "permanent_resident"
+    # Empty clears it, an unknown value is refused, a non-citizen profile drops it.
+    setup_state.save_profile(conn, dict(STUDENT, citizenship=""))
+    assert setup_state.read_profile()["citizenship"] == ""
+    assert "citizenship" not in profile_store.get_answers(conn)
+    with pytest.raises(setup_state.SetupInputError):
+        setup_state.validate_profile(dict(STUDENT, citizenship="dual"))
+    dropped = setup_state.validate_profile(
+        dict(STUDENT, citizenship="us_citizen", work_authorization="needs_sponsorship"))
+    assert dropped["citizenship"] == ""

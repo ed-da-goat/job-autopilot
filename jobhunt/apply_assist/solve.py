@@ -27,6 +27,7 @@ from jobhunt.apply_assist.keys import (
     names_company_site,
     years_at_least,
 )
+from jobhunt.apply_assist import citizenship
 from jobhunt.apply_assist import questions as custom_questions
 from jobhunt.apply_assist.mapper import fingerprint
 from jobhunt.apply_assist.schema import FieldSpec, Resolution
@@ -1707,6 +1708,7 @@ def _resolve_one(
         allowed = allowed_keys_for(field)
         if (
             key in YES_NO_KEYS
+            or key == "citizenship"
             or key in POSTING_DERIVED_KEYS
             or label_matches_any_key(field)
             or (allowed is not None and key not in allowed)
@@ -1726,6 +1728,8 @@ def _resolve_one(
     if key is None:
         if autoapply and not overridden:
             resolution = _esignature_answer(field, answers)
+            if resolution is None:
+                resolution = citizenship.answer(field, answers)
             if resolution is None:
                 resolution = _autoapply_question(field, answers)
             if resolution is None:

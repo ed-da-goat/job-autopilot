@@ -43,6 +43,7 @@ JOBS_LOG_REL = "data/find_jobs.log"
 PERSONA_MARKER = "Alex Rivera"
 
 AUTH_CHOICES = ("citizen_or_pr", "authorized_now_sponsor_later", "needs_sponsorship")
+CITIZENSHIP_CHOICES = ("us_citizen", "permanent_resident", "other")
 SEEKING_CHOICES = ("internship", "new_grad")
 # Seniority words the lane always drops. "manager" is deliberately not here: it dropped
 # product-manager titles for the product preset (the preset's own list adds what it needs).
@@ -54,7 +55,7 @@ _FILE_TO_SEMANTIC = {"earliest_start": "start_date"}
 OWNED_ANSWER_KEYS = (
     "full_name", "first_name", "last_name", "preferred_name", "email", "phone", "location", "address_city",
     "address_state", "linkedin", "school", "degree", "field_of_study", "gpa", "earliest_start",
-    "work_authorization", "sponsorship",
+    "work_authorization", "sponsorship", "citizenship",
 )
 
 STATES = {
@@ -77,7 +78,7 @@ MONTHS = (
 
 _PROFILE_FIELDS = (
     "full_name", "preferred_name", "email", "phone", "city", "state", "school", "degree", "major", "grad_month",
-    "grad_year", "gpa", "linkedin", "work_authorization", "earliest_start",
+    "grad_year", "gpa", "linkedin", "work_authorization", "citizenship", "earliest_start",
 )
 _REQUIRED = (
     "full_name", "email", "phone", "city", "state", "school", "degree", "major", "grad_month",
@@ -404,6 +405,7 @@ def read_profile() -> dict:
         "gpa": answers.get("gpa", ""),
         "linkedin": answers.get("linkedin", ""),
         "work_authorization": _auth_from_answers(answers),
+        "citizenship": answers.get("citizenship", "") if answers.get("citizenship") in CITIZENSHIP_CHOICES else "",
         "earliest_start": answers.get("earliest_start", ""),
     }
 
@@ -682,6 +684,10 @@ def validate_profile(payload: object) -> dict:
             p[key] = value
     if p["work_authorization"] and p["work_authorization"] not in AUTH_CHOICES:
         errors["work_authorization"] = "Pick one of the work authorization choices."
+    if p["citizenship"] and p["citizenship"] not in CITIZENSHIP_CHOICES:
+        errors["citizenship"] = "Pick one of the citizenship choices."
+    if p["work_authorization"] != "citizen_or_pr":
+        p["citizenship"] = ""  # only asked of a citizen or permanent resident
     if p["gpa"]:
         try:
             ok = 0 <= float(p["gpa"]) <= 5
@@ -762,6 +768,7 @@ def save_profile(conn: sqlite3.Connection, payload: object) -> dict:
         "gpa": p["gpa"], "earliest_start": p["earliest_start"],
         "work_authorization": "No" if auth == "needs_sponsorship" else "Yes",
         "sponsorship": "No" if auth == "citizen_or_pr" else "Yes",
+        "citizenship": p["citizenship"],
     }
     answers_path = _home() / ANSWERS_REL
     text = answers_path.read_text(encoding="utf-8")
