@@ -131,3 +131,54 @@ def test_itar_yes_no_pair_plain_forms_still_pick():
     assert citizenship.derive_us_person_option("us_citizen", plain) == plain[0]
     cit = ["Yes, I am a U.S. citizen", "No"]
     assert citizenship.derive_us_person_option("us_citizen", cit) == cit[0]
+
+
+@pytest.mark.parametrize(
+    "label,key,stored,options",
+    [
+        ("Is your husband a protected veteran?", "veteran_status", "Protected veteran",
+         ["I am a protected veteran", "Not a protected veteran"]),
+        ("Your wife's disability status", "disability_status", "No",
+         ["Yes, I have a disability", "No, I do not have a disability"]),
+        ("Does your son or daughter have a disability?", "disability_status", "No",
+         ["Yes, I have a disability", "No, I do not have a disability"]),
+        ("Gender of your roommate", "gender", "Male", ["Male", "Female"]),
+        ("Your reference's veteran status", "veteran_status", "Protected veteran",
+         ["I am a protected veteran", "Not a protected veteran"]),
+        ("Gender of your manager", "gender", "Male", ["Male", "Female"]),
+    ],
+)
+def test_possessive_and_other_person_labels_are_left_alone(label, key, stored, options):
+    assert self_id.answer(field(label, "select", options), key, {key: stored}) is None
+
+
+@pytest.mark.parametrize(
+    "label,key,stored,options",
+    [
+        ("Gender (optional)", "gender", "Male", ["Male", "Female"]),
+        ("Voluntary Self-Identification of Disability", "disability_status", "No",
+         ["Yes, I have a disability", "No, I do not have a disability"]),
+        ("Your race/ethnicity", "race_ethnicity", "Asian", ["Asian", "White"]),
+        ("What is your gender?", "gender", "Male", ["Male", "Female"]),
+        ("Are you a protected veteran?", "veteran_status", "Protected veteran",
+         ["I am a protected veteran", "Not a protected veteran"]),
+        ("Do you have a disability?", "disability_status", "No",
+         ["Yes, I have a disability", "No, I do not have a disability"]),
+        ("Your veteran status", "veteran_status", "Protected veteran",
+         ["I am a protected veteran", "Not a protected veteran"]),
+    ],
+)
+def test_allowlisted_applicant_labels_are_answered(label, key, stored, options):
+    assert self_id.answer(field(label, "select", options), key, {key: stored}) is not None
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Salary range: 80k-100k. Are you OK with this?",
+        "The compensation for this role is competitive. Are you comfortable with that?",
+        "Base pay is 90k. Is this acceptable?",
+    ],
+)
+def test_pay_range_or_acceptance_questions_are_not_expectations(label):
+    assert "salary_expectation" not in (classify(_spec(label)) or "")

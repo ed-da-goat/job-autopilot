@@ -762,9 +762,12 @@ _KEY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # is ...") is not a question about the candidate's expectation: it classifies as nothing.
     ("salary_expectation", re.compile(
         r"^(?!our\b|the pay\b|the salary\b|this role\b|compensation for this\b)"
-        r"(?!.*\$\s*\d)(?!.*\d\s*(?:-|\u2013|\u2014|to)\s*\$?\d)"
+        r"(?!.*\$\s*\d)(?!.*\d\s*(?:-|\u2013|\u2014|to)\s*\$?\d)(?!.*\d\s*k\b)"
+        # Asking whether the student accepts the company's pay is not their expectation.
+        r"(?!.*\b(?:ok|okay|comfortable|fine|acceptable)\s+with\s+(?:this|that|it)\b)"
+        r"(?!.*\bis\s+(?:this|that|it)\s+(?:ok|okay|acceptable|fine)\b)"
         r"(?=.*(?:salary|(?<!deferred )compensation|pay expectation|expected (?:pay|hourly rate)\b))",
-        re.S,
+        re.S | re.I,
     )),
     ("start_date", re.compile(r"start.?date")),
     ("start_date", _START_DATE_ASKED_RE),
