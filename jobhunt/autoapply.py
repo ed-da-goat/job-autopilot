@@ -167,11 +167,15 @@ _TODO = {
         "Check the site and your inbox, then fix apply_assist/submit.py before the next run."
     ),
     "submit_guard": (
-        "The submit guard stopped the run: it either caught the form being submitted while "
-        "auto-apply was only filling it, which a fill must never cause, or could not be put on "
-        "the page. Nothing was sent. Read the reason, fix the cause (apply_assist/submit_guard.py, "
-        "the fill or the form), then run again. Apply by hand at the URL if you still want this "
-        "posting."
+        "The safety check stopped this practice run before anything was sent: the page tried to "
+        "submit the form by itself while auto-apply was only filling it in. Nothing was sent. "
+        f"This posting is skipped for {BLOCKED_DAYS} days so the next run can move on to others. "
+        "Apply by hand at the link if you still want this posting."
+    ),
+    "submit_guard_install": (
+        "The safety check could not be put on the page, so the run stopped before the form was "
+        "opened. Nothing was filled or sent. Try the run again later; if it keeps happening, "
+        "apply by hand at the link."
     ),
     "submit_guard_unknown": (
         "The submit guard aborted a request it does not recognise (host and path in the reason) "
@@ -1392,7 +1396,7 @@ class _Run:
         run. Like an unavailable model, that is not this posting's fault: it is not blocked and
         counts as no failure."""
         self.fatal = f"{reason}; run stopped, posting #{cand.posting_id} not blocked"
-        self._needs_you(cand, "error", reason, todo="submit_guard")
+        self._needs_you(cand, "error", reason, todo="submit_guard_install")
 
     # -- recording
 
@@ -1453,10 +1457,9 @@ class _Run:
             # A human check after the click is the site's verdict, not a form problem: like the
             # caps above it takes no slot, so the per-run attempt cap gives it back.
             self.company_attempts[name] = max(0, self.company_attempts[name] - 1)
-        # A guard stop is no verdict on the posting: a form that tried to submit while it was only
-        # being filled points at the fill, the guard or the form's script. It is not recorded as a
-        # dry run and not blocked, in either mode, so it counts toward no dry-run quota and sits
-        # out no days: the run stops below, and the next one opens the posting again.
+        # A guard stop is not recorded as a dry run, in either mode, so it counts toward no
+        # dry-run quota. The run stops below, and the posting is blocked for BLOCKED_DAYS (a
+        # form whose own page script submits would otherwise be picked first again every run).
         if status in DRY_STATUSES and not self.armed and not guard:
             state = load_state(self.root)  # re-read: arm/disarm may have written meanwhile
             state["dry_runs"].append(
@@ -1469,7 +1472,11 @@ class _Run:
         # marker is different: the marker itself skips it forever (and it goes to needs-you).
         clicked = status in CLICKED_STATUSES  # counts toward the caps
         went_out = clicked or status == "not_submitted"  # a click (or handoff) happened
-        if not stops and (
+        if stops and not clicked and not marked:
+            # The guard stopped this form: the run stops below, and the posting sits out
+            # BLOCKED_DAYS so the next run does not pick the same form first and stop again.
+            self._block(pid, _one_line("; ".join(stops), 300))
+        elif not stops and (
             status == "blocked" or (status == "error" and not marked)
             or (unknown and not clicked and not marked)
         ):

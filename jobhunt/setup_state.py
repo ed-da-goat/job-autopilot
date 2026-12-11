@@ -27,6 +27,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 from jobhunt import fields, paths, procutil
+from jobhunt.gradwindow import degree_level_of
 
 MAX_RESUME_BYTES = 5 * 1024 * 1024
 ANSWERS_REL = "data/answers.local.md"
@@ -778,6 +779,12 @@ def save_profile(conn: sqlite3.Connection, payload: object) -> dict:
         t = set_top_key(t, "sponsorship_status", _toml_string("not_required" if auth == "citizen_or_pr" else "required"))
         t = set_table_key(t, "standing_answers", "school", _toml_string(p["school"]))
         t = set_table_key(t, "standing_answers", "education_text", _toml_string(education))
+        t = set_table_key(t, "standing_answers", "graduation", _toml_string(f"{p['grad_year']:04d}-{p['grad_month']:02d}"))
+        level = degree_level_of(p["degree"])
+        if level:
+            t = set_table_key(t, "standing_answers", "degree_level", _toml_string(level))
+        else:
+            t = remove_table_key(t, "standing_answers", "degree_level")
         if start:
             t = set_table_key(t, "standing_answers", "earliest_start", start.isoformat())
         else:

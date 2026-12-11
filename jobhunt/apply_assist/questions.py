@@ -86,6 +86,21 @@ _COMPANY_DEPENDENT = re.compile(
     r"(?:an?\s+)?(?:current|former)\s+(?:employee|intern))\b",
     re.I,
 )
+# Labels that point at THIS posting ("the qualifications listed under ...", "your top location
+# preference"): the right answer changes with the posting, so one stored answer is never reused.
+_POSTING_SPECIFIC = re.compile(
+    r"\b(?:listed\s+(?:above|below|under|in|on)|(?:described|outlined|stated|mentioned)\s+(?:above|below|in)"
+    r"|(?:as\s+)?(?:above|below)\s+(?:listed|described)"
+    r"|in\s+(?:this|the\s+above|the\s+below)\s+(?:job|posting|position|role|description|listing|internship)"
+    r"|the\s+(?:essential|minimum|basic|preferred|required|stated|listed)\s+(?:qualifications?|requirements?|skills)"
+    r"|(?:essential|minimum|basic|preferred|required)\s+qualifications"
+    r"|the\s+requirements?\s+(?:above|below|listed|for\s+this)"
+    r"|this\s+(?:position|role|internship|job|opportunity)\s+requires"
+    r"|(?:location|office|site|team|city)\s+preferences?|preferred\s+(?:office|location|site|team|city)"
+    r"|which\s+(?:locations?|offices?|sites?|teams?|cit(?:y|ies))"
+    r"|why\s+(?:do\s+you\s+want|are\s+you\s+interested\s+in)\s+(?:this|our|the|working))\b",
+    re.I,
+)
 _FOLLOW_UP = re.compile(r"^(if|please)\b.*\b(explain|specify|describe|elaborate|list)\b", re.I)
 _YES_NO_LEAD = re.compile(
     r"^(are|do|does|did|have|has|had|will|would|can|could|is|were|was)\b", re.I
@@ -131,8 +146,14 @@ def is_custom(key: str) -> bool:
     return str(key).startswith(CUSTOM_PREFIX) and len(key) > len(CUSTOM_PREFIX)
 
 
+def is_posting_specific(label: str) -> bool:
+    """The label points at this posting (its listed qualifications, its locations or teams)."""
+    return bool(_POSTING_SPECIFIC.search(clean_label(label)))
+
+
 def is_company_dependent(label: str) -> bool:
-    return bool(_COMPANY_DEPENDENT.search(clean_label(label)))
+    text = clean_label(label)
+    return bool(_COMPANY_DEPENDENT.search(text) or _POSTING_SPECIFIC.search(text))
 
 
 def is_consent_option(option: str) -> bool:

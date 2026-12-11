@@ -73,6 +73,8 @@ class StandingAnswers:
     onsite_ok: str = ""
     years_experience: str = ""
     years_since_graduation: str = ""
+    graduation: str = ""  # "YYYY-MM", written by the browser setup
+    degree_level: str = ""  # "bachelor" when known
     camera_on: str = ""
     notice_period: str = ""
     years_ma_experience: str = ""
@@ -161,6 +163,8 @@ def load_standing_answers(table: object) -> StandingAnswers:
         onsite_ok=_text(table.get("onsite_ok")),
         years_experience=_text(table.get("years_experience")),
         years_since_graduation=_text(table.get("years_since_graduation")),
+        graduation=_text(table.get("graduation")),
+        degree_level=_text(table.get("degree_level")),
         camera_on=_text(table.get("camera_on")),
         notice_period=_text(table.get("notice_period")),
         years_ma_experience=_text(table.get("years_ma_experience")),

@@ -105,7 +105,9 @@ def test_persona_scrubbed_on_fresh_home(home, conn):
     for unset in ("salary_expectation", "willing_to_relocate", "country", "how_heard", "pronouns"):
         assert unset not in answers
     prefs = tomllib.loads((home / setup_state.PREFS_REL).read_text(encoding="utf-8"))
-    assert set(prefs["standing_answers"]) == {"earliest_start", "school", "education_text"}
+    assert set(prefs["standing_answers"]) == {
+        "earliest_start", "school", "education_text", "graduation", "degree_level",
+    }
     assert not (home / "data" / "apply_packs").exists()
     assert not (home / setup_state.RESUME_DOCX_REL).exists()
 
