@@ -84,6 +84,9 @@ SEMANTIC_KEYS: frozenset[str] = frozenset(
         # The follow-up "what type of sponsorship": N/A when their stored sponsorship
         # answer is No (solve._sponsorship_type_answer), never a stored value.
         "sponsorship_type",
+        # "us_citizen" / "permanent_resident" / "other" from Setup; read only by
+        # solve._citizenship_answer, never filled as a value (a mapper pick is refused).
+        "citizenship",
         # Decided from the posting itself, never stored (posting_answers.py):
         # where the job is, whether the candidate has been here before.
         "work_location",

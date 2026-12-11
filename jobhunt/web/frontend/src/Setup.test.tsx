@@ -8,7 +8,7 @@ const base: SetupState = {
   complete: false,
   profile: {
     full_name: "", preferred_name: "", email: "", phone: "", city: "", state: "", school: "", degree: "", major: "",
-    grad_month: null, grad_year: null, gpa: "", linkedin: "", work_authorization: "", earliest_start: "",
+    grad_month: null, grad_year: null, gpa: "", linkedin: "", work_authorization: "", citizenship: "", earliest_start: "",
   },
   resume: { present: false, filename: "", uploaded_at: "", mode: "base", ai_found: false },
   search: { field: "", seeking: [], locations: [], remote_ok: false, terms: [] },

@@ -1419,7 +1419,7 @@ def test_every_bachelor_opening_maps_to_the_bachelor_option(opening):
     "options",
     [
         ["Associate's Degree", "Master's Degree", "Other"],
-        ["Bachelor's Degree", "Bachelor of Arts", "Other"],
+        ["Bachelor of Arts", "Bachelor of Business", "Other"],
     ],
 )
 def test_a_list_with_zero_or_two_bachelor_options_is_asked_for_the_degree(options):
@@ -1430,7 +1430,7 @@ def test_a_list_with_zero_or_two_bachelor_options_is_asked_for_the_degree(option
 def test_a_react_select_degree_carries_the_rule_for_fill_to_apply():
     res = _one(_field("Degree*", "text"), LINE_ANSWERS)
     assert (res.action, res.value) == ("fill", STORED_DEGREE)
-    assert (res.option_rule, res.option_args) == ("starts_with", ["Bachelor"])
+    assert (res.option_rule, res.option_args) == ("degree_bachelor", [STORED_DEGREE])
 
 
 # Labels keys.py classifies as the degree. "Highest level of education completed" and

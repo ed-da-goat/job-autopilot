@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
 
 export type WorkAuth = "citizen_or_pr" | "authorized_now_sponsor_later" | "needs_sponsorship";
+export type Citizenship = "us_citizen" | "permanent_resident" | "other";
 export interface Profile {
   full_name: string; preferred_name: string; email: string; phone: string; city: string; state: string;
   school: string; degree: string; major: string;
   grad_month: number | null; grad_year: number | null; gpa: string; linkedin: string;
-  work_authorization: WorkAuth | ""; earliest_start: string;
+  work_authorization: WorkAuth | ""; citizenship: Citizenship | ""; earliest_start: string;
 }
 export type Term = "summer" | "fall" | "spring" | "winter";
 const TERMS: Array<[Term, string]> = [["summer", "Summer"], ["fall", "Fall"], ["spring", "Spring"], ["winter", "Winter"]];
@@ -54,6 +55,12 @@ const AUTH_OPTIONS: Array<[WorkAuth, string]> = [
   ["citizen_or_pr", "U.S. citizen or permanent resident"],
   ["authorized_now_sponsor_later", "Allowed to work now, will need sponsorship later (F-1 OPT/CPT)"],
   ["needs_sponsorship", "Need sponsorship to work"],
+];
+
+const CITIZENSHIP_OPTIONS: Array<[Citizenship, string]> = [
+  ["us_citizen", "U.S. citizen"],
+  ["permanent_resident", "Permanent resident (green card)"],
+  ["other", "Something else"],
 ];
 
 function StepCard({ n, title, done, intro, children }: { n: number; title: string; done: boolean; intro?: string; children: React.ReactNode }) {
@@ -154,11 +161,21 @@ function ProfileStep({ state, onState }: { state: SetupState; onState: (s: Setup
         <legend>Work authorization</legend>
         {AUTH_OPTIONS.map(([value, label]) => <label key={value} className="choice">
           <input type="radio" name="work_authorization" value={value} checked={form.work_authorization === value}
-            onChange={() => set("work_authorization", value)}/>
+            onChange={() => setForm((f) => ({ ...f, work_authorization: value, citizenship: value === "citizen_or_pr" ? f.citizenship : "" }))}/>
           <span>{label}</span>
         </label>)}
         {errors.work_authorization && <small className="field-error" id="profile-auth-error">{errors.work_authorization}</small>}
       </fieldset>
+      {form.work_authorization === "citizen_or_pr" && <fieldset className="setup-radios" aria-describedby={errors.citizenship ? "profile-citizenship-error" : undefined}>
+        <legend>Citizenship (optional)</legend>
+        <small>Defense and space employers ask this. Leave it blank and those questions stay for you to answer.</small>
+        {CITIZENSHIP_OPTIONS.map(([value, label]) => <label key={value} className="choice">
+          <input type="radio" name="citizenship" value={value} checked={form.citizenship === value}
+            onChange={() => set("citizenship", value)}/>
+          <span>{label}</span>
+        </label>)}
+        {errors.citizenship && <small className="field-error" id="profile-citizenship-error">{errors.citizenship}</small>}
+      </fieldset>}
       <SaveRow busy={busy} label="Save about you" error={message} saved={saved}/>
     </form>
   </StepCard>;

@@ -26,6 +26,7 @@ from jobhunt.apply_assist.keys import (
     names_company_site,
     years_at_least,
 )
+from jobhunt.apply_assist import citizenship
 from jobhunt.apply_assist import questions as custom_questions
 from jobhunt.apply_assist.mapper import fingerprint
 from jobhunt.apply_assist.schema import FieldSpec, Resolution
@@ -403,8 +404,32 @@ def _month_year(value: object) -> tuple[int, int] | None:
 
 def _graduation_month_year(answers: dict[str, str]) -> tuple[int, int] | None:
     """(year, month) of the stored degree line's graduation ("... Dec 2026"); None when
-    the line holds no month and year."""
-    return _month_year(answers.get("degree"))
+    the line holds no month and year; then the setup's own `graduation = "YYYY-MM"`
+    ([standing_answers]), the same date the job search windows on."""
+    found = _month_year(answers.get("degree"))
+    if found is not None:
+        return found
+    setup = re.fullmatch(r"\s*(\d{4})-(\d{2})\s*", _standing().graduation)
+    if setup and 1 <= int(setup.group(2)) <= 12:
+        return int(setup.group(1)), int(setup.group(2))
+    return None
+
+
+def _graduation_passed(answers: dict[str, str]) -> bool | None:
+    """Whether the known graduation month is before this month; None when none is known."""
+    found = _graduation_month_year(answers)
+    if found is None:
+        return None
+    today = date.today()
+    return found < (today.year, today.month)
+
+
+def _pursuing_bachelor_only(answers: dict[str, str]) -> bool:
+    """Whether setup says the degree in progress is a bachelor's (so there is no master's
+    or doctorate to report)."""
+    return _standing().degree_level == "bachelor" or bool(
+        _BACHELOR_RE.match(_plain(str(answers.get("degree") or "")))
+    )
 
 
 def education_date_fields(fields: list[FieldSpec]) -> dict[int, tuple[str, str | None]]:
@@ -427,6 +452,63 @@ def education_date_fields(fields: list[FieldSpec]) -> dict[int, tuple[str, str |
             if _WORK_SECTION_RE.match(cleaned[back]):
                 break
     return found
+
+
+_INTERNSHIP_START_RE = re.compile(
+    r"\b(?:internship|intern|co[\s-]?op)\b[^?]{0,30}\bstart(?:ing)?\s+(?:date|term|period)\b"
+)
+_GRAD_DATE_ASKED_RE = re.compile(r"\bgraduation\s+(?:date|month|year|term)\b|\bdate\s+of\s+graduation\b")
+_UNDERGRAD_LEVEL_RE = re.compile(r"\bbachelor|\bundergrad|\bb\.?[sa]\.?\b")
+_GRAD_LEVEL_RE = re.compile(
+    r"\bmaster|\bdoctor|\bphd\b|\bph\.d|\bmba\b|\bpost[\s-]?grad|\bgraduate\s+(?:degree|program|school)"
+    r"|(?<!under)\bgrad\b|(?<!under)\bgraduate\b|\bprofessional\b|\bjd\b"
+)
+_HIGHEST_EDUCATION_RE = re.compile(
+    r"\bhighest\s+(?:level\s+of\s+)?(?:education|educational|degree)\b"
+)
+
+
+def _level_not_applicable(field: FieldSpec, key: str, answers: dict[str, str]) -> Resolution:
+    """"Not Applicable" for a master's or doctorate question when setup says the degree in
+    progress is a bachelor's, and the menu has that option; otherwise asked."""
+    if _pursuing_bachelor_only(answers):
+        return _picked(field, key, "Not Applicable", "not_applicable", ["Not Applicable"]) if (
+            not _is_choice(field) or pick_option("not_applicable", [], field.options)
+        ) else Resolution(field, key, "ask", reason=_NO_OPTION)
+    return Resolution(field, key, "ask", reason="no stored answer for a graduate degree")
+
+
+def _education_level_answer(
+    field: FieldSpec, text: str, answers: dict[str, str]
+) -> Resolution | None:
+    """Questions about the education level and its dates, from the setup's own facts:
+    "Select your anticipated bachelor's degree graduation date" (the stored graduation,
+    spelled as the menu does), the same question for a master's or doctorate ("Not
+    Applicable" when the student is pursuing a bachelor's and the menu has it), and "What
+    is your highest level of education completed?" (the bachelor's only once the
+    graduation month has passed; a current student is asked)."""
+    if field.kind not in _CHOICE_KINDS and field.kind != "text":
+        return None
+    if _GRAD_DATE_ASKED_RE.search(text):
+        undergrad = _UNDERGRAD_LEVEL_RE.search(text) is not None
+        graduate = _GRAD_LEVEL_RE.search(text) is not None
+        if undergrad == graduate:
+            return None  # names neither level, or both: asked
+        if graduate:
+            return _level_not_applicable(field, "graduation_date", answers)
+        found = _graduation_month_year(answers)
+        if found is None or not _pursuing_bachelor_only(answers):
+            return None
+        year, month = found
+        return _picked(
+            field, "graduation_date", f"{month:02d}/{year}", "grad_month_year", [str(year), str(month)]
+        )
+    if _HIGHEST_EDUCATION_RE.search(text) and _graduation_passed(answers) is True:
+        if not _pursuing_bachelor_only(answers):
+            return None
+        stored = str(answers.get("degree") or "Bachelor's")
+        return _picked(field, "degree_completed", stored, "degree_bachelor", [stored])
+    return None
 
 
 def _education_date_answer(
@@ -638,13 +720,15 @@ def _factual_question(
 ) -> Resolution | None:
     """The answer to a question of the kinds above, or None when the field is none of them
     (the caller then asks about it, as it always did)."""
-    if field.kind not in _ANSWER_KINDS and field.kind != "textarea":
+    if field.kind not in _ANSWER_KINDS and field.kind not in ("textarea", "number"):
         return None
     text = _clean_text(f"{field.label} {field.placeholder}")
     if not text or _AI_ADDRESSED_RE.search(text):
         return None
     if education is not None:
         return _education_date_answer(field, education[0], education[1], answers)
+    if field.kind == "number":
+        return None  # a number box is only ever an education year, above
     # Two prose-looking boxes take a one-line fact; a textarea is nothing else here.
     if _SPORTS_RE.search(text) and _SCHOOL_LEVEL_RE.search(text) and _standing().sports:
         return Resolution(field, "sports", "fill", value=_standing().sports)
@@ -673,6 +757,9 @@ def _factual_question(
             "first_unique_equal",
             [f"{name} {year}", f"{name[:3]} {year}", f"{month}/{year}", f"{month:02d}/{year}"],
         )
+    resolution = _education_level_answer(field, text, answers)
+    if resolution is not None:
+        return resolution
     resolution = _startup_answer(field, text) or _education_school_answer(field, text)
     if resolution is not None:
         return resolution
@@ -965,6 +1052,7 @@ def _resolve_one(
         allowed = allowed_keys_for(field)
         if (
             key in YES_NO_KEYS
+            or key == "citizenship"
             or key in POSTING_DERIVED_KEYS
             or label_matches_any_key(field)
             or (allowed is not None and key not in allowed)
@@ -988,7 +1076,9 @@ def _resolve_one(
 
     if key is None:
         if autoapply and not overridden:
-            resolution = _autoapply_question(field, answers)
+            resolution = citizenship.answer(field, answers)
+            if resolution is None:
+                resolution = _autoapply_question(field, answers)
             if resolution is None:
                 resolution = _factual_question(field, answers, company, education)
             if resolution is None:
@@ -1075,6 +1165,29 @@ def _resolve_one(
     ):
         answers = {**answers, key: _standing().earliest_start_text}
 
+    # "Preferred Internship/Co-Op Start Date" on a menu of dated terms ("Monday, May 10,
+    # 2027- July 30, 2027"): the earliest term starting on or after their earliest start
+    # (and ending by their latest end, when one is set). No earliest start: asked.
+    if (
+        autoapply
+        and key == "start_date"
+        and _standing().earliest_start
+        and field.kind in ("select", "radio", "text")
+        and _INTERNSHIP_START_RE.search(_clean_text(f"{field.label} {field.placeholder}"))
+    ):
+        standing = _standing()
+        latest = standing.latest_end.isoformat() if standing.latest_end else ""
+        # A react-select scans as text: a plain box still gets the stored start date, else
+        # the standing one; an open menu is read with the rule (fill.py).
+        typed = str(answers.get(key) or "").strip() or standing.earliest_start_text
+        return _picked(
+            field,
+            key,
+            typed,
+            "internship_start",
+            [standing.earliest_start.isoformat(), latest],
+        )
+
     # The type of sponsorship is N/A when the stored sponsorship is No (they need none).
     # Derived here, not a standing answer in _autoapply_rule_answers(): any other stored
     # sponsorship (Yes, missing, empty) leaves the follow-up asked, and a stored type
@@ -1092,7 +1205,7 @@ def _resolve_one(
     if autoapply and key == "gpa" and not str(answers.get(key) or "").strip():
         derived = _gpa_from_degree(str(answers.get("degree") or ""))
         if derived is not None:
-            return _derived_gpa_answer(field, key, derived)
+            return _derived_gpa_answer(field, key, derived, answers)
 
     if autoapply and key == "salary_expectation":
         resolution = _salary_confirm_answer(field, key)
@@ -1459,17 +1572,29 @@ _GPA_OTHER_RE = re.compile(
     r"|\bpercent\w*|%"
 )
 _NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
+# Labels that rule the derived degree GPA out even on a 4.0 menu (scale words are fine).
+_GPA_OTHER_NOT_SCALE_RE = re.compile(
+    r"\bhigh\s*school\b|\bsecondary\b|\bmajor\b|\bweighted\b|\bpercent\w*|%"
+)
 # The most a 4.0-scale option list can hold (a 4.3 scale is the highest in use).
 _GPA_SCALE_MAX = 4.3
 
 
-def _derived_gpa_answer(field, key, derived: str) -> Resolution:
+def _derived_gpa_answer(field, key, derived: str, answers=None) -> Resolution:
     """The GPA read off the stored degree line, for the form's GPA question. Only a
     label that asks for the degree's own cumulative GPA takes it: a school level, a
     scale, a weighted or percent figure, or any number but 4.0 in the label is asked.
     A list is read by its range buckets alone, and only when every number in it fits
     a 4.0 scale; a list no bucket settles is asked."""
     label = " ".join(field.label.casefold().replace("\u2019", "'").split())
+    if _is_choice(field):
+        resolution = _gpa_level_answer(field, key, answers or {})
+        if resolution is not None:
+            return resolution
+        if not _GPA_OTHER_NOT_SCALE_RE.search(label):
+            floor = _gpa_floor_option(derived, field.options)
+            if floor is not None:
+                return Resolution(field, key, "fill", value=floor)
     numbers = [float(n) for n in _NUMBER_RE.findall(label)]
     if _GPA_OTHER_RE.search(label) or any(n != 4.0 for n in numbers):
         return Resolution(
@@ -1487,10 +1612,40 @@ def _gpa_answer(field, key, answers, company, address_pieces) -> Resolution | No
     """A text box gets the stored GPA; a list of ranges gets the range holding it
     ("3.0 - 3.29" for 3.17)."""
     gpa = _stored_number(str(answers.get(key) or ""))
+    if gpa is not None and field.kind == "text":
+        # A react-select reads as a text box: a graduate-level GPA is "Not Applicable",
+        # and a 4.0-scale menu is floored (fill.py applies the rule to the open menu); a
+        # plain box still gets the stored number.
+        resolution = _gpa_level_answer(field, key, answers)
+        if resolution is not None:
+            return resolution
+        stored = _stored_answer(key, answers)
+        if stored is None:
+            return None
+        plain = _ordinary_answer(field, key, stored, answers)
+        if plain.action != "fill":
+            return None
+        return dataclasses.replace(plain, option_rule="gpa_floor", option_args=[str(gpa)])
     if gpa is None or not _is_choice(field):
         return None
+    resolution = _gpa_level_answer(field, key, answers)
+    if resolution is not None:
+        return resolution
     option = _range_option(gpa, field.options)
+    if option is None:
+        # "3.8 out of 4.0" style menus: the highest option NOT above the true GPA.
+        option = _gpa_floor_option(str(gpa), field.options)
     return Resolution(field, key, "fill", value=option) if option else None
+
+
+def _gpa_level_answer(field, key, answers) -> Resolution | None:
+    """A GPA question for a master's or doctorate: "Not Applicable" when setup says the
+    degree in progress is a bachelor's and the menu has that option, else asked. None for
+    any other label (an undergraduate or plain GPA is the caller's)."""
+    label = _plain(f"{field.label} {field.placeholder}")
+    if _GRAD_LEVEL_RE.search(label) and not _UNDERGRAD_LEVEL_RE.search(label):
+        return _level_not_applicable(field, key, answers)
+    return None
 
 
 _BUSINESS_AND_MANAGEMENT_RE = re.compile(
@@ -1599,7 +1754,183 @@ _IN_PROGRESS_OPTION_RE = re.compile(
 
 
 # Rules whose answer is only ever an option of a menu: a box with no menu is not filled.
-MENU_ONLY_RULES = frozenset({"decline", "acknowledge"})
+# (degree_bachelor and gpa_floor are not here: a plain Degree or GPA box is still typed.)
+MENU_ONLY_RULES = frozenset(
+    {
+        "decline",
+        "acknowledge",
+        "grad_month_year",
+        "not_applicable",
+        "citizenship",
+    }
+)
+
+
+# --- Education and timing menus (2026-12-11) -------------------------------------------
+#
+# Menus spell the same fact many ways: "Bachelor's Degree", "Bachelors", "Bachelor of
+# Science", "BS"; "05/2029" or "May 2029"; "3.8 out of 4.0". Each matcher below names the
+# one option that is TRUE of the student, never one that claims more (a GPA is floored to
+# the highest option not above it, a degree is the one the student is pursuing), and none
+# when the menu offers no such option or two.
+
+_NOT_APPLICABLE_RE = re.compile(r"not applicable|n/?a|none|no (?:such )?degree")
+
+
+def _alnum(text: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", re.sub(r"[.']", "", _plain(text))).split())
+
+
+_BACHELOR_SPELLINGS = {
+    "science": ("bachelor of science", "bachelors of science", "bs", "bsc", "bs degree"),
+    "arts": ("bachelor of arts", "bachelors of arts", "ba", "bachelor of art", "ba degree"),
+}
+_BACHELOR_GENERIC = (
+    "bachelors degree",
+    "bachelor degree",
+    "bachelors",
+    "bachelor",
+)
+
+
+def _bachelor_option(stored: str, options: list[str]) -> str | None:
+    """The one option naming the stored bachelor's degree: the stored text itself, then
+    its kind spelled out or abbreviated (a stored "B.S." takes "Bachelor of Science" or
+    "BS", never "Bachelor of Arts"), then the generic "Bachelor's Degree" / "Bachelors",
+    then the one option opening with "Bachelor". A tier that names two options picks
+    nothing; a tier that names none passes to the next."""
+    wanted = _alnum(stored)
+    kind = (
+        "science"
+        if re.match(r"(?:bs|bsc|bachelors? of science)\b", wanted)
+        else "arts"
+        if re.match(r"(?:ba|bachelors? of arts?)\b", wanted)
+        else None
+    )
+    tiers: list[tuple[str, ...]] = []
+    if wanted:
+        tiers.append((wanted,))
+    if kind:
+        tiers.append(_BACHELOR_SPELLINGS[kind])
+    tiers.append(_BACHELOR_GENERIC)
+    for tier in tiers:
+        # Spellings of one fact ("Bachelor's Degree" and "Bachelors"), preferred in the
+        # order listed; one spelling that two options share is ambiguous.
+        for name in tier:
+            hits = [o for o in options if _alnum(o) == name]
+            if len(hits) == 1:
+                return hits[0]
+            if hits:
+                return None
+    opening = [o for o in options if re.match(r"bachelor(?:'?s)?\b", _plain(o))]
+    return opening[0] if len(opening) == 1 else None
+
+
+_MONTH_NUMBERS = {name[:3]: i + 1 for i, name in enumerate(
+    ("january", "february", "march", "april", "may", "june", "july", "august",
+     "september", "october", "november", "december")
+)}  # fmt: skip
+
+
+def _option_month_year(option: str) -> tuple[int, int] | None:
+    """(year, month) of an option that is nothing but a month and a year: "05/2029",
+    "5-2029", "2029-05", "May 2029", "May, 2029". A range or a season is None."""
+    text = _plain(option).strip(" .")
+    found = re.fullmatch(r"(\d{1,2})\s*[/.-]\s*(\d{4})", text)
+    if found:
+        month, year = int(found.group(1)), int(found.group(2))
+    else:
+        found = re.fullmatch(r"(\d{4})\s*[/.-]\s*(\d{1,2})", text)
+        if found:
+            year, month = int(found.group(1)), int(found.group(2))
+        else:
+            found = re.fullmatch(r"([a-z]{3,9})\.?,?\s+(\d{4})", text)
+            if not found or found.group(1)[:3] not in _MONTH_NUMBERS:
+                return None
+            month, year = _MONTH_NUMBERS[found.group(1)[:3]], int(found.group(2))
+    return (year, month) if 1 <= month <= 12 else None
+
+
+def _month_year_option(year: int, month: int, options: list[str]) -> str | None:
+    hits = [o for o in options if _option_month_year(o) == (year, month)]
+    return hits[0] if len(hits) == 1 else None
+
+
+_GPA_OPTION_RE = re.compile(
+    r"(\d(?:\.\d{1,2})?)\s*(?:out\s+of|/)\s*(\d(?:\.\d+)?)"
+)
+
+
+def _gpa_floor_option(gpa: str, options: list[str]) -> str | None:
+    """The highest option not above the true GPA ("3.7 out of 4.0" for 3.75), never a
+    higher one. Only options that state a 4.0 scale count ("3.8 out of 4.0", "3.8/4.0");
+    a bare number, a range, "Not Applicable" or another scale ("4.5 out of 5.0") is not a
+    candidate."""
+    try:
+        true_gpa = float(gpa)
+    except ValueError:
+        return None
+    parsed: list[tuple[float, str]] = []
+    for option in options:
+        found = _GPA_OPTION_RE.fullmatch(_plain(option).strip(" ."))
+        if found is None:
+            continue
+        if float(found.group(2)) != 4.0:
+            continue  # a 5.0-scale list beside the 4.0 one is not this answer's
+        parsed.append((float(found.group(1)), option))
+    below = [(value, option) for value, option in parsed if value <= true_gpa]
+    if not below:
+        return None
+    best = max(value for value, _ in below)
+    hits = [option for value, option in below if value == best]
+    return hits[0] if len(hits) == 1 else None
+
+
+_DATE_WORDS = (
+    r"(?P<{p}m>[a-z]{{3,9}})\.?\s+(?P<{p}d>\d{{1,2}})(?:st|nd|rd|th)?,?\s+(?P<{p}y>\d{{4}})"
+)
+_DATE_RANGE_RE = re.compile(
+    r"(?:[a-z]+day,?\s+)?" + _DATE_WORDS.format(p="s")
+    + r"\s*(?:-|\u2013|\u2014|to|through)\s*(?:[a-z]+day,?\s+)?" + _DATE_WORDS.format(p="e")
+)
+
+
+def _spelled_date(match: re.Match, prefix: str) -> date | None:
+    month = _MONTH_NUMBERS.get(match.group(prefix + "m")[:3])
+    if month is None:
+        return None
+    try:
+        return date(int(match.group(prefix + "y")), month, int(match.group(prefix + "d")))
+    except ValueError:
+        return None
+
+
+def _internship_start_option(earliest: str, latest: str, options: list[str]) -> str | None:
+    """Of options spelling a dated term ("Monday, May 10, 2027- July 30, 2027"), the one
+    with the earliest start on or after the student's earliest start, and, when a latest
+    end is known, an end on or before it. Options that are not a dated term are passed
+    over; two options with that same start pick nothing."""
+    try:
+        first = date.fromisoformat(earliest)
+        last = date.fromisoformat(latest) if latest else None
+    except ValueError:
+        return None
+    fits: list[tuple[date, str]] = []
+    for option in options:
+        found = _DATE_RANGE_RE.search(_plain(option))
+        if found is None:
+            continue
+        start, end = _spelled_date(found, "s"), _spelled_date(found, "e")
+        if start is None or end is None or start < first or end < start:
+            continue
+        if last is not None and end > last:
+            continue
+        fits.append((start, option))
+    if not fits:
+        return None
+    soonest = min(start for start, _ in fits)
+    hits = [option for start, option in fits if start == soonest]
+    return hits[0] if len(hits) == 1 else None
 
 
 def pick_option(rule: str, args: list[str], options: list[str]) -> str | None:
@@ -1613,6 +1944,19 @@ def pick_option(rule: str, args: list[str], options: list[str]) -> str | None:
     "pronouns": the one option that is the standing pronouns ("He/Him/His", "he/him", "He").
     "school": the one option naming the standing school or one of its aliases.
     An unknown rule picks nothing. fill.py reads a react-select's menu with this."""
+    if rule == "degree_bachelor":
+        return _bachelor_option(args[0] if args else "", options)
+    if rule == "grad_month_year" and len(args) >= 2:
+        return _month_year_option(int(args[0]), int(args[1]), options)
+    if rule == "not_applicable":
+        hits = [o for o in options if _NOT_APPLICABLE_RE.fullmatch(_plain(o).strip(" .*"))]
+        return hits[0] if len(hits) == 1 else None
+    if rule == "gpa_floor" and args:
+        return _gpa_floor_option(args[0], options)
+    if rule == "internship_start" and args:
+        return _internship_start_option(args[0], args[1] if len(args) > 1 else "", options)
+    if rule == "citizenship" and len(args) == 3:
+        return citizenship.pick(args[0], args[1], args[2], options)
     if rule == "in_progress":
         # The one option that says the degree is under way or expected, never "some
         # college" or a finished degree.
@@ -1732,6 +2076,8 @@ def _degree_answer(field, key, answers, company, address_pieces) -> Resolution |
         return None
     label = _plain(f"{field.label} {field.placeholder}")
     if _COMPLETED_DEGREE_RE.search(label):
+        if _graduation_passed(answers) is True:
+            return _picked(field, key, stored, "degree_bachelor", [stored])
         graduated = _graduated(stored, date.today())
         if graduated is None:
             return Resolution(field, key, "ask", reason="degree finished or not is unknown")
@@ -1743,7 +2089,7 @@ def _degree_answer(field, key, answers, company, address_pieces) -> Resolution |
         exact = [o for o in field.options if _plain(o) == wanted]
         if len(exact) == 1:
             return Resolution(field, key, "fill", value=exact[0])
-    return _picked(field, key, stored, "starts_with", ["Bachelor"])
+    return _picked(field, key, stored, "degree_bachelor", [stored])
 
 
 def _how_heard_answer(
