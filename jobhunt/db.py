@@ -13,7 +13,7 @@ from jobhunt import paths
 
 DEFAULT_DB_PATH = paths.data_dir() / "jobhunt.db"
 BACKUP_DIR = DEFAULT_DB_PATH.parent / "backups"
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 
 def _default_resume_path() -> str:
@@ -284,6 +284,17 @@ CREATE TABLE IF NOT EXISTS application_answers (
     updated_at TEXT NOT NULL
 );
 
+-- One answer to one question on one posting's form. Never read for any other posting.
+CREATE TABLE IF NOT EXISTS job_answers (
+    posting_id INTEGER NOT NULL,
+    label_key TEXT NOT NULL,
+    label TEXT NOT NULL,
+    value TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (posting_id, label_key)
+);
+
 CREATE TABLE IF NOT EXISTS run_log (
     id INTEGER PRIMARY KEY,
     job TEXT NOT NULL,
@@ -520,6 +531,7 @@ def _apply_migrations(conn: sqlite3.Connection, version: int) -> None:
     # v8 adds sprints/sprint_members, which are purely additive: init_schema's
     # CREATE TABLE IF NOT EXISTS runs on every connect, so there is nothing to
     # migrate here.
+    # v9 adds job_answers (per-posting answers), also purely additive.
 
     now = datetime.now(UTC).isoformat()
     conn.execute(
