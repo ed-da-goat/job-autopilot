@@ -757,7 +757,8 @@ _KEY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # Before salary_expectation: a short "Desired bonus compensation" is the bonus.
     ("bonus_expectation", _BONUS_EXPECTATION_RE),
     # Not "deferred compensation": that is a different ask the candidate answers by hand.
-    ("salary_expectation", re.compile(r"salary|(?<!deferred )compensation")),
+    # "base pay expectation", "expected pay", "expected hourly rate" (Lever, Pivotal Software).
+    ("salary_expectation", re.compile(r"salary|(?<!deferred )compensation|pay expectation|expected (?:pay|hourly rate)\b")),
     ("start_date", re.compile(r"start.?date")),
     ("start_date", _START_DATE_ASKED_RE),
     ("school", re.compile(r"school|university")),
