@@ -96,17 +96,25 @@ def test_embrace_is_not_a_race_question():
     assert "race_ethnicity" in (classify(_spec("Race", "select")) or "")
 
 
-@pytest.mark.parametrize(
-    "label",
-    [
-        "Our expected pay is $90,000 to $110,000 depending on experience.",
-        "The salary range is 90000-110000.",
-        "This role pays between $90k and $110k. Expected pay varies.",
-        "Compensation for this role is competitive.",
-    ],
-)
-def test_pay_statements_classify_as_nothing(label):
-    assert "salary_expectation" not in (classify(_spec(label)) or "")
+PAY_STATEMENTS = [
+    "Our expected pay is $90,000 to $110,000 depending on experience.",
+    "The salary range is 90000-110000.",
+    "This role pays between $90k and $110k. Expected pay varies.",
+    "Compensation for this role is competitive.",
+    "Salary range: 80k-100k. Are you OK with this?",
+    "The compensation for this role is competitive. Are you comfortable with that?",
+]
+
+
+@pytest.mark.parametrize("label", PAY_STATEMENTS)
+@pytest.mark.parametrize("kind,options", [("text", []), ("select", ["Yes", "No"])])
+def test_pay_statements_are_left_for_the_student_never_the_stored_figure(label, kind, options):
+    from jobhunt.apply_assist.solve import resolve
+
+    spec = FieldSpec(selector="#f", kind=kind, label=label, options=options, required=True)
+    answers = {"full_name": "Pat Doe", "salary_expectation": "120000"}
+    res = resolve([spec], answers, None, autoapply=True)[0]
+    assert (res.action, res.value) == ("ask", None)
 
 
 def test_pay_questions_still_classify():
@@ -173,12 +181,53 @@ def test_allowlisted_applicant_labels_are_answered(label, key, stored, options):
 
 
 @pytest.mark.parametrize(
-    "label",
+    "label,placeholder,key,stored,options",
     [
-        "Salary range: 80k-100k. Are you OK with this?",
-        "The compensation for this role is competitive. Are you comfortable with that?",
-        "Base pay is 90k. Is this acceptable?",
+        ("Gender", "Gender of your emergency contact", "gender", "Female", ["Male", "Female"]),
+        ("Race", "Race of the person you are referring", "race_ethnicity", "White", ["Asian", "White"]),
     ],
 )
-def test_pay_range_or_acceptance_questions_are_not_expectations(label):
-    assert "salary_expectation" not in (classify(_spec(label)) or "")
+def test_a_placeholder_naming_someone_else_declines(label, placeholder, key, stored, options):
+    target = FieldSpec(selector="#f", kind="select", label=label, placeholder=placeholder, options=options, required=True)
+    assert self_id.answer(target, key, {key: stored}) is None
+    plain = FieldSpec(selector="#f", kind="select", label=label, placeholder="Select...", options=options, required=True)
+    assert self_id.answer(plain, key, {key: stored}) is not None
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Do you identify as an ally to the gender equity ERG",
+        "I identify as the following gender for the ERG I lead",
+        "Do you identify as a caregiver of a protected veteran?",
+        "Do you identify as a caregiver for someone with a disability?",
+    ],
+)
+@pytest.mark.parametrize("key,stored,options", [
+    ("gender", "Male", ["Male", "Female"]),
+    ("veteran_status", "Protected veteran", ["I am a protected veteran", "Not a protected veteran"]),
+    ("disability_status", "No", ["Yes, I have a disability", "No, I do not have a disability"]),
+])
+def test_identify_as_accepts_only_a_self_id_noun(label, key, stored, options):
+    assert self_id.answer(field(label, "select", options), key, {key: stored}) is None
+
+
+def test_identify_as_with_a_plain_category_still_answers():
+    target = field("Do you identify as female?", "select", ["Male", "Female"])
+    assert self_id.answer(target, "gender", {"gender": "Female"}) is not None
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Salary is competitive and in line with market. Will this work for you?",
+        "The salary is ninety thousand dollars. Does that work?",
+    ],
+)
+def test_will_this_work_pay_questions_are_left_for_the_student(label):
+    from jobhunt.apply_assist.solve import resolve
+
+    for kind, options in (("text", []), ("select", ["Yes", "No"])):
+        spec = FieldSpec(selector="#f", kind=kind, label=label, options=options, required=True)
+        res = resolve([spec], {"full_name": "Pat Doe", "salary_expectation": "85000"}, None, autoapply=True)[0]
+        assert (res.semantic_key, res.action, res.value) == ("salary_expectation", "ask", None)
