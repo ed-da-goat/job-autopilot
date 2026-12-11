@@ -85,6 +85,19 @@ def score_posting(posting_row: sqlite3.Row | dict, rubric: dict, company_row: di
             "exclude_reason": exclude_reason,
         }
 
+    from jobhunt.gradwindow import check_posting
+
+    grad_reason = check_posting(title, description, rubric.get("grad_window"))
+    if grad_reason:
+        return {
+            "total": None,
+            "components": {},
+            "score_evidence": {},
+            "missing_evidence": [],
+            "excluded": True,
+            "exclude_reason": grad_reason,
+        }
+
     skill_score, skill_note = score_skill_match(title, description, has_description, rubric)
 
     not_target_reason = _check_not_target_role(title, skill_score, rubric)

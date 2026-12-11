@@ -129,6 +129,17 @@ def _apply_preferences(rubric: dict, prefs, *, use_field: bool) -> dict:
 
 
 def load_rubric(path: Path | str | None = None) -> dict:
+    """See _load_rubric; adds the student's graduation facts when known."""
+    rubric = _load_rubric(path)
+    if path is not None:
+        return rubric
+    from jobhunt import eligibility, gradwindow
+
+    candidate = gradwindow.load_candidate(eligibility.load_preferences())
+    return {**rubric, "grad_window": candidate} if candidate else rubric
+
+
+def _load_rubric(path: Path | str | None = None) -> dict:
     """Load, validate and cache the rubric config. With no path: data/rubric.local.json if it
     exists, else the shipped rubric (the field-neutral rubric.general.json when `field` is set),
     then shaped by the `field` and `seeking` preferences. Cached per-path so tests that point at
