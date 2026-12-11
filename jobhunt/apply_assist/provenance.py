@@ -459,6 +459,8 @@ def _recomputed(res: Resolution, key: str, answers: dict[str, str], standing: An
         wanted.append(solve._degree_answer(field, key, answers, None, None))
     if key == "citizenship":
         wanted.append(citizenship.answer(field, answers))
+    if key == "seeking_term":
+        wanted.append(solve._seeking_term_answer(field, text))
     if key == "start_date" and standing.earliest_start and solve._INTERNSHIP_START_RE.search(text):
         latest = standing.latest_end.isoformat() if standing.latest_end else ""
         wanted.append(

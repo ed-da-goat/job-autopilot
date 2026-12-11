@@ -88,6 +88,26 @@ def derive_us_person(status: str) -> str | None:
     return "yes" if status in _STATUSES else None
 
 
+def derive_us_person_option(status: str, options: list[str]) -> str | None:
+    """citizenship in (us_citizen, permanent_resident) -> the one option of a U.S.-person
+    question that affirms it, when the menu has no bare Yes: either a category list (the one
+    option stating the stored status; a protected-individual or visa option is never it), or
+    a Yes/No pair worded "Yes, I am a U.S. Person" / "No, ..." (exactly one option opens with
+    Yes, every other opens with No, none names another category). None when it is unclear."""
+    if status not in _STATUSES:
+        return None
+    by_status = _status_option(options, status)
+    if by_status is not None:
+        return by_status
+    plain = [_plain(o) for o in options]
+    yes = [o for o, p in zip(options, plain) if re.match(r"yes\b", p)]
+    if len(yes) != 1 or len(options) < 2 or _OTHER_RE.search(_plain(yes[0])):
+        return None
+    if not all(re.match(r"(?:yes|no)\b", p) for p in plain):
+        return None
+    return yes[0]
+
+
 def derive_export_license_required(status: str) -> str | None:
     """citizenship in (us_citizen, permanent_resident) -> "no" ("Would you require an export
     license ...?"): a U.S. person needs none."""
@@ -140,14 +160,16 @@ def pick(qtype: str, status: str, listed: str, options: list[str]) -> str | None
     """The option of a menu that the stored `citizenship` implies for this question type.
     Derivations (key citizenship -> rule):
       status_list    -> derive_status_option: the option stating that status
-      us_person      -> derive_us_person: Yes
+      us_person      -> derive_us_person: Yes, else derive_us_person_option
       export_license -> derive_export_license_required: No
       listed         -> derive_listed_category: Yes when the label's own list names the status
     None when the options do not make exactly one such pick."""
     if qtype == STATUS_LIST:
         return derive_status_option(status, options)
     if qtype == US_PERSON:
-        return _word_option(options, derive_us_person(status))
+        return _word_option(options, derive_us_person(status)) or derive_us_person_option(
+            status, options
+        )
     if qtype == EXPORT_LICENSE:
         return _word_option(options, derive_export_license_required(status))
     if qtype == LISTED:

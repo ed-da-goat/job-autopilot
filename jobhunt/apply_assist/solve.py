@@ -598,6 +598,37 @@ def _start_availability(field: FieldSpec, text: str) -> Resolution | None:
     return _picked(field, "start_availability", answer, "yes_no", [answer])
 
 
+# "Are you seeking a Summer internship?" / "Are you applying for a Fall co-op?": the named
+# term and kind are compared with the stored search settings `terms` and `seeking`. A label
+# with a year, a second term or any other wording is not this question and is asked.
+_SEEKING_TERM_RE = re.compile(
+    r"^(?:are|will) you (?:currently )?(?:seeking|applying (?:for|to)|looking for|interested in)"
+    r" (?:an? )?(?P<term>summer|fall|autumn|spring|winter) (?P<kind>internship|co-?op)\s*[?.]?$"
+)
+
+
+def derive_seeking_term(term: str, terms: tuple[str, ...], seeking: tuple[str, ...]) -> str | None:
+    """Yes only when `term` is in the stored `terms` and internship (a co-op is one) is in
+    `seeking`; No only when `terms` is set and leaves `term` out; None (asked) otherwise."""
+    if not terms:
+        return None
+    if term not in terms:
+        return "No"
+    return "Yes" if "internship" in seeking else None
+
+
+def _seeking_term_answer(field: FieldSpec, text: str) -> Resolution | None:
+    found = _SEEKING_TERM_RE.match(text)
+    if not found:
+        return None
+    prefs = eligibility.user_preferences()
+    term = "fall" if found.group("term") == "autumn" else found.group("term")
+    answer = derive_seeking_term(term, tuple(prefs.terms), tuple(prefs.seeking))
+    if answer is None:
+        return None
+    return _picked(field, "seeking_term", answer, "yes_no", [answer])
+
+
 def _lives_in_nyc_answer(field: FieldSpec, text: str, answers: dict[str, str]) -> Resolution | None:
     """No to "are you currently located in NYC", from the stored city and state. None when
     the label offers relocation, names no New York place, or asks about another place, and
@@ -795,6 +826,9 @@ def _factual_question(
     if field.kind == "text" and standing.earliest_start and _START_TEXT_RE.search(text):
         return Resolution(field, "earliest_start", "fill", value=standing.earliest_start_text)
     resolution = _start_availability(field, text)
+    if resolution is not None:
+        return resolution
+    resolution = _seeking_term_answer(field, text)
     if resolution is not None:
         return resolution
     if _names_company_or_us(text, company):
