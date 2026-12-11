@@ -785,3 +785,24 @@ def test_the_everyday_legal_questions_still_go_out(monkeypatch, label, want):
 @pytest.mark.parametrize("label", ["Are you unable to relocate?", "Are you not willing to relocate?"])
 def test_a_negated_question_is_left_for_the_student(monkeypatch, label):
     assert _derived(monkeypatch, field(label, "radio", YES_NO), {"willing_to_relocate": "Yes"}) == []
+
+
+NOT_THE_RELOCATION_QUESTION = [
+    "Are you currently relocating?",
+    "Do you need relocation assistance?",
+    "Do you have relatives who relocated here?",
+    "Will you require relocation?",
+    "Would relocation be a dealbreaker?",
+    "Are you planning to relocate?",
+]
+
+
+@pytest.mark.parametrize("label", NOT_THE_RELOCATION_QUESTION)
+def test_only_the_relocation_question_gets_the_relocation_answer(monkeypatch, label):
+    for kind in ("select", "radio"):
+        assert _derived(monkeypatch, field(label, kind, YES_NO), {"willing_to_relocate": "Yes"}) == []
+
+
+def test_the_relocation_question_still_goes_out(monkeypatch):
+    asked = field("Are you willing to relocate?", "radio", YES_NO)
+    assert _derived(monkeypatch, asked, {"willing_to_relocate": "Yes"}) == ["Yes"]

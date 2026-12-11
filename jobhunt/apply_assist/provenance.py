@@ -492,6 +492,24 @@ _LEGAL_ASKS = {
         rf"{_US}? ?\??",
         re.I,
     ),
+    "willing_to_relocate": re.compile(
+        r"(?:(?:are you|would you be)(?: (?:currently|also))? (?:willing|open|able|prepared) to|(?:i am )?(?:willing|open) to)"
+        r" relocat(?:e|ing|ion)(?: (?:for|to) (?:this|the) (?:role|position|job|internship|opportunity|location)"
+        r"| to (?:a|one of the) (?:city|cities|locations?)(?: (?:on|listed in|in) the job (?:description|posting))?)? ?\??",
+        re.I,
+    ),
+    "onsite_ok": re.compile(
+        r"(?:are you|would you be)(?: (?:willing|open|able|comfortable|available))?(?: and (?:willing|able))?"
+        r"(?: to)?(?: (?:work|working|commute and work))"
+        r"(?: (?:on[- ]?site|in[- ](?:the[- ])?(?:office|person)|(?:from|in|at) (?:our|the) office))"
+        r"(?: (?:(?:at least )?(?:\d|one|two|three|four|five)(?: ?- ?\d)? days?(?: (?:a|per|each) week)?|full[- ]time))? ?\??",
+        re.I,
+    ),
+    "over_18": re.compile(
+        r"are you(?: (?:at least|over|older than))?(?: the age of)? (?:18|eighteen)"
+        r"(?: years?)?(?: (?:of age|old))?(?: or (?:older|over|above))? ?\??",
+        re.I,
+    ),
 }
 _BARE_CHOICE_RE = re.compile(
     r"\W*(?:yes|no)?\W*|\W*(?:please\s+)?(?:select|choose)(?:\s+(?:one|an?\s+option|an?\s+answer))?\W*",
@@ -507,15 +525,26 @@ _MAJOR_GPA_RE = re.compile(r"\bmajor\b.*\bgpa\b|\bgpa\b.*\bmajor\b", re.I | re.S
 
 
 def _plain_legal_question(res: Resolution, key: str) -> bool:
-    """Whether a sponsorship or right-to-work field asks a standard question, with bare
-    Yes and No choices. A checkbox in a group carries its own choice after the separator."""
-    title, ticked, choice = res.field.label.partition(CHECKBOX_TITLE_SEP)
-    if res.action == "check" and not (ticked and _BARE_CHOICE_RE.fullmatch(choice)):
-        return False
-    question = " ".join(title.split())
+    """Whether a yes-or-no field asks a standard question, with bare Yes and No choices.
+    A checkbox in a group carries its own choice after the separator."""
+    # A box in a group is labelled with its own words first, then the group's title.
+    own, grouped, title = res.field.label.partition(CHECKBOX_TITLE_SEP)
+    question = own
+    if res.action == "check":
+        if grouped and _BARE_CHOICE_RE.fullmatch(own):
+            if own.strip(" .").lower() != "yes":
+                return False
+            question = title
+        # A box whose own words are the statement ("Open to relocating"), under a title
+        # that does not turn it around. Never for sponsorship or the right to work.
+        elif key in ("sponsorship", "work_authorization") or _NEGATED_RE.search(title):
+            return False
+    question = " ".join(question.split())
     question = re.sub(r"(?: ?(?:\*|✱|\(required\)))+$", "", question, flags=re.I)
     if not _LEGAL_ASKS[key].fullmatch(question):
         return False
+    if res.action == "check":
+        return True
     return all(_BARE_CHOICE_RE.fullmatch(text) for text in (res.field.placeholder, *res.field.options))
 
 
@@ -532,8 +561,8 @@ def _needs_the_student(res: Resolution, key: str) -> bool:
     if key in _LEGAL_ASKS:
         if not _plain_legal_question(res, key):
             return True
-    elif key not in DEMOGRAPHIC_KEYS and key not in CONSENT_KEYS:
-        if re.match(r"\W*(?:yes|no)\b", str(res.value or ""), re.I) and _NEGATED_RE.search(text):
+    elif key not in DEMOGRAPHIC_KEYS and key not in CONSENT_KEYS and res.action == "fill":
+        if re.match(r"\W*(?:yes|no)\b(?!')", str(res.value or ""), re.I):
             return True
     return "gpa" in f"{key} {text}".lower() and bool(_MAJOR_GPA_RE.search(text))
 
