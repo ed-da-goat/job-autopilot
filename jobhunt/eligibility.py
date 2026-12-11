@@ -60,6 +60,7 @@ class StandingAnswers:
     handed off exactly like an unknown value. Nothing here ever has a default answer."""
 
     earliest_start: date | None = None
+    latest_end: date | None = None  # optional: the last day an internship may run
     travel_percent: int | None = None
     working_location: str = ""
     sports: str = ""
@@ -144,10 +145,21 @@ def load_standing_answers(table: object) -> StandingAnswers:
             start = None
     if not isinstance(start, date):
         start = None
+    latest = table.get("latest_end")
+    if isinstance(latest, datetime):
+        latest = latest.date()
+    elif isinstance(latest, str):
+        try:
+            latest = date.fromisoformat(latest.strip())
+        except ValueError:
+            latest = None
+    if not isinstance(latest, date):
+        latest = None
     founder = table.get("founder_experience")
     aliases = table.get("school_aliases", [])
     return StandingAnswers(
         earliest_start=start,
+        latest_end=latest,
         travel_percent=_whole_number(table.get("travel_percent")),
         working_location=_text(table.get("working_location")),
         sports=_text(table.get("sports")),
