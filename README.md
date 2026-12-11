@@ -107,6 +107,7 @@ The daily run does not search for new jobs. Every few days, go to **Setup** and 
 - Make up an answer to a required question. The application waits for you under **Needs you**.
 - Send AI-written text by itself. With **Send applications for me**, the resume it uploads is always your own file.
 - Apply to the same posting twice.
+- With **Send applications for me**, answer a question about citizenship or export control, or one that says what its own "Yes" or "No" means. Those wait for you.
 
 ### What it fills in that you might not expect
 

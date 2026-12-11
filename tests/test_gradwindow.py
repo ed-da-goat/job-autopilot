@@ -108,7 +108,7 @@ def test_mba_student_keeps_mba_posting():
 
 def test_degree_level_of():
     assert g.degree_level_of("B.S.") == "bachelor"
-    assert g.degree_level_of("Georgia Tech (B.S. in Industrial Engineering, expected May 2029)") == "bachelor"
+    assert g.degree_level_of("State University (B.S. in Industrial Engineering, expected May 2029)") == "bachelor"
     assert g.degree_level_of("M.S.") == ""
     assert g.degree_level_of("MBA") == ""
 
