@@ -232,8 +232,9 @@ def test_the_armed_lane_resolves_and_clicks_every_group_dry_run_6_missed(page, s
     def res(text):
         return next(r for label, r in by_text.items() if text in label)
 
-    assert res(ARB_TITLE).action == "check"
-    assert res(CERT_TITLE).action == "check"
+    # The arbitration agreement and the certification are the student's to tick.
+    assert res(ARB_TITLE).action == "ask"
+    assert res(CERT_TITLE).action == "ask"
     assert res("talent community").action == "ask"
     # The rules answer these two: no stored answer is needed.
     assert (res(OFFICE_Q).semantic_key, res(OFFICE_Q).value) == ("onsite_ok", "Yes")
@@ -245,7 +246,7 @@ def test_the_armed_lane_resolves_and_clicks_every_group_dry_run_6_missed(page, s
     outcomes = fill.apply_resolutions(page, resolutions, autoapply=True)
     failed = [(o.field.label, o.error) for o in outcomes if o.error or not o.committed]
     assert failed == []
-    assert page.is_checked("#arb") and page.is_checked("#cert")
+    assert not page.is_checked("#arb") and not page.is_checked("#cert")
     assert not page.is_checked("#talent")
     assert page.is_checked("#auth-yes") and not page.is_checked("#auth-no")
     assert page.is_checked("#sp-no") and not page.is_checked("#sp-yes")
@@ -272,7 +273,7 @@ def test_the_fieldset_groups_are_not_clicked_on_a_page_without_the_guard(page, f
     assert not page.is_checked("#arb") and not page.is_checked("#cert")
     assert page.evaluate("window.__submitted") == [] and fake.posts() == []
     refused = [o for o in outcomes if "submit guard is not installed" in o.error]
-    assert refused  # the clicks (the two boxes, the hidden radios, the buttons) were refused
+    assert refused  # the clicks (the hidden radios, the buttons) were refused
 
 
 _GREENHOUSE_SHAPED = """<!doctype html><html><body>

@@ -51,7 +51,9 @@ _NAME_KEYS = frozenset({"first_name", "last_name", "full_name", "preferred_name"
 # yes/no about relocating or sponsorship is not that agreement.
 _CONSENT_LABEL_RE = re.compile(
     r"\b(?:i\s+(?:hereby\s+)?agree|do\s+you\s+agree|you\s+agree\s+to|consent\w*|acknowledg\w*"
-    r"|certify|certification|attest\w*|arbitration)\b"
+    r"|certify|certification|attest\w*|arbitration|do\s+you\s+(?:accept|authori[sz]e)"
+    r"|i\s+(?:hereby\s+)?(?:accept|authori[sz]e)|authori[sz]e\s+(?:us|the\s+company)"
+    r"|terms\s+(?:of|and)|privacy\s+(?:policy|notice|statement))\b"
 )
 # An option that assents to something, whatever word it opens with.
 _ASSENT_OPTION_RE = re.compile(
@@ -118,6 +120,26 @@ def _standing_texts(key: str, standing: Any) -> list[str]:
         return [t for t in (standing.school, standing.education_text) if t]
     value = standing.rule_answers().get(key)
     return [value] if value else []
+
+
+def picked_assents(option: str) -> bool:
+    """Whether a menu option fill.py actually picked agrees to something ("I agree", "Yes, I
+    consent ..."). The gate judges the rule before the menu is open, so it reads this after."""
+    text = solve._plain(option)
+    return bool(re.match(r"(?:yes\b|i\s)", text) and _ASSENT_OPTION_RE.search(text)) or bool(
+        re.match(r"(?:agree|acknowledg|consent|accept)\w*\b", text)
+    )
+
+
+def standing_values() -> dict[str, str]:
+    """key -> the answer the student's standing table gives it, for the keys it answers."""
+    standing = _standing()
+    keys = (*standing.rule_answers(), "start_date", "start_availability", "salary_expectation",
+            "bonus_expectation", "school")
+    values = {k: texts[0] for k in keys if (texts := _standing_texts(k, standing))}
+    if standing.founder_experience is True:
+        values["startup_experience"] = "Yes"
+    return values
 
 
 def _same_yes_no(key: str, value: str, stored: str) -> bool:

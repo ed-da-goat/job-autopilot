@@ -441,6 +441,50 @@ def test_a_required_consent_is_left_for_the_student(monkeypatch, target):
     assert resolutions[0].action in ("ask", "skip"), describe(resolutions[0])
 
 
+# A student who said yes to everything they can say yes to has still agreed to nothing.
+SAID_YES = {
+    "onsite_ok": "Yes",
+    "willing_to_relocate": "Yes",
+    "work_authorization": "Yes",
+    "sponsorship": "No",
+    "camera_on": "Yes",
+}
+MORE_CONSENTS = [
+    field("Do you authorize us to run a background check?", "radio", YN),
+    field("Do you accept our terms of use?", "radio", YN),
+    field("Do you agree to the privacy policy?", "select", YN),
+    field("I authorize the company to verify my work authorization", "select", YN),
+    field("Do you agree to relocate at your own expense?", "radio", YN),
+    field("Do you consent to keeping your camera on while we record the interview?", "radio", YN),
+    field("I acknowledge that I am willing to work on-site", "select", ["Yes", "I acknowledge"]),
+    box("I agree to work on-site"),
+    box("I agree to the relocation terms"),
+]
+
+
+@pytest.mark.parametrize(
+    "target", [*CONSENT_BOXES, *CONSENT_LISTS, *MORE_CONSENTS], ids=lambda f: f"{f.kind}:{f.label[:40]}"
+)
+def test_a_stored_yes_is_not_a_consent(monkeypatch, target):
+    answers = {**_after_setup(monkeypatch), **SAID_YES}
+    resolutions, passed = click_pass([target], answers)
+    assert [describe(r) for r in passed] == [], describe(resolutions[0])
+
+
+def test_a_menu_pick_that_agrees_to_something_blocks_the_click(monkeypatch):
+    _prefs(monkeypatch)
+    target = field("Are you willing to relocate?")
+    outcome = FillOutcome(
+        target, "willing_to_relocate", "Yes", "Yes", True,
+        picked="Yes, and I agree to binding arbitration", source="stored",
+    )
+    digest = TriageDigest(1, "u", "greenhouse", [outcome], [], [], [])
+    assert submit._digest_blockers(digest, require_sources=True)
+    plain = dataclasses.replace(outcome, picked="Yes, I am willing to relocate")
+    digest = TriageDigest(1, "u", "greenhouse", [plain], [], [], [])
+    assert submit._digest_blockers(digest, require_sources=True) == []
+
+
 # ------------------------------------------------------------------ the page itself
 _PAGE = """<html><body><form>
 <label for="e">Email *</label><input id="e" name="email" type="email" required>

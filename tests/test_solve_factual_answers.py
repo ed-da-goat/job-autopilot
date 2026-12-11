@@ -268,15 +268,15 @@ def test_reconfirming_a_graduation_date_with_no_month_in_the_degree_is_asked():
         "Our team works in person in the New York office four days a week. Are you able to commit to this schedule?",
     ],
 )
-def test_an_office_attendance_commitment_is_answered_only_from_their_onsite_answer(label):
-    res = _one(_field(label, "select", options=YES_NO))
-    assert res.action == "ask" or res.semantic_key == "onsite_ok", res
+def test_an_office_attendance_commitment_is_asked(label):
+    _asked(_one(_field(label, "select", options=YES_NO)))
+    _asked(_one(_field(label, "select", options=YES_NO), {**ANSWERS, "onsite_ok": "No"}))
 
 
 def test_an_office_commitment_in_a_react_select_is_never_the_affirm_rule():
     label = "This role requires working in our New York office five days a week. Do you confirm you are able to do so?"
     res = _one(_field(label, "text"))
-    assert res.option_rule != "affirm" and (res.action == "ask" or res.semantic_key == "onsite_ok"), res
+    assert (res.action, res.value, res.option_rule) == ("ask", None, ""), res
 
 
 @pytest.mark.parametrize(
@@ -1098,8 +1098,7 @@ TALOS = (
 @pytest.mark.parametrize("kind", ["radio", "select"])
 @pytest.mark.parametrize("label", [MELIO, TALOS])
 def test_a_new_york_onsite_or_hybrid_commitment_is_not_assumed(label, kind):
-    res = _one(_field(label, kind, YES_NO), STORED)
-    assert res.action == "ask" or res.semantic_key == "onsite_ok", res
+    _asked(_one(_field(label, kind, YES_NO), STORED))
 
 
 @pytest.mark.parametrize(
