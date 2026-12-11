@@ -114,3 +114,33 @@ def test_react_select_parks_without_status_or_readable_categories():
     assert resolve([f], dict(BASE, citizenship="us_citizen"), None, autoapply=True)[0].action == "ask"
     f = FieldSpec(selector="#q", kind="text", label="If Citizenship Status Other, please explain:")
     assert resolve([f], dict(BASE, citizenship="us_citizen"), None, autoapply=True)[0].action == "ask"
+
+
+PIVOTAL_ITAR = "Are you a US Person under ITAR (22 CFR §120.15)? Please select appropriate response:"
+PIVOTAL = [
+    "US citizen",
+    "Lawful permanent resident (ie green card holder)",
+    "A protected individual under 8 U.S.C. 1324b(a)(3) (includes refugees and asylees)",
+    "Other work authorization or visa status",
+    "Not a US person",
+]
+
+
+def test_us_person_category_list_picks_the_stored_status_option():
+    assert _one(PIVOTAL_ITAR, "select", PIVOTAL, "us_citizen").value == PIVOTAL[0]
+    assert _one(PIVOTAL_ITAR, "select", PIVOTAL, "permanent_resident").value == PIVOTAL[1]
+    for status in ("", "other"):
+        assert _one(PIVOTAL_ITAR, "select", PIVOTAL, status).action == "ask"
+
+
+def test_us_person_yes_sentence_option_only_when_unambiguous():
+    pair = ["Yes, I am a U.S. Person", "No, I am not a U.S. Person"]
+    assert _one(PIVOTAL_ITAR, "select", pair, "us_citizen").value == pair[0]
+    assert _one(PIVOTAL_ITAR, "select", pair, "").action == "ask"
+    for options in (
+        ["Yes, I am a U.S. Person", "Yes, with a license", "No"],  # two affirmatives
+        ["Yes, I am a U.S. Person", "Unsure"],  # a non Yes/No option
+        ["US citizen", "United States citizen (born abroad)", "Lawful permanent resident"],
+        ["Protected individual", "Other work authorization or visa status", "Not a US person"],
+    ):
+        assert _one(PIVOTAL_ITAR, "select", options, "us_citizen").action == "ask"
