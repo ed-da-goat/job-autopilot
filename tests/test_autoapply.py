@@ -2893,7 +2893,7 @@ def test_a_guard_that_will_not_install_stops_the_run_before_the_form_loads(conn,
     assert entry[1].endswith(f"({mode})")
     assert entry[2] == "- Status: error"
     assert entry[4] == f"- Reason: {reason}"
-    assert entry[5].startswith("- What you do: The submit guard stopped the run")
+    assert entry[5].startswith("- What you do: The safety check could not be put on the page")
     assert "A submit marker exists" not in entry[5]
     assert_run_entry(root, stop, mode=mode)
     assert autoapply_module.status_summary(root)["needs_you"] == 2
@@ -2937,14 +2937,14 @@ def test_a_submit_the_guard_stopped_ends_the_run_and_goes_to_needs_you(conn, roo
     assert summary["processed"] == [first]
     assert second not in rig.tailor.calls
     assert rig.browser.handle.stopped
-    # A guard stop is no verdict on the posting: not out of the pool for seven days, and no dry
-    # run recorded for it.
-    assert autoapply_module.load_blocked(root) == {}
+    # The posting sits out BLOCKED_DAYS, and no dry run is recorded for it.
+    assert list(autoapply_module.load_blocked(root)) == [str(first)]
     assert autoapply_module.load_state(root)["dry_runs"] == []
     entry = posting_entry(root, first)
     assert entry[2] == "- Status: blocked"
     assert entry[4] == f"- Reason: {reason}"
-    assert entry[5].startswith("- What you do: The submit guard stopped the run")
+    assert entry[5].startswith("- What you do: The safety check stopped this practice run")
+    assert "skipped for 7 days" in entry[5]
     assert "confirm-scan" not in entry[5]  # not the generic "apply by hand, then confirm-scan"
     assert len(needs_you_headings(root)) == 2
     assert_run_entry(root, stop, mode=mode)
@@ -3021,7 +3021,7 @@ def test_an_unknown_abort_beside_a_dom_catch_still_stops_the_run(conn, root):
     assert summary["aborted"] is True
     assert summary["stop_reason"] == f"{GUARD_LINE}; run stopped after posting #{first}"
     assert second not in rig.tailor.calls
-    assert autoapply_module.load_blocked(root) == {}
+    assert autoapply_module.load_blocked(root).keys() == {str(first)}
 
 
 def test_an_aborted_request_that_is_a_recognised_submit_still_stops_the_run(conn, root):
@@ -3032,8 +3032,8 @@ def test_an_aborted_request_that_is_a_recognised_submit_still_stops_the_run(conn
     assert summary["aborted"] is True
     assert summary["stop_reason"] == f"{SUBMIT_ABORT}; run stopped after posting #{first}"
     assert second not in rig.tailor.calls
-    assert autoapply_module.load_blocked(root) == {}
-    assert posting_entry(root, first)[5].startswith("- What you do: The submit guard stopped the run")
+    assert autoapply_module.load_blocked(root).keys() == {str(first)}
+    assert posting_entry(root, first)[5].startswith("- What you do: The safety check stopped this practice run")
 
 
 @pytest.mark.parametrize(
@@ -3051,7 +3051,7 @@ def test_a_submit_shaped_abort_of_any_method_stops_the_run(conn, root, line):
 
     assert summary["aborted"] is True
     assert summary["stop_reason"] == f"{line}; run stopped after posting #{first}"
-    assert autoapply_module.load_blocked(root) == {}
+    assert autoapply_module.load_blocked(root).keys() == {str(first)}
 
 
 def test_the_guards_own_words_come_first_in_the_needs_you_reason(conn, root):
@@ -3199,7 +3199,7 @@ def test_a_guard_blocker_on_an_error_stops_the_run_and_goes_to_needs_you(conn, r
     entry = posting_entry(root, first)  # no marker: the guard's instructions, like a blocked form
     assert entry[2] == "- Status: error"
     assert entry[4] == f"- Reason: {GUARD_LINE}"
-    assert entry[5].startswith("- What you do: The submit guard stopped the run")
+    assert entry[5].startswith("- What you do: The safety check stopped this practice run")
     assert len(needs_you_headings(root)) == 2
     assert_run_entry(root, stop, mode="live" if armed else "dry")
 
@@ -3240,7 +3240,7 @@ def test_a_click_in_a_dry_run_keeps_its_own_stop_reason_beside_a_guard_blocker(c
 
 @pytest.mark.parametrize("armed", [False, True])
 @pytest.mark.parametrize("status", ["blocked", "dry_run_ok", "error"])
-def test_a_posting_the_guard_stopped_is_neither_a_dry_run_nor_blocked(conn, root, status, armed):
+def test_a_posting_the_guard_stopped_is_blocked_but_not_a_dry_run(conn, root, status, armed):
     first = add(conn, company="Globex")
     second = add(conn, company="Initech")
     if armed:
@@ -3251,31 +3251,30 @@ def test_a_posting_the_guard_stopped_is_neither_a_dry_run_nor_blocked(conn, root
     assert statuses(summary) == [status]
     assert summary["stop_reason"] == f"{GUARD_LINE}; run stopped after posting #{first}"
     assert second not in rig.tailor.calls
-    # A fill that tried to submit says nothing about the posting, so it counts toward no dry-run
-    # quota or per-ATS limit and sits out no days.
-    assert autoapply_module.load_blocked(root) == {}
+    # The posting sits out BLOCKED_DAYS, but counts toward no dry-run quota or per-ATS limit.
+    assert list(autoapply_module.load_blocked(root)) == [str(first)]
     assert autoapply_module.load_state(root)["dry_runs"] == []
     info = autoapply_module.status_summary(root)
     assert info["dry_runs"] == 0
     assert info["dry_runs_by_ats"]["greenhouse"] == 0
 
 
-def test_the_next_run_opens_a_posting_the_guard_stopped_again(conn, root):
-    first, _second = add_many(conn, 2)
-    cfg = AutoApplyConfig(dry_run_per_ats=1)
-    stopped = Rig(conn, root, cfg, submit={first: ("blocked", [GUARD_LINE])}).run()
+@pytest.mark.parametrize("armed", [False, True])
+def test_the_next_run_skips_a_posting_the_guard_stopped_and_fills_the_next(conn, root, armed):
+    first, second = add_many(conn, 2)
+    if armed:
+        arm_now(root)
+    stopped = Rig(conn, root, submit={first: ("blocked", [GUARD_LINE])}).run()
     assert stopped["processed"] == [first]
     assert stopped["aborted"] is True
 
-    rig = Rig(conn, root, cfg)
+    rig = Rig(conn, root)
     again = rig.run()
 
-    # Had the stop been recorded as a dry run, the one greenhouse slot would be spent and #first
-    # skipped. It is tried again instead, and takes the slot once it passes.
-    assert again["processed"] == [first]
-    assert statuses(again) == ["dry_run_ok"]
-    assert again["skipped"] == {"dry_ats_limit": 1}
-    assert [entry["posting_id"] for entry in dry_runs_of(root)] == [first]
+    # Without the block the same form is picked first every run and the run stops again.
+    assert again["processed"] == [second]
+    assert first not in rig.tailor.calls
+    assert not again["aborted"]
 
 
 def test_a_guard_stop_brings_the_arm_check_no_closer(conn, root):
@@ -3364,7 +3363,7 @@ def test_a_fill_that_raised_after_the_guard_stopped_a_submit_stops_the_run(conn,
     assert rig.guard_reads.calls == [{"page": page, "closed_before": False}]
     assert page.closed is True
     # A stopped submit is no verdict on the posting, however the fill ended.
-    assert autoapply_module.load_blocked(root) == {}
+    assert autoapply_module.load_blocked(root).keys() == {str(first)}
     assert autoapply_module.load_state(root)["dry_runs"] == []
     entry = posting_entry(root, first)
     assert entry[2] == "- Status: error"
@@ -3389,7 +3388,7 @@ def test_an_http_error_page_beside_a_guard_stop_stops_the_run(conn, root):
     assert second not in rig.tailor.calls
     assert rig.assist.calls == []
     assert rig.guard_reads.calls[0]["closed_before"] is False
-    assert autoapply_module.load_blocked(root) == {}
+    assert autoapply_module.load_blocked(root).keys() == {str(first)}
     assert posting_entry(root, first)[4] == f"- Reason: {reason}"
 
 
@@ -3402,7 +3401,7 @@ def test_a_submit_that_raised_after_the_guard_stopped_a_submit_stops_the_run(con
     assert reasons(summary) == {first: f"{GUARD_LINE}; RuntimeError: click lost"}
     assert summary["stop_reason"] == f"{GUARD_LINE}; run stopped after posting #{first}"
     assert second not in rig.tailor.calls
-    assert autoapply_module.load_blocked(root) == {}
+    assert autoapply_module.load_blocked(root).keys() == {str(first)}
     assert autoapply_module.load_state(root)["dry_runs"] == []
     assert posting_entry(root, first)[5] == (
         f"- What you do: {autoapply_module._TODO['submit_guard']}"
