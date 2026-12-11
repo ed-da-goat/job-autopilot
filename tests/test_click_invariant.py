@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 from jobhunt import autoapply, eligibility
-from jobhunt.apply_assist import fill, provenance, solve, submit
+from jobhunt.apply_assist import citizenship, fill, provenance, solve, submit
 from jobhunt.apply_assist.keys import CHECKBOX_TITLE_SEP as SEP
 from jobhunt.apply_assist.schema import FieldSpec, FillOutcome, TriageDigest
 
@@ -636,16 +636,57 @@ def test_derived_degree_completed_only_after_the_graduation_date(monkeypatch):
     assert _forged(monkeypatch, menu, "degree_completed", "Master's", _EDU, **past) == ""
 
 
-def test_derived_citizenship_passes_and_a_flipped_answer_is_refused(monkeypatch):
+def test_auto_send_never_answers_a_citizenship_or_export_question(monkeypatch):
+    """Even the plain wordings: one added word flips what a Yes means, so these are the
+    student's to answer. Handoff mode may still pre-fill them (test_citizenship.py)."""
     status = field(
         "Citizenship Status", "select", ["U.S. Citizen", "Lawful Permanent Resident", "Other"]
     )
     person = field("Are you a U.S. person under ITAR?", "select", ["Yes", "No"])
     export = field("Would you require an export license to work here?", "select", ["Yes", "No"])
-    assert _derived(monkeypatch, status, _EDU) == ["U.S. Citizen"]
-    assert _derived(monkeypatch, person, _EDU) == ["Yes"]
-    assert _derived(monkeypatch, export, _EDU) == ["No"]
-    assert _forged(monkeypatch, status, "citizenship", "Other", _EDU) == ""
-    assert _forged(monkeypatch, person, "citizenship", "No", _EDU) == ""
-    assert _forged(monkeypatch, export, "citizenship", "Yes", _EDU) == ""
-    assert _forged(monkeypatch, person, "citizenship", "Yes", {}) == ""  # nothing stored
+    for target in (status, person, export):
+        assert _derived(monkeypatch, target, _EDU) == []
+    assert _forged(monkeypatch, status, "citizenship", "U.S. Citizen", _EDU) == ""
+
+
+# Each was sent with a false answer before this guard (audit of 2026-12-11).
+TWISTED = [
+    "Under export control regulations (ITAR/EAR), are you any of the following: a non-U.S. "
+    "citizen, a foreign national, or a citizen of a country other than the United States?",
+    "Export control: are you any of the following? Foreign national; not a citizen of the "
+    "United States; dual citizen of an embargoed country",
+    "ITAR: are you any of the following - a U.S. citizen who also holds citizenship of another country?",
+    "Are you a U.S. citizen (not a permanent resident)?",
+    "Are you a U.S. citizen and not a permanent resident or dual national?",
+    "Are you a U.S. person? Select Yes only if you are not a U.S. citizen.",
+    "Are you a U.S. person as defined by ITAR? Note: permanent residents are NOT U.S. persons for this role.",
+    "Are you a U.S. citizen or lawful permanent resident and willing to undergo a background "
+    "investigation and drug test?",
+    "Are you a U.S. citizen, permanent resident or protected individual, and have you lived "
+    "outside the US in the last 5 years?",
+    "Would you require an export license to access EAR99 items? (Answer Yes if you hold "
+    "citizenship in any other country.)",
+]
+
+
+@pytest.mark.parametrize("label", TWISTED)
+@pytest.mark.parametrize("status", ["us_citizen", "permanent_resident", "other"])
+def test_a_twisted_citizenship_question_is_left_for_the_student(monkeypatch, label, status):
+    answers = {"citizenship": status, "sponsorship": "No", "work_authorization": "Yes"}
+    for kind in ("select", "radio"):
+        assert _derived(monkeypatch, field(label, kind, ["Yes", "No"]), answers) == []
+    assert _derived(monkeypatch, field(label, "text"), answers) == []
+    # and handoff mode does not pre-fill it either
+    assert citizenship.answer(field(label, "select", ["Yes", "No"]), answers) is None
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        field("Major GPA", "select", ["2.5 - 2.99", "3.0 - 3.29", "3.3 - 3.69"]),
+        field("Major GPA", "text"),
+        field("GPA in your major (out of 4.0)", "text"),
+    ],
+)
+def test_the_overall_gpa_is_never_sent_as_the_major_gpa(monkeypatch, target):
+    assert _derived(monkeypatch, target, {"gpa": "3.17"}) == []

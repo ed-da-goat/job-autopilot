@@ -441,6 +441,29 @@ def _recomputed(res: Resolution, key: str, answers: dict[str, str], standing: An
     )
 
 
+# Questions auto-send never answers from a rule. One word ("not", "other than", a note under
+# the question) flips what a Yes means, and a wrong Yes is a false legal statement. A GPA
+# "in your major" is a different number from the overall GPA setup stores. Only an answer the
+# student saved for this exact question counts.
+_ATTESTATION_RE = re.compile(
+    r"citizen|nationalit|foreign national|permanent[ -]resident|green[ -]?card|"
+    r"(?:u\.?\s?s\.?|united states)[ -]person|\bitar\b|\bear99\b|"
+    r"export[ -](?:control|licen[cs]e|regulation|compliance)",
+    re.I,
+)
+_MAJOR_GPA_RE = re.compile(r"\bmajor\b.*\bgpa\b|\bgpa\b.*\bmajor\b", re.I | re.S)
+
+
+def _needs_the_student(res: Resolution, key: str) -> bool:
+    """Whether this field is one only the student may answer (see _ATTESTATION_RE)."""
+    if key.startswith("custom:"):
+        return False
+    text = f"{res.field.label} {res.field.placeholder}"
+    if key == citizenship.KEY or _ATTESTATION_RE.search(text):
+        return True
+    return "gpa" in f"{key} {text}".lower() and bool(_MAJOR_GPA_RE.search(text))
+
+
 def source_of(res: Resolution, answers: dict[str, str], resume_path: str | None) -> str:
     """The source behind one resolution, or "" when nothing allowed stands behind it."""
     if res.draft:
@@ -450,7 +473,7 @@ def source_of(res: Resolution, answers: dict[str, str], resume_path: str | None)
         if key != "resume" or not resume_path or res.value != resume_path:
             return ""
         return "resume" if _is_own_resume(resume_path) else ""
-    if res.action not in ("fill", "check") or not key:
+    if res.action not in ("fill", "check") or not key or _needs_the_student(res, key):
         return ""
     student = getattr(answers, "student", answers)
     standing = _standing()

@@ -109,6 +109,13 @@ def derive_status_option(status: str, options: list[str]) -> str | None:
     return _status_option(options, status) if status in _STATUSES else None
 
 
+# Wording that changes what a Yes or an option means: a negation, an instruction under the
+# question, dual citizenship (setup cannot record it) or a second question joined on.
+_TWISTED_RE = re.compile(
+    r"\bnot\b|\bnon[- ]|\bother than\b|\bonly\b|\bnote\b|\bdual\b|\balso\b|"
+    r"\b(?:select|answer) (?:yes|no)\b|\band (?:are|have|do|did|will|can|willing)\b"
+)
+
 _FOLLOWUP_RE = re.compile(r"^if\b|explain|specify|describe|\bcountry\b")
 _STATUS_LIST_CUE_RE = re.compile(
     r"citizenship status|citizenship|export control|which of the following applies"
@@ -164,7 +171,7 @@ def answer(field: FieldSpec, answers: dict[str, str]) -> Resolution | None:
     if status not in _STATUSES or field.kind not in ("select", "radio", "text"):
         return None
     text = _plain(f"{field.label} {field.placeholder}")
-    if not text or _NEVER_RE.search(text):
+    if not text or _NEVER_RE.search(text) or _TWISTED_RE.search(text):
         return None
     found = _question_type(text)
     if found is None:
