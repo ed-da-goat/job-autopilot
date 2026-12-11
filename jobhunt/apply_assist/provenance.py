@@ -549,6 +549,19 @@ def _plain_legal_question(res: Resolution, key: str) -> bool:
     return all(_BARE_CHOICE_RE.fullmatch(text) for text in (res.field.placeholder, *res.field.options))
 
 
+# School, degree and GPA are about the student's own current studies. A label may only use
+# these words: one more ("high", "graduate", "master's", "parents") asks about something else.
+_FILLER = "a an the your you is are was what which please select enter provide list name of or and do did have if applicable current currently most recent education required optional"
+_PLAIN_WORDS = {
+    key: frozenset(f"{_FILLER} {words}".split())
+    for key, words in {
+        "school": "school university college institution attended attend attending undergraduate undergrad",
+        "degree": "degree type level highest completed earned obtained pursuing studying toward towards for expected undergraduate undergrad",
+        "gpa": "gpa cumulative overall grade point average out on in scale 4 0 00 undergraduate undergrad college university",
+    }.items()
+}
+
+
 def _needs_the_student(res: Resolution, key: str) -> bool:
     """Whether this field is one only the student may answer: a citizenship or export-control
     question (by its wording or its choices), one that redefines Yes and No, or a major GPA."""
@@ -564,6 +577,10 @@ def _needs_the_student(res: Resolution, key: str) -> bool:
             return True
     elif key not in DEMOGRAPHIC_KEYS and key not in CONSENT_KEYS and res.action == "fill":
         if re.match(r"\W*(?:yes|no)\b(?!')", str(res.value or ""), re.I):
+            return True
+    # "Not Applicable" to a master's GPA is true for a bachelor's student, so that rule keeps its own check.
+    if key in _PLAIN_WORDS and res.option_rule != "not_applicable":
+        if not set(re.findall(r"[a-z0-9]+", res.field.label.lower())) <= _PLAIN_WORDS[key]:
             return True
     return "gpa" in f"{key} {text}".lower() and bool(_MAJOR_GPA_RE.search(text))
 

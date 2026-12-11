@@ -816,3 +816,17 @@ def test_the_relocation_question_still_goes_out(monkeypatch):
 def test_open_to_an_office_is_not_a_promise_of_how_often(monkeypatch, label):
     for kind in ("select", "radio"):
         assert _derived(monkeypatch, field(label, kind, YES_NO), {"onsite_ok": "Yes"}) == []
+
+
+_STUDIES = {"school": "Example State University", "degree": "B.S. Computer Science, GPA 3.8, May 2027"}
+
+
+@pytest.mark.parametrize("label", [
+    "High school GPA",
+    "High school attended",
+    "Graduate school attended",
+    "High school graduation date",
+    "Highest degree of your parents",
+])
+def test_a_question_about_other_studies_is_left_for_the_student(monkeypatch, label):
+    assert _derived(monkeypatch, field(label, "text"), _STUDIES) == []
