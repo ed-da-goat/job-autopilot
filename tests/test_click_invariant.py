@@ -785,3 +785,13 @@ def test_the_everyday_legal_questions_still_go_out(monkeypatch, label, want):
 @pytest.mark.parametrize("label", ["Are you unable to relocate?", "Are you not willing to relocate?"])
 def test_a_negated_question_is_left_for_the_student(monkeypatch, label):
     assert _derived(monkeypatch, field(label, "radio", YES_NO), {"willing_to_relocate": "Yes"}) == []
+
+
+def test_derived_how_heard_synonym_passes_and_google_is_refused(monkeypatch):
+    menu = field("How did you hear about us?", "select", ["Career Page", "Google", "LinkedIn"])
+    said = {"how_heard": "Company website"}
+    args = ["Company website", "Coinbase"]
+    assert _derived(monkeypatch, menu, said) == ["Career Page"]
+    assert _forged(monkeypatch, menu, "how_heard", "Career Page", said, "how_heard_synonym", args) == "derived"
+    assert _forged(monkeypatch, menu, "how_heard", "Google", said, "how_heard_synonym", args) == ""
+    assert _forged(monkeypatch, menu, "how_heard", "Career Page", {"how_heard": "LinkedIn"}, "how_heard_synonym", args) == ""
