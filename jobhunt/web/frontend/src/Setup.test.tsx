@@ -9,6 +9,7 @@ const base: SetupState = {
   profile: {
     full_name: "", preferred_name: "", email: "", phone: "", city: "", state: "", school: "", degree: "", major: "",
     grad_month: null, grad_year: null, gpa: "", linkedin: "", work_authorization: "", citizenship: "", earliest_start: "",
+    gender: "Decline", race_ethnicity: "Decline", hispanic_latino: "Decline", veteran_status: "Decline", disability_status: "Decline",
   },
   resume: { present: false, filename: "", uploaded_at: "", mode: "base", ai_found: false },
   search: { field: "", seeking: [], locations: [], remote_ok: false, terms: [] },
@@ -56,6 +57,22 @@ describe("Setup", () => {
       full_name: "Sam Student", email: "nope", grad_month: 5, work_authorization: "needs_sponsorship",
     });
     expect(screen.getByLabelText("Email")).toHaveAttribute("aria-describedby", error.id);
+  });
+
+  it("shows the self-identification section defaulting to Decline and sends a chosen answer", async () => {
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => Promise.resolve(
+      url === "/api/setup/profile" && init?.method === "POST" ? json(422, { errors: {} }) : json(200, base)));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Setup/>);
+    expect(await screen.findByText("Optional. Forms will say 'decline to answer' unless you choose otherwise.")).toBeInTheDocument();
+    for (const name of ["Gender", "Race or ethnicity", "Are you Hispanic or Latino?", "Veteran status", "Disability status"]) {
+      expect(screen.getByLabelText(name)).toHaveValue("Decline");
+    }
+    fireEvent.change(screen.getByLabelText("Gender"), { target: { value: "Male" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save about you" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u, i]) => u === "/api/setup/profile" && i?.method === "POST")).toBe(true));
+    const call = fetchMock.mock.calls.find(([u, i]) => u === "/api/setup/profile" && i?.method === "POST")!;
+    expect(JSON.parse(call[1]!.body as string)).toMatchObject({ gender: "Male", race_ethnicity: "Decline" });
   });
 
   it("keeps Find jobs disabled until the first three steps are done", async () => {

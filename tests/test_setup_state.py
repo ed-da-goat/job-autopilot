@@ -504,3 +504,27 @@ def test_citizenship_round_trip_and_gating(home, conn):
     dropped = setup_state.validate_profile(
         dict(STUDENT, citizenship="us_citizen", work_authorization="needs_sponsorship"))
     assert dropped["citizenship"] == ""
+
+
+def test_self_identification_round_trip_defaults_and_scrub(home, conn):
+    keys = ("gender", "race_ethnicity", "hispanic_latino", "veteran_status", "disability_status")
+    setup_state.save_profile(conn, dict(STUDENT))  # nothing sent: every key is Decline, none stored
+    assert {k: setup_state.read_profile()[k] for k in keys} == dict.fromkeys(keys, "Decline")
+    assert not set(keys) & set(profile_store.get_answers(conn))
+    chosen = {"gender": "Male", "race_ethnicity": "Asian", "hispanic_latino": "No",
+              "veteran_status": "Not a protected veteran", "disability_status": "Decline"}
+    setup_state.save_profile(conn, dict(STUDENT, **chosen))
+    assert setup_state.read_profile()["race_ethnicity"] == "Asian"
+    stored = profile_store.get_answers(conn)
+    assert {k: stored.get(k) for k in keys} == {**chosen, "disability_status": None}
+    # a later persona scrub leaves them alone, and going back to Decline clears them
+    setup_state._write_sidecar(persona_scrubbed=False)
+    setup_state.scrub_example_persona(conn)
+    assert profile_store.get_answers(conn)["gender"] == "Male"
+    setup_state.save_profile(conn, dict(STUDENT, gender="Decline"))
+    assert "gender" not in profile_store.get_answers(conn)
+    assert setup_state.read_profile()["gender"] == "Decline"
+    with pytest.raises(setup_state.SetupInputError):
+        setup_state.validate_profile(dict(STUDENT, gender="Robot"))
+    with pytest.raises(setup_state.SetupInputError):
+        setup_state.validate_profile(dict(STUDENT, race_ethnicity="Hispanic or Latino", hispanic_latino="No"))
