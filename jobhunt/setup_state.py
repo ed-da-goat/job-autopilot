@@ -291,7 +291,36 @@ def ensure_files() -> None:
             _write_atomic(target, paths.resource(src).read_bytes())
 
 
+def _scrub_identity(conn: sqlite3.Connection) -> None:
+    """Anything carrying the example person's name or address, whatever its key."""
+    from jobhunt.apply_assist import profile_store
+
+    for semantic, value in list(profile_store.get_answers(conn).items()):
+        if PERSONA_MARKER.lower() in str(value).lower() or "alex.rivera" in str(value).lower():
+            profile_store.delete_answer(conn, semantic)
+
+
 def scrub_example_persona(conn: sqlite3.Connection) -> None:
+    """Run once per home. The template's generic values (country, relocate, over 18) equal real
+    students' answers, so after the first scrub the sidecar records `persona_scrubbed` and later
+    saves leave answers alone. Installs without the flag whose answers file no longer names the
+    example person were scrubbed long ago: only the identity pass runs, then the flag is set."""
+    if _sidecar().get("persona_scrubbed"):
+        return
+    answers_path = _home() / ANSWERS_REL
+    try:
+        text = answers_path.read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    if text and PERSONA_MARKER not in text:
+        _scrub_identity(conn)
+    else:
+        _scrub_generic_persona(conn)
+        _scrub_identity(conn)
+    _write_sidecar(persona_scrubbed=True)
+
+
+def _scrub_generic_persona(conn: sqlite3.Connection) -> None:
     """Remove every value that still equals the template's example person, from the answers file,
     the preferences file and the application_answers table. Values the student wrote or edited by
     hand differ from the template and stay. [FILL] placeholders stay in the file (they are blanks)."""
@@ -334,10 +363,6 @@ def scrub_example_persona(conn: sqlite3.Connection) -> None:
         if value.startswith("[FILL"):
             continue
         if existing.get(semantic) == value:
-            profile_store.delete_answer(conn, semantic)
-    # Anything else carrying the example person's name or address, whatever its key.
-    for semantic, value in list(profile_store.get_answers(conn).items()):
-        if PERSONA_MARKER.lower() in str(value).lower() or "alex.rivera" in str(value).lower():
             profile_store.delete_answer(conn, semantic)
 
 

@@ -127,6 +127,39 @@ def test_persona_scrubbed_after_a_template_init(home, conn):
     assert_no_persona(home, conn)
 
 
+def test_generic_answers_survive_later_saves(home, conn):
+    """Values equal to the template's generic ones (country, relocate) are the student's own once
+    stored after the first save; later profile and search saves must not scrub them."""
+    setup_state.save_profile(conn, STUDENT)
+    assert json.loads((home / setup_state.SIDECAR_REL).read_text(encoding="utf-8"))["persona_scrubbed"] is True
+    profile_store.set_answer(conn, "country", "United States")
+    profile_store.set_answer(conn, "willing_to_relocate", "Yes")
+    setup_state.save_profile(conn, STUDENT)
+    setup_state.save_search(conn, {"preset": "sales", "locations": ["Atlanta, GA"]})
+    answers = profile_store.get_answers(conn)
+    assert answers["country"] == "United States" and answers["willing_to_relocate"] == "Yes"
+
+
+def test_flagless_install_without_persona_name_is_not_scrubbed(home, conn):
+    """An older install: answers file already clean, no flag. Generic values stay; flag is set."""
+    setup_state.save_profile(conn, STUDENT)
+    sidecar = home / setup_state.SIDECAR_REL
+    data = json.loads(sidecar.read_text(encoding="utf-8"))
+    del data["persona_scrubbed"]
+    sidecar.write_text(json.dumps(data), encoding="utf-8")
+    profile_store.set_answer(conn, "country", "United States")
+    setup_state.save_profile(conn, STUDENT)
+    assert profile_store.get_answers(conn)["country"] == "United States"
+    assert json.loads(sidecar.read_text(encoding="utf-8"))["persona_scrubbed"] is True
+
+
+def test_identity_pass_removes_example_name_on_first_save(home, conn):
+    setup_state.ensure_files()
+    profile_store.set_answer(conn, "full_name", "Alex Rivera")
+    setup_state.save_profile(conn, STUDENT)
+    assert profile_store.get_answers(conn)["full_name"] == "Jordan Quill"
+
+
 def test_hand_written_answers_are_kept(home, conn):
     setup_state.ensure_files()
     path = home / setup_state.ANSWERS_REL
