@@ -11,9 +11,12 @@ import { blockerPassReason } from "./pass-reason";
 import type { ApplySession, ConferenceAction, GhostCheckItem, Invariants, PostingDetail, Role, Sprint, SprintMember, Today } from "./types";
 
 type View = "Today" | "Pipeline" | "People" | "Interviews" | "Analytics" | "Setup" | "Autopilot";
-const views: Array<[View, typeof LayoutDashboard]> = [
+type NavItem = [View, typeof LayoutDashboard];
+// A new student only needs the first two; the rest sit under "More".
+const mainViews: NavItem[] = [["Setup", Settings], ["Autopilot", Plane]];
+const moreViews: NavItem[] = [
   ["Today", LayoutDashboard], ["Pipeline", BriefcaseBusiness], ["People", Users],
-  ["Interviews", CalendarDays], ["Analytics", Activity], ["Setup", Settings], ["Autopilot", Plane],
+  ["Interviews", CalendarDays], ["Analytics", Activity],
 ];
 
 function jsonList(value?: string): string[] {
@@ -105,10 +108,17 @@ export function App() {
     return () => window.removeEventListener("keydown", handle);
   }, [today, triage, recordOutcome, view]);
 
+  const navButton = ([name, Icon]: NavItem, secondary = false) =>
+    <button key={name} className={[secondary ? "secondary" : "", view === name ? "active" : ""].filter(Boolean).join(" ")} onClick={() => setView(name)}><Icon size={secondary ? 15 : 17}/>{name}</button>;
+
   return <div className="shell">
     <aside className="sidebar">
-      <div className="brand"><span>J</span><div>Job Search OS<small>Local command center</small></div></div>
-      <nav>{views.map(([name, Icon]) => <button key={name} className={view === name ? "active" : ""} onClick={() => setView(name)}><Icon size={17}/>{name}</button>)}</nav>
+      <div className="brand"><span>J</span><div>Job Autopilot<small>Runs on your computer</small></div></div>
+      <nav>
+        {mainViews.map((item) => navButton(item))}
+        <span className="nav-more">More</span>
+        {moreViews.map((item) => navButton(item, true))}
+      </nav>
       <button className="command-button" onClick={() => setSearchOpen(true)}><Search size={16}/> Search <kbd>⌘K</kbd></button>
       <a className="legacy" href="/legacy">Legacy workspace</a>
       <div className="privacy">Local only<br/><span>Auto-submit only when you arm it</span></div>
@@ -120,7 +130,7 @@ export function App() {
       {view === "People" && <PeopleView/>}
       {view === "Interviews" && <InterviewsView/>}
       {view === "Analytics" && <AnalyticsView/>}
-      {view === "Setup" && <Setup/>}
+      {view === "Setup" && <Setup onOpenAutopilot={() => { setView("Autopilot"); window.scrollTo(0, 0); }}/>}
       {view === "Autopilot" && <Autopilot/>}
     </main>
     {detailId !== null && <DetailPanel postingId={detailId} close={() => setDetailId(null)} changed={refreshToday}/>} 

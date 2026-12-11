@@ -168,7 +168,7 @@ function ProfileStep({ state, onState }: { state: SetupState; onState: (s: Setup
       </fieldset>
       {form.work_authorization === "citizen_or_pr" && <fieldset className="setup-radios" aria-describedby={errors.citizenship ? "profile-citizenship-error" : undefined}>
         <legend>Citizenship (optional)</legend>
-        <small>Defense and space employers ask this. Leave it blank and those questions stay for you to answer.</small>
+        <small>Defense and space employers ask this. Your answer is only used with “Fill them and let me press Send”, so you can check it first. With “Send applications for me”, those questions are left for you.</small>
         {CITIZENSHIP_OPTIONS.map(([value, label]) => <label key={value} className="choice">
           <input type="radio" name="citizenship" value={value} checked={form.citizenship === value}
             onChange={() => set("citizenship", value)}/>
@@ -214,8 +214,9 @@ function ResumeStep({ state, onState }: { state: SetupState; onState: (s: SetupS
           aria-describedby={error ? "resume-file-error" : undefined}
           onChange={(e) => { setFile(e.target.files?.[0] ?? null); setError(""); }}/>
       </Field>
-      <p className="step-note">The tool uploads this file as it is. No AI tool is needed.</p>
-      {resume.ai_found && <p className="step-note">An AI tool was found on this computer, so the tool can also tailor your resume for each job.</p>}
+      <p className="step-note">{resume.present && resume.mode === "tailor"
+        ? "Resume tailoring is on: with “Fill them and let me press Send”, AI may reword your resume for each job. With “Send applications for me”, your own file is always uploaded."
+        : "Resume tailoring is off, so the tool uses your own resume without changing it. That includes “Send applications for me”."}</p>
       <div className="setup-actions">
         <button type="submit" className="primary" disabled={busy}>{busy ? "Uploading…" : "Upload resume"}</button>
         {saved && !busy && <span className="saved-note" role="status">Saved</span>}
@@ -306,7 +307,7 @@ function SearchStep({ state, onState }: { state: SetupState; onState: (s: SetupS
   </StepCard>;
 }
 
-function JobsStep({ state, onState }: { state: SetupState; onState: (s: SetupState) => void }) {
+function JobsStep({ state, onState, onOpenAutopilot }: { state: SetupState; onState: (s: SetupState) => void; onOpenAutopilot?: () => void }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const ready = state.steps.profile && state.steps.resume && state.steps.search;
@@ -342,10 +343,13 @@ function JobsStep({ state, onState }: { state: SetupState; onState: (s: SetupSta
       {!jobs.message.includes(String(jobs.found)) && <p className="jobs-counts">Found {jobs.found} · Matched to you {jobs.matched}</p>}
       {jobs.state === "failed" && <p className="error-text">The search stopped before it finished. You can try again.</p>}
     </div>}
+    {jobs.state === "done" && jobs.matched > 0 && onOpenAutopilot && <div className="setup-actions">
+      <button type="button" className="primary" onClick={onOpenAutopilot}>Next: do practice runs</button>
+    </div>}
   </StepCard>;
 }
 
-export function Setup({ onState }: { onState?: (s: SetupState) => void }) {
+export function Setup({ onState, onOpenAutopilot }: { onState?: (s: SetupState) => void; onOpenAutopilot?: () => void }) {
   const [state, setState] = useState<SetupState | null>(null);
   const [loadError, setLoadError] = useState("");
   const update = useCallback((s: SetupState) => { setState(s); onState?.(s); }, [onState]);
@@ -367,7 +371,7 @@ export function Setup({ onState }: { onState?: (s: SetupState) => void }) {
       <ProfileStep state={state} onState={update}/>
       <ResumeStep state={state} onState={update}/>
       <SearchStep state={state} onState={update}/>
-      <JobsStep state={state} onState={update}/>
+      <JobsStep state={state} onState={update} onOpenAutopilot={onOpenAutopilot}/>
     </div>}
   </>;
 }

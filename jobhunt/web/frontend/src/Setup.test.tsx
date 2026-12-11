@@ -101,4 +101,58 @@ describe("Setup", () => {
     expect(await screen.findByText(message)).toBeInTheDocument();
     expect(screen.queryByText(/Matched to you/)).toBeNull();
   });
+
+  it("offers practice runs once the search has found a fit", async () => {
+    const done = { ...ready, jobs: { ...base.jobs, state: "done" as const, message: "Finished", found: 20, matched: 6 } };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, done)));
+    const open = vi.fn();
+    render(<Setup onOpenAutopilot={open}/>);
+    fireEvent.click(await screen.findByRole("button", { name: "Next: do practice runs" }));
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not offer practice runs when nothing fits", async () => {
+    const none = { ...ready, jobs: { ...base.jobs, state: "done" as const, message: "Finished", found: 20, matched: 0 } };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, none)));
+    render(<Setup onOpenAutopilot={vi.fn()}/>);
+    expect(await screen.findByText("Finished")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Next: do practice runs" })).toBeNull();
+  });
+
+  it("says resume tailoring is off, even when an AI tool is on the computer", async () => {
+    const saved = { ...ready, resume: { present: true, filename: "me.pdf", uploaded_at: "", mode: "base" as const, ai_found: true } };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, saved)));
+    render(<Setup/>);
+    expect(await screen.findByText("Resume tailoring is off, so the tool uses your own resume without changing it. That includes “Send applications for me”.")).toBeInTheDocument();
+  });
+
+  it("says resume tailoring is on only for a saved resume in tailor mode", async () => {
+    const on = "Resume tailoring is on: with “Fill them and let me press Send”, AI may reword your resume for each job. With “Send applications for me”, your own file is always uploaded.";
+    const saved = { ...ready, resume: { present: true, filename: "me.pdf", uploaded_at: "", mode: "tailor" as const, ai_found: true } };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, saved)));
+    const { unmount } = render(<Setup/>);
+    expect(await screen.findByText(on)).toBeInTheDocument();
+    unmount();
+    // Before an upload, "tailor" is only a default that the upload replaces.
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, { ...base, resume: { ...base.resume, mode: "tailor" } })));
+    render(<Setup/>);
+    expect(await screen.findByText(/^Resume tailoring is off/)).toBeInTheDocument();
+  });
+
+  it("says when the citizenship answer is used", async () => {
+    const citizen = { ...base, profile: { ...base.profile, work_authorization: "citizen_or_pr" as const } };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, citizen)));
+    render(<Setup/>);
+    expect(await screen.findByText("Defense and space employers ask this. Your answer is only used with “Fill them and let me press Send”, so you can check it first. With “Send applications for me”, those questions are left for you.")).toBeInTheDocument();
+  });
+
+  it("puts Setup and Autopilot first and keeps the other pages under More", async () => {
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(
+      url === "/api/setup" ? json(200, base) : json(200, {}))));
+    const { container } = render(<App/>);
+    expect(await screen.findByRole("heading", { name: "Set up" })).toBeInTheDocument();
+    const items = Array.from(container.querySelector("nav")!.children, (el) => el.textContent);
+    expect(items).toEqual(["Setup", "Autopilot", "More", "Today", "Pipeline", "People", "Interviews", "Analytics"]);
+    expect(screen.getByText("Job Autopilot")).toBeInTheDocument();
+  });
 });
