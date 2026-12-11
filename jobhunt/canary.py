@@ -29,7 +29,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from jobhunt import paths
-from jobhunt.apply_assist import fill, questions, submit, submit_guard
+from jobhunt.apply_assist import fill, provenance, questions, submit, submit_guard
 from jobhunt.apply_assist.detect import application_url, detect_ats
 
 ATS_ORDER = ("greenhouse", "lever", "ashby")
@@ -340,6 +340,18 @@ def _no_db_readiness():
         submit._readiness_blockers = original
 
 
+@contextmanager
+def _persona_resume(resume: Path):
+    """The example persona's own resume is the one made for this run, not the file this
+    computer's preferences name. The canary sends nothing."""
+    original = provenance.own_resume_path
+    provenance.own_resume_path = lambda: resume
+    try:
+        yield
+    finally:
+        provenance.own_resume_path = original
+
+
 def judge_form(page: Any, posting: dict, index: int, answers: dict, resume: Path, audit_root: Path, conn: Any) -> dict:
     """Fill one open page and gate it, dry. Never clicks. Returns the per-form record."""
     url = posting["url"]
@@ -352,10 +364,11 @@ def judge_form(page: Any, posting: dict, index: int, answers: dict, resume: Path
     try:
         submit_guard.install(page)
         page.goto(application_url(url), wait_until="domcontentloaded")
-        digest = fill.run_assist(
-            page, index, application_url(url), dict(answers), str(resume), conn=None,
-            company=posting["company"], autoapply=True,
-        )
+        with _persona_resume(resume):
+            digest = fill.run_assist(
+                page, index, application_url(url), dict(answers), str(resume), conn=None,
+                company=posting["company"], autoapply=True,
+            )
         outcome = submit.submit_application(
             page, conn, digest, resume_path=resume, ats=posting["ats"], live=False,
             audit_root=audit_root, handoff=False, require_sources=True,

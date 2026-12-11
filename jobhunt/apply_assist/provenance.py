@@ -378,14 +378,18 @@ def _check_source(res: Resolution, key: str, answers: dict[str, str], standing: 
     return ""
 
 
+def own_resume_path() -> Path:
+    """The student's own resume file: [resume] base_pdf."""
+    from jobhunt import eligibility
+
+    return Path(eligibility.user_preferences().resume.base_pdf).expanduser()
+
+
 def _is_own_resume(path: str) -> bool:
     """Whether the file is the student's own resume ([resume] base_pdf), byte for byte. A
     rewritten (AI-tailored) PDF is not, whatever it is called."""
     try:
-        from jobhunt import eligibility
-
-        own = Path(eligibility.user_preferences().resume.base_pdf).expanduser()
-        return Path(path).read_bytes() == own.read_bytes()
+        return Path(path).read_bytes() == own_resume_path().read_bytes()
     except Exception:  # noqa: BLE001 - a file that cannot be compared is not trusted
         return False
 
