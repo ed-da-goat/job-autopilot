@@ -858,26 +858,21 @@ def test_derived_citizenship_us_person_category_list_and_a_tampered_pick_are_ref
     assert _forged(monkeypatch, menu, "citizenship", "US citizen", {}) == ""
 
 
-def test_derived_seeking_term_passes_and_a_tampered_answer_is_refused(monkeypatch):
+def test_seeking_term_yes_no_is_left_for_the_student_in_auto_send(monkeypatch):
+    """v0.1.5: only a whole standard wording with bare Yes/No is auto-sent, and the
+    seeking-a-term question is not one of them. Practice fill may still show it."""
     summer = field("Are you seeking a Summer internship?", "radio", ["Yes", "No"])
     fall_coop = field("Are you seeking a Fall co-op?", "radio", ["Yes", "No"])
     both = {"terms": ["summer"], "seeking": ["internship"]}
-    assert _derived(monkeypatch, summer, {}, **both) == ["Yes"]
-    assert _derived(monkeypatch, fall_coop, {}, **both) == ["No"]
-    assert _forged(monkeypatch, summer, "seeking_term", "Yes", {}, **both) == "derived"
-    assert _forged(monkeypatch, summer, "seeking_term", "No", {}, **both) == ""
-    assert _forged(monkeypatch, fall_coop, "seeking_term", "Yes", {}, **both) == ""
+    assert _derived(monkeypatch, summer, {}, **both) == []
+    assert _derived(monkeypatch, fall_coop, {}, **both) == []
+    for value in ("Yes", "No"):
+        assert _forged(monkeypatch, summer, "seeking_term", value, {}, **both) == ""
+        assert _forged(monkeypatch, fall_coop, "seeking_term", value, {}, **both) == ""
     box_ = field("Are you seeking a Summer internship?", "text")  # a react-select
-    assert _forged(monkeypatch, box_, "seeking_term", "Yes", {}, "yes_no", ["Yes"], **both) == "derived"
-    assert _forged(monkeypatch, box_, "seeking_term", "No", {}, "yes_no", ["No"], **both) == ""
-    # terms unset, or internships not sought: nothing derived
-    assert _derived(monkeypatch, summer, {}, seeking=["internship"]) == []
-    assert _derived(monkeypatch, summer, {}, terms=["summer"], seeking=["new_grad"]) == []
-    assert _forged(monkeypatch, summer, "seeking_term", "Yes", {}, seeking=["internship"]) == ""
-    # a label naming no term is not this question
+    assert _forged(monkeypatch, box_, "seeking_term", "Yes", {}, "yes_no", ["Yes"], **both) == ""
     plain = field("Are you seeking an internship?", "radio", ["Yes", "No"])
     assert _derived(monkeypatch, plain, {}, **both) == []
-
 
 def test_derived_self_identification_passes_and_a_tampered_pick_is_refused(monkeypatch):
     gender = field("Gender", "select", ["Male", "Female", "Non-binary", "Decline to self-identify"])
