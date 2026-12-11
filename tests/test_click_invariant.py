@@ -816,3 +816,13 @@ def test_the_relocation_question_still_goes_out(monkeypatch):
 def test_open_to_an_office_is_not_a_promise_of_how_often(monkeypatch, label):
     for kind in ("select", "radio"):
         assert _derived(monkeypatch, field(label, kind, YES_NO), {"onsite_ok": "Yes"}) == []
+
+
+def test_derived_how_heard_synonym_passes_and_google_is_refused(monkeypatch):
+    menu = field("How did you hear about us?", "select", ["Career Page", "Google", "LinkedIn"])
+    said = {"how_heard": "Company website"}
+    args = ["Company website", "Coinbase"]
+    assert _derived(monkeypatch, menu, said) == ["Career Page"]
+    assert _forged(monkeypatch, menu, "how_heard", "Career Page", said, "how_heard_synonym", args) == "derived"
+    assert _forged(monkeypatch, menu, "how_heard", "Google", said, "how_heard_synonym", args) == ""
+    assert _forged(monkeypatch, menu, "how_heard", "Career Page", {"how_heard": "LinkedIn"}, "how_heard_synonym", args) == ""
