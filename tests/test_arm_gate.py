@@ -70,7 +70,8 @@ def test_submit_is_off_by_default(conn, root, monkeypatch):
     def clicked(*args, **kwargs):
         raise AssertionError("a click function was called on a fresh home")
 
-    monkeypatch.setattr(submit, "_click_once", clicked, raising=False)
+    monkeypatch.setattr(submit, "_click_and_confirm", clicked)  # the one place that clicks
+    monkeypatch.setattr(submit, "_hand_off", clicked)
     add_many(conn, 3)
     rig = Rig(conn, root, handoff=autoapply.AutoApplyConfig().handoff)
     summary = rig.run(await_fn=clicked)

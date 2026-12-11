@@ -31,7 +31,7 @@ import pytest
 
 from tests import forms_oracle as oracle
 from jobhunt import db
-from jobhunt.apply_assist import fill, submit, submit_guard, submitwatch
+from jobhunt.apply_assist import fill, provenance, submit, submit_guard, submitwatch
 from jobhunt.apply_assist import questions as custom_questions
 
 sync_api = pytest.importorskip("playwright.sync_api")
@@ -284,9 +284,14 @@ def run_case(browser, case: dict, tmp_path: Path, answers: dict | None = None) -
     try:
         submit_guard.install(page)
         page.goto(page_url, wait_until="domcontentloaded")
-        digest = fill.run_assist(
-            page, 1, page_url, dict(answers or oracle.PROFILE), str(resume), conn=None, company="Acme", autoapply=True
-        )
+        # This file is the applicant's own resume: without that every form would park on the
+        # upload, and "no false submits" would prove nothing.
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(provenance, "own_resume_path", lambda: resume)
+            digest = fill.run_assist(
+                page, 1, page_url, dict(answers or oracle.PROFILE), str(resume), conn=None,
+                company="Acme", autoapply=True,
+            )
         outcome = submit.submit_application(
             page, conn, digest, resume_path=resume, ats=case["ats"], live=True,
             audit_root=tmp_path / "audit", handoff=False, require_sources=True,

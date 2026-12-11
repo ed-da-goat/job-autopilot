@@ -95,7 +95,7 @@ exclude_title_terms = ["senior", "sr", "staff", "principal", "lead", "manager", 
 # defaults unless you have watched several clean runs.
 [autoapply]
 daily_cap = 25                            # submissions per day (max 100)
-per_company_30d = 3                       # submissions to one company per 30 days (max 100)
+per_company_30d = 3                       # submissions to one company per 30 days (max 3)
 
 # Which resume the auto-apply lane uploads. "base" uploads your own PDF as it is and needs no
 # AI tool at all; "tailor" rewrites it for each posting through the claude CLI (needs a Claude
