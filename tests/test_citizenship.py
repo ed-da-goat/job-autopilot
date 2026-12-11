@@ -84,3 +84,33 @@ def test_clearance_and_government_questions_untouched():
 
 def test_a_lone_citizen_question_parks():
     assert _one("Are you a U.S. citizen?", "radio", YN, "permanent_resident").action == "ask"
+
+
+def test_react_select_gets_a_menu_rule():
+    """Greenhouse lists show as kind text with no options: the rule picks from the open menu."""
+    from jobhunt.apply_assist.solve import MENU_ONLY_RULES, pick_option
+
+    def rule(label, status):
+        f = FieldSpec(selector="#q", kind="text", label=label, required=True)
+        r = resolve([f], dict(BASE, citizenship=status), None, autoapply=True)[0]
+        assert r.action == "fill" and r.option_rule in MENU_ONLY_RULES
+        return lambda options: pick_option(r.option_rule, r.option_args, options)
+
+    assert rule("Citizenship Status*", "us_citizen")(ANDURIL) == ANDURIL[0]
+    assert rule("Citizenship Status*", "permanent_resident")(ANDURIL) == ANDURIL[1]
+    assert rule("Citizenship Status*", "us_citizen")(["Yes", "No"]) is None
+    assert rule("EXPORT CONTROLS - requires access to technology subject to U.S. export controls...",
+                "us_citizen")(EXPORT) == EXPORT[0]
+    assert rule("Are you a US Person under ITAR?", "permanent_resident")(YN) == "Yes"
+    assert rule("Would you require an export license?", "us_citizen")(["Yes", "No", "I'm not sure"]) == "No"
+
+
+def test_react_select_parks_without_status_or_readable_categories():
+    for label in ("Citizenship Status*", "Are you a US Person under ITAR?"):
+        f = FieldSpec(selector="#q", kind="text", label=label, required=True)
+        assert resolve([f], BASE, None, autoapply=True)[0].action == "ask"
+    f = FieldSpec(selector="#q", kind="text", required=True,
+                  label="This position requires access to technology subject to US export controls. Are you any of the...")
+    assert resolve([f], dict(BASE, citizenship="us_citizen"), None, autoapply=True)[0].action == "ask"
+    f = FieldSpec(selector="#q", kind="text", label="If Citizenship Status Other, please explain:")
+    assert resolve([f], dict(BASE, citizenship="us_citizen"), None, autoapply=True)[0].action == "ask"

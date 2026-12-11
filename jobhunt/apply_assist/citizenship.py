@@ -51,7 +51,7 @@ _US_PERSON_RE = re.compile(
 _CITIZEN_OR_LPR_RE = re.compile(
     r"\bare you an? (?:u\.?s\.?|united states) citizen\b[^?]*permanent[ -]resident"
 )
-_ANY_OF_RE = re.compile(r"\bare you any of the following\b(.*)", re.S)
+_ANY_OF_RE = re.compile(r"\bare you any of the\b(.*)", re.S)
 _EXPORT_CUE_RE = re.compile(r"export control|\bitar\b|\bear\b")
 _EXPORT_LICENSE_RE = re.compile(
     r"\b(?:require|need)s? an? export licen[sc]e\b"
@@ -109,37 +109,89 @@ def derive_status_option(status: str, options: list[str]) -> str | None:
     return _status_option(options, status) if status in _STATUSES else None
 
 
+_FOLLOWUP_RE = re.compile(r"^if\b|explain|specify|describe|\bcountry\b")
+_STATUS_LIST_CUE_RE = re.compile(
+    r"citizenship status|citizenship|export control|which of the following applies"
+    r"|immigration status|work status"
+)
+STATUS_LIST, US_PERSON, EXPORT_LICENSE, LISTED = "status_list", "us_person", "export_license", "listed"
+RULE = "citizenship"  # solve.pick_option rule; args = [question type, status, listed text]
+
+
+def _question_type(text: str) -> tuple[str, str] | None:
+    """(question type, text after "any of the following") for a label, or None."""
+    if _EXPORT_LICENSE_RE.search(text):
+        return EXPORT_LICENSE, ""
+    if _US_PERSON_RE.search(text) or _CITIZEN_OR_LPR_RE.search(text):
+        return US_PERSON, ""
+    tail = _ANY_OF_RE.search(text)
+    if tail and _EXPORT_CUE_RE.search(text):
+        return LISTED, tail.group(1)
+    if _FOLLOWUP_RE.search(text) or not _STATUS_LIST_CUE_RE.search(text):
+        return None
+    return STATUS_LIST, ""
+
+
+def _word_option(options: list[str], word: str | None) -> str | None:
+    return _exact(options, word) if word else None
+
+
+def pick(qtype: str, status: str, listed: str, options: list[str]) -> str | None:
+    """The option of a menu that the stored `citizenship` implies for this question type.
+    Derivations (key citizenship -> rule):
+      status_list    -> derive_status_option: the option stating that status
+      us_person      -> derive_us_person: Yes
+      export_license -> derive_export_license_required: No
+      listed         -> derive_listed_category: Yes when the label's own list names the status
+    None when the options do not make exactly one such pick."""
+    if qtype == STATUS_LIST:
+        return derive_status_option(status, options)
+    if qtype == US_PERSON:
+        return _word_option(options, derive_us_person(status))
+    if qtype == EXPORT_LICENSE:
+        return _word_option(options, derive_export_license_required(status))
+    if qtype == LISTED:
+        return _word_option(options, derive_listed_category(status, listed))
+    return None
+
+
 def answer(field: FieldSpec, answers: dict[str, str]) -> Resolution | None:
     """The resolution for a citizenship / export-control question, or None when the field is
-    none of those or no citizenship is stored (the caller then treats it as it always did)."""
+    none of those or no usable citizenship is stored (the caller then treats it as it
+    always did). A react-select (kind text, options unseen) gets the rule `citizenship`,
+    applied to its open menu by fill.py."""
     status = str(answers.get(KEY) or "").strip()
-    if status not in _STATUSES or field.kind not in ("select", "radio") or not field.options:
+    if status not in _STATUSES or field.kind not in ("select", "radio", "text"):
         return None
     text = _plain(f"{field.label} {field.placeholder}")
     if not text or _NEVER_RE.search(text):
         return None
-
-    def fill(value: str | None, why: str) -> Resolution:
-        if value is None:
-            return Resolution(field, KEY, "ask", reason="citizenship question: no single clear option")
-        return Resolution(field, KEY, "fill", value=value, reason=why)
-
-    yes, no = _exact(field.options, "yes"), _exact(field.options, "no")
-    if yes and no:
-        if _EXPORT_LICENSE_RE.search(text):
-            word = derive_export_license_required(status)
-            return fill(no if word == "no" else None, "no export license needed for a U.S. person")
-        if _US_PERSON_RE.search(text) or _CITIZEN_OR_LPR_RE.search(text):
-            word = derive_us_person(status)
-            return fill(yes if word == "yes" else None, "a U.S. person: citizen or lawful permanent resident")
-        tail = _ANY_OF_RE.search(text)
-        if tail and _EXPORT_CUE_RE.search(text):
-            word = derive_listed_category(status, tail.group(1))
-            return fill(yes if word == "yes" else None, "his status is among the listed categories")
+    found = _question_type(text)
+    if found is None:
         return None
-    if _QUESTION_CUE_RE.search(text) and (
-        any(_CITIZEN_RE.search(_plain(o)) for o in field.options)
-        and any(_PR_RE.search(_plain(o)) for o in field.options)
-    ):
-        return fill(derive_status_option(status, field.options), "the option that states his citizenship")
-    return None
+    qtype, listed = found
+    ask = Resolution(field, KEY, "ask", reason="citizenship question: no single clear option")
+    if field.options:
+        if field.kind == "text":
+            return None
+        picked = pick(qtype, status, listed, field.options)
+        if picked is None:
+            return ask
+        return Resolution(field, KEY, "fill", value=picked, reason=f"{qtype} from stored citizenship")
+    if field.kind != "text":
+        return None
+    if qtype == LISTED and derive_listed_category(status, listed) is None:
+        return ask
+    word = {
+        US_PERSON: derive_us_person(status),
+        EXPORT_LICENSE: derive_export_license_required(status),
+        LISTED: derive_listed_category(status, listed),
+        STATUS_LIST: status,
+    }[qtype]
+    if word is None:
+        return ask
+    return Resolution(
+        field, KEY, "fill", value=word.capitalize() if qtype != STATUS_LIST else word,
+        option_rule=RULE, option_args=[qtype, status, listed],
+        reason=f"{qtype} from stored citizenship, chosen from the menu",
+    )

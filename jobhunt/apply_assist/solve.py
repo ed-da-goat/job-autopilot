@@ -2441,6 +2441,7 @@ MENU_ONLY_RULES = frozenset(
         "acknowledge",
         "grad_month_year",
         "not_applicable",
+        "citizenship",
     }
 )
 
@@ -2634,6 +2635,8 @@ def pick_option(rule: str, args: list[str], options: list[str]) -> str | None:
         return _gpa_floor_option(args[0], options)
     if rule == "internship_start" and args:
         return _internship_start_option(args[0], args[1] if len(args) > 1 else "", options)
+    if rule == "citizenship" and len(args) == 3:
+        return citizenship.pick(args[0], args[1], args[2], options)
     if rule == "in_progress":
         # The one option that says the degree is under way or expected, never "some
         # college" or a finished degree.
