@@ -59,6 +59,16 @@ describe("Setup", () => {
     expect(screen.getByLabelText("Email")).toHaveAttribute("aria-describedby", error.id);
   });
 
+  it("spells out what No and Yes mean for the disability question", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, base)));
+    render(<Setup/>);
+    await screen.findByText("Optional. Forms will say 'decline to answer' unless you choose otherwise.");
+    const select = screen.getByLabelText("Disability status") as HTMLSelectElement;
+    const texts = Array.from(select.options).map((o) => o.textContent);
+    expect(texts).toContain("No, I do not have a disability and have not had one in the past");
+    expect(Array.from(select.options).map((o) => o.value)).toEqual(["Decline", "No", "Yes"]);
+  });
+
   it("shows the self-identification section defaulting to Decline and sends a chosen answer", async () => {
     const fetchMock = vi.fn((url: string, init?: RequestInit) => Promise.resolve(
       url === "/api/setup/profile" && init?.method === "POST" ? json(422, { errors: {} }) : json(200, base)));

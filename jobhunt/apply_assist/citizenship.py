@@ -88,6 +88,13 @@ def derive_us_person(status: str) -> str | None:
     return "yes" if status in _STATUSES else None
 
 
+_YES_PERSON_RE = re.compile(r"yes(?: i am| i'm)? an? (?:us|united states) persons?")
+_YES_CITIZEN_RE = re.compile(r"yes(?: i am| i'm)? an? (?:us|united states) citizen")
+_YES_PR_RE = re.compile(
+    r"yes(?: i am| i'm)? an? (?:lawful )?(?:permanent resident|green card holder)"
+)
+
+
 def derive_us_person_option(status: str, options: list[str]) -> str | None:
     """citizenship in (us_citizen, permanent_resident) -> the one option of a U.S.-person
     question that affirms it, when the menu has no bare Yes: either a category list (the one
@@ -102,6 +109,12 @@ def derive_us_person_option(status: str, options: list[str]) -> str | None:
     plain = [_plain(o) for o in options]
     yes = [o for o, p in zip(options, plain) if re.match(r"yes\b", p)]
     if len(yes) != 1 or len(options) < 2 or _OTHER_RE.search(_plain(yes[0])):
+        return None
+    # The Yes states a U.S. person, or exactly the stored status, and nothing more.
+    words = re.sub(r"[^a-z' ]+", " ", _plain(yes[0]).replace(".", "")).split()
+    said = " ".join(words)
+    want = _YES_CITIZEN_RE if status == "us_citizen" else _YES_PR_RE
+    if not (_YES_PERSON_RE.fullmatch(said) or want.fullmatch(said)):
         return None
     if not all(re.match(r"(?:yes|no)\b", p) for p in plain):
         return None
