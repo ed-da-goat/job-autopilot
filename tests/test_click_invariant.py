@@ -485,6 +485,13 @@ def test_a_menu_pick_that_agrees_to_something_blocks_the_click(monkeypatch):
     assert submit._digest_blockers(digest, require_sources=True) == []
 
 
+def test_stored_pronouns_go_out_in_the_forms_own_spelling_and_no_other(monkeypatch):
+    _prefs(monkeypatch, pronouns="She/Her/Hers")
+    target = field("What are your pronouns?", "select", ["He/Him", "She/Her", "They/Them"])
+    _, passed = click_pass([target], dict(EMPTY))
+    assert [r.value for r in passed] == ["She/Her"]
+
+
 # ------------------------------------------------------------------ the page itself
 _PAGE = """<html><body><form>
 <label for="e">Email *</label><input id="e" name="email" type="email" required>

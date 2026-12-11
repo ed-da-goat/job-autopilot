@@ -299,6 +299,9 @@ def _derived_from_standing(key: str, value: str, res: Resolution, standing: Any)
             return False
         start = standing.earliest_start
         return _same_yes_no(key, value, "yes" if found >= (start.year, start.month) else "no")
+    if key == "pronouns":
+        matcher = solve._pronouns_option_re(standing.pronouns)
+        return bool(matcher and matcher.fullmatch(solve._plain(value)))
     if key == "school":
         matcher = solve._school_option_re()
         return bool(matcher and value in res.field.options and matcher.search(solve._plain(value)))
