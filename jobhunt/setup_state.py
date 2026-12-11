@@ -43,6 +43,7 @@ JOBS_LOG_REL = "data/find_jobs.log"
 PERSONA_MARKER = "Alex Rivera"
 
 AUTH_CHOICES = ("citizen_or_pr", "authorized_now_sponsor_later", "needs_sponsorship")
+CITIZENSHIP_CHOICES = ("us_citizen", "permanent_resident", "other")
 SEEKING_CHOICES = ("internship", "new_grad")
 # Seniority words the lane always drops. "manager" is deliberately not here: it dropped
 # product-manager titles for the product preset (the preset's own list adds what it needs).
@@ -54,7 +55,7 @@ _FILE_TO_SEMANTIC = {"earliest_start": "start_date"}
 OWNED_ANSWER_KEYS = (
     "full_name", "first_name", "last_name", "preferred_name", "email", "phone", "location", "address_city",
     "address_state", "linkedin", "school", "degree", "field_of_study", "gpa", "earliest_start",
-    "work_authorization", "sponsorship",
+    "work_authorization", "sponsorship", "citizenship",
 )
 
 STATES = {
@@ -77,7 +78,7 @@ MONTHS = (
 
 _PROFILE_FIELDS = (
     "full_name", "preferred_name", "email", "phone", "city", "state", "school", "degree", "major", "grad_month",
-    "grad_year", "gpa", "linkedin", "work_authorization", "earliest_start",
+    "grad_year", "gpa", "linkedin", "work_authorization", "citizenship", "earliest_start",
 )
 _REQUIRED = (
     "full_name", "email", "phone", "city", "state", "school", "degree", "major", "grad_month",
@@ -290,7 +291,36 @@ def ensure_files() -> None:
             _write_atomic(target, paths.resource(src).read_bytes())
 
 
+def _scrub_identity(conn: sqlite3.Connection) -> None:
+    """Anything carrying the example person's name or address, whatever its key."""
+    from jobhunt.apply_assist import profile_store
+
+    for semantic, value in list(profile_store.get_answers(conn).items()):
+        if PERSONA_MARKER.lower() in str(value).lower() or "alex.rivera" in str(value).lower():
+            profile_store.delete_answer(conn, semantic)
+
+
 def scrub_example_persona(conn: sqlite3.Connection) -> None:
+    """Run once per home. The template's generic values (country, relocate, over 18) equal real
+    students' answers, so after the first scrub the sidecar records `persona_scrubbed` and later
+    saves leave answers alone. Installs without the flag whose answers file no longer names the
+    example person were scrubbed long ago: only the identity pass runs, then the flag is set."""
+    if _sidecar().get("persona_scrubbed"):
+        return
+    answers_path = _home() / ANSWERS_REL
+    try:
+        text = answers_path.read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    if text and PERSONA_MARKER not in text:
+        _scrub_identity(conn)
+    else:
+        _scrub_generic_persona(conn)
+        _scrub_identity(conn)
+    _write_sidecar(persona_scrubbed=True)
+
+
+def _scrub_generic_persona(conn: sqlite3.Connection) -> None:
     """Remove every value that still equals the template's example person, from the answers file,
     the preferences file and the application_answers table. Values the student wrote or edited by
     hand differ from the template and stay. [FILL] placeholders stay in the file (they are blanks)."""
@@ -333,10 +363,6 @@ def scrub_example_persona(conn: sqlite3.Connection) -> None:
         if value.startswith("[FILL"):
             continue
         if existing.get(semantic) == value:
-            profile_store.delete_answer(conn, semantic)
-    # Anything else carrying the example person's name or address, whatever its key.
-    for semantic, value in list(profile_store.get_answers(conn).items()):
-        if PERSONA_MARKER.lower() in str(value).lower() or "alex.rivera" in str(value).lower():
             profile_store.delete_answer(conn, semantic)
 
 
@@ -404,6 +430,7 @@ def read_profile() -> dict:
         "gpa": answers.get("gpa", ""),
         "linkedin": answers.get("linkedin", ""),
         "work_authorization": _auth_from_answers(answers),
+        "citizenship": answers.get("citizenship", "") if answers.get("citizenship") in CITIZENSHIP_CHOICES else "",
         "earliest_start": answers.get("earliest_start", ""),
     }
 
@@ -682,6 +709,10 @@ def validate_profile(payload: object) -> dict:
             p[key] = value
     if p["work_authorization"] and p["work_authorization"] not in AUTH_CHOICES:
         errors["work_authorization"] = "Pick one of the work authorization choices."
+    if p["citizenship"] and p["citizenship"] not in CITIZENSHIP_CHOICES:
+        errors["citizenship"] = "Pick one of the citizenship choices."
+    if p["work_authorization"] != "citizen_or_pr":
+        p["citizenship"] = ""  # only asked of a citizen or permanent resident
     if p["gpa"]:
         try:
             ok = 0 <= float(p["gpa"]) <= 5
@@ -762,6 +793,7 @@ def save_profile(conn: sqlite3.Connection, payload: object) -> dict:
         "gpa": p["gpa"], "earliest_start": p["earliest_start"],
         "work_authorization": "No" if auth == "needs_sponsorship" else "Yes",
         "sponsorship": "No" if auth == "citizen_or_pr" else "Yes",
+        "citizenship": p["citizenship"],
     }
     answers_path = _home() / ANSWERS_REL
     text = answers_path.read_text(encoding="utf-8")

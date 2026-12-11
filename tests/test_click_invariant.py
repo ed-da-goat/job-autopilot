@@ -527,3 +527,117 @@ def test_the_click_lane_never_touches_a_field_it_may_not_send(monkeypatch):
         browser.close()
     assert [o.value for o in digest.filled] == [EMAIL]
     assert submit._digest_blockers(digest, require_sources=True)
+
+
+# ------------------------------------------------------------------ derived fills (education, timing, citizenship)
+# Each derivation is run again on the student's stored facts; the value must equal its output.
+from datetime import date  # noqa: E402
+
+from jobhunt.apply_assist.schema import Resolution  # noqa: E402
+
+_EDU = {"degree": "B.S. Computer Science", "gpa": "3.75", "citizenship": "us_citizen"}
+
+
+def _derived(monkeypatch, target, answers, **standing):
+    _prefs(monkeypatch, **standing)
+    _, passed = click_pass([target], {**EMPTY, **answers})
+    return [r.value for r in passed]
+
+
+def _forged(monkeypatch, target, key, value, answers, rule="", args=(), **standing):
+    _prefs(monkeypatch, **standing)
+    res = Resolution(target, key, "fill", value=value, option_rule=rule, option_args=list(args))
+    return provenance.source_of(res, {**EMPTY, **answers}, RESUME)
+
+
+def test_derived_gpa_floor_passes_and_a_rounded_up_gpa_is_refused(monkeypatch):
+    menu = field("GPA", "select", ["3.6 out of 4.0", "3.7 out of 4.0", "3.8 out of 4.0"])
+    assert _derived(monkeypatch, menu, _EDU) == ["3.7 out of 4.0"]
+    assert _forged(monkeypatch, menu, "gpa", "3.8 out of 4.0", _EDU) == ""
+    box_ = field("GPA", "text")  # a react-select: the rule is applied to the open menu
+    assert _forged(monkeypatch, box_, "gpa", "3.75", _EDU, "gpa_floor", ["3.75"]) == "derived"
+    assert _forged(monkeypatch, box_, "gpa", "3.75", _EDU, "gpa_floor", ["3.8"]) == ""
+
+
+def test_derived_degree_bachelor_passes_and_another_degree_is_refused(monkeypatch):
+    menu = field("Degree", "select", ["Associate", "Bachelor of Arts", "Bachelor of Science"])
+    assert _derived(monkeypatch, menu, _EDU) == ["Bachelor of Science"]
+    assert _forged(monkeypatch, menu, "degree", "Bachelor of Arts", _EDU) == ""
+    assert _forged(monkeypatch, menu, "degree", "Master of Science", _EDU) == ""
+
+
+def test_derived_education_end_dates_pass_and_a_made_up_date_is_refused(monkeypatch):
+    year = field("Education End date year", "text")
+    month = field("Education End date month", "text")
+    stand = {"graduation": "2027-05"}
+    assert _forged(monkeypatch, year, "education_end_year", "2027", _EDU, "first_unique_equal",
+                   ["2027"], **stand) == "derived"
+    assert _forged(monkeypatch, year, "education_end_year", "2026", _EDU, "first_unique_equal",
+                   ["2026"], **stand) == ""
+    assert _forged(monkeypatch, month, "education_end_month", "May", _EDU, "first_unique_equal",
+                   ["May", "May", "5", "05"], **stand) == "derived"
+    assert _forged(monkeypatch, month, "education_end_month", "June", _EDU, "first_unique_equal",
+                   ["June", "Jun", "6", "06"], **stand) == ""
+
+
+def test_derived_grad_month_year_passes_and_a_wrong_month_is_refused(monkeypatch):
+    ask = "Select your anticipated bachelor's degree graduation date"
+    menu = field(ask, "select", ["05/2027", "06/2027", "12/2026"])
+    stand = {"graduation": "2027-05", "degree_level": "bachelor"}
+    assert _derived(monkeypatch, menu, {}, **stand) == ["05/2027"]
+    assert _forged(monkeypatch, menu, "graduation_date", "06/2027", {}, **stand) == ""
+    box_ = field(ask, "text")
+    assert _forged(monkeypatch, box_, "graduation_date", "05/2027", {}, "grad_month_year",
+                   ["2027", "5"], **stand) == "derived"
+    assert _forged(monkeypatch, box_, "graduation_date", "06/2027", {}, "grad_month_year",
+                   ["2027", "6"], **stand) == ""
+
+
+def test_not_applicable_is_derived_from_the_stored_degree_level(monkeypatch):
+    menu = field("Master's GPA", "select", ["3.0 out of 4.0", "Not Applicable"])
+    gpa = {"gpa": "3.75"}
+    assert _derived(monkeypatch, menu, gpa, degree_level="bachelor") == ["Not Applicable"]
+    # no stored degree level, no master's answer; and never on an undergraduate question
+    assert _derived(monkeypatch, menu, gpa) == []
+    assert _forged(monkeypatch, field("GPA", "select", ["Not Applicable"]), "gpa",
+                   "Not Applicable", gpa, degree_level="bachelor") == ""
+
+
+def test_derived_internship_start_passes_and_an_earlier_term_is_refused(monkeypatch):
+    ask = "Preferred Internship Start Date"
+    terms = ["Monday, May 3, 2027 - July 23, 2027", "Monday, June 7, 2027 - August 27, 2027"]
+    menu = field(ask, "select", terms)
+    stand = {"earliest_start": date(2027, 5, 10)}
+    assert _derived(monkeypatch, menu, {}, **stand) == [terms[1]]
+    assert _forged(monkeypatch, menu, "start_date", terms[0], {}, **stand) == ""
+    box_ = field(ask, "text")
+    assert _forged(monkeypatch, box_, "start_date", "May 10, 2027", {}, "internship_start",
+                   ["2027-05-10", ""], **stand) == "derived"
+    assert _forged(monkeypatch, box_, "start_date", "May 10, 2027", {}, "internship_start",
+                   ["2027-04-01", ""], **stand) == ""
+
+
+def test_derived_degree_completed_only_after_the_graduation_date(monkeypatch):
+    ask = "What is your highest level of education completed?"
+    menu = field(ask, "select", ["High school", "Bachelor of Science", "Master's"])
+    past = {"graduation": "2025-05", "degree_level": "bachelor"}
+    assert _derived(monkeypatch, menu, _EDU, **past) == ["Bachelor of Science"]
+    future = {"graduation": "2099-05", "degree_level": "bachelor"}
+    assert _derived(monkeypatch, menu, _EDU, **future) == []
+    assert _forged(monkeypatch, menu, "degree_completed", "Bachelor of Science", _EDU, **future) == ""
+    assert _forged(monkeypatch, menu, "degree_completed", "Master's", _EDU, **past) == ""
+
+
+def test_derived_citizenship_passes_and_a_flipped_answer_is_refused(monkeypatch):
+    status = field(
+        "Citizenship Status", "select", ["U.S. Citizen", "Lawful Permanent Resident", "Other"]
+    )
+    person = field("Are you a U.S. person under ITAR?", "select", ["Yes", "No"])
+    export = field("Would you require an export license to work here?", "select", ["Yes", "No"])
+    assert _derived(monkeypatch, status, _EDU) == ["U.S. Citizen"]
+    assert _derived(monkeypatch, person, _EDU) == ["Yes"]
+    assert _derived(monkeypatch, export, _EDU) == ["No"]
+    assert _forged(monkeypatch, status, "citizenship", "Other", _EDU) == ""
+    assert _forged(monkeypatch, person, "citizenship", "No", _EDU) == ""
+    assert _forged(monkeypatch, export, "citizenship", "Yes", _EDU) == ""
+    assert _forged(monkeypatch, person, "citizenship", "Yes", {}) == ""  # nothing stored

@@ -28,7 +28,7 @@ from dataclasses import replace
 from datetime import date
 from typing import Any
 
-from jobhunt.apply_assist import questions, solve
+from jobhunt.apply_assist import citizenship, questions, solve
 from jobhunt.apply_assist.keys import CHECKBOX_TITLE_SEP, names_company_site, years_at_least
 from jobhunt.apply_assist.schema import Resolution
 
@@ -252,6 +252,8 @@ def _derived(key: str, value: str, res: Resolution, answers: dict[str, str]) -> 
                 return False
             if not graduated:
                 return bool(solve._IN_PROGRESS_OPTION_RE.search(solve._plain(value)))
+        if value in res.field.options:  # the option for the stored kind, not another bachelor's
+            return solve._bachelor_option(degree, res.field.options) == value
         return solve._plain(value).startswith("bachelor")
     if key == "degree_completed":
         return graduated is not None and _same_yes_no(key, value, "yes" if graduated else "no")
@@ -377,6 +379,51 @@ def _check_source(res: Resolution, key: str, answers: dict[str, str], standing: 
     return ""
 
 
+_EDU_DATE_KEY_RE = re.compile(r"education_(start|end)_(month|year)")
+
+
+def _recomputed(res: Resolution, key: str, answers: dict[str, str], standing: Any) -> bool:
+    """Whether `res` is exactly what the education, GPA, timing and citizenship rules derive
+    from the stored facts: the rule is run again here on the student's own values, and the
+    value, the menu rule and its arguments must all equal its output. A value the rule would
+    not produce for these facts (a GPA rounded up, a date the student never stored) is not
+    one of them, so it parks."""
+    field = res.field
+    text = solve._clean_text(f"{field.label} {field.placeholder}")
+    wanted: list[Resolution | None] = []
+    edu = _EDU_DATE_KEY_RE.fullmatch(key)
+    if edu:
+        wanted.append(solve._education_date_answer(field, edu.group(1), edu.group(2), answers))
+    if key in ("graduation_date", "degree_completed"):
+        wanted.append(solve._education_level_answer(field, text, answers))
+    if key in ("gpa", "graduation_date"):
+        wanted.append(solve._gpa_level_answer(field, key, answers))
+    if key == "gpa":
+        wanted.append(solve._gpa_answer(field, key, answers, None, None))
+        degree_gpa = solve._gpa_from_degree(_text(answers, "degree"))
+        if degree_gpa is not None and not _text(answers, "gpa"):
+            wanted.append(solve._derived_gpa_answer(field, key, degree_gpa, answers))
+    if key == "degree":
+        wanted.append(solve._degree_answer(field, key, answers, None, None))
+    if key == "citizenship":
+        wanted.append(citizenship.answer(field, answers))
+    if key == "start_date" and standing.earliest_start and solve._INTERNSHIP_START_RE.search(text):
+        latest = standing.latest_end.isoformat() if standing.latest_end else ""
+        wanted.append(
+            solve._picked(
+                field, key, standing.earliest_start_text, "internship_start",
+                [standing.earliest_start.isoformat(), latest],
+            )
+        )
+    return any(
+        w is not None
+        and w.action == "fill"
+        and (w.value, w.option_rule, list(w.option_args))
+        == (res.value, res.option_rule, list(res.option_args))
+        for w in wanted
+    )
+
+
 def source_of(res: Resolution, answers: dict[str, str], resume_path: str | None) -> str:
     """The source behind one resolution, or "" when nothing allowed stands behind it."""
     if res.draft:
@@ -408,6 +455,9 @@ def source_of(res: Resolution, answers: dict[str, str], resume_path: str | None)
         return ""
     if res.fallback_value and not solve.same_place(_text(student, "country"), res.fallback_value):
         return ""
+
+    if _recomputed(res, key, student, standing):
+        return "derived"
 
     def claim(candidate: str) -> str:
         return _claim(key, candidate, res, student, standing)
