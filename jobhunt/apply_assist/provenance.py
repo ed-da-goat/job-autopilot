@@ -498,11 +498,12 @@ _LEGAL_ASKS = {
         r"| to (?:a|one of the) (?:city|cities|locations?)(?: (?:on|listed in|in) the job (?:description|posting))?)? ?\??",
         re.I,
     ),
+    # No days a week and no "full-time": the student was only asked whether they are open
+    # to working in an office, not how often.
     "onsite_ok": re.compile(
         r"(?:are you|would you be)(?: (?:willing|open|able|comfortable|available))?(?: and (?:willing|able))?"
         r"(?: to)?(?: (?:work|working|commute and work))"
-        r"(?: (?:on[- ]?site|in[- ](?:the[- ])?(?:office|person)|(?:from|in|at) (?:our|the) office))"
-        r"(?: (?:(?:at least )?(?:\d|one|two|three|four|five)(?: ?- ?\d)? days?(?: (?:a|per|each) week)?|full[- ]time))? ?\??",
+        r"(?: (?:on[- ]?site|in[- ](?:the[- ])?(?:office|person)|(?:from|in|at) (?:our|the) office)) ?\??",
         re.I,
     ),
     "over_18": re.compile(

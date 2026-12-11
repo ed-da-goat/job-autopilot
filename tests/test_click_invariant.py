@@ -806,3 +806,13 @@ def test_only_the_relocation_question_gets_the_relocation_answer(monkeypatch, la
 def test_the_relocation_question_still_goes_out(monkeypatch):
     asked = field("Are you willing to relocate?", "radio", YES_NO)
     assert _derived(monkeypatch, asked, {"willing_to_relocate": "Yes"}) == ["Yes"]
+
+
+@pytest.mark.parametrize("label", [
+    "Are you able to work on-site 5 days a week?",
+    "Would you be available to work in person full-time?",
+    "Are you comfortable working in the office five days per week?",
+])
+def test_open_to_an_office_is_not_a_promise_of_how_often(monkeypatch, label):
+    for kind in ("select", "radio"):
+        assert _derived(monkeypatch, field(label, kind, YES_NO), {"onsite_ok": "Yes"}) == []
