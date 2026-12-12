@@ -145,3 +145,15 @@ def test_terms_and_preferred_name_round_trip_over_the_api(http):
     assert r.status_code == 422 and set(r.json()["errors"]) == {"terms"}
     r = http.post("/api/setup/profile", json={**STUDENT, "preferred_name": "Jo"})
     assert r.status_code == 200 and r.json()["profile"]["preferred_name"] == "Jo"
+
+
+def test_search_accepts_a_fields_list_and_the_legacy_field(http):
+    body = {k: v for k, v in SEARCH.items() if k != "field"}
+    r = http.post("/api/setup/search", json={**body, "fields": ["industrial", "consulting"]})
+    assert r.status_code == 200
+    assert r.json()["search"]["fields"] == ["industrial", "consulting"]
+    assert r.json()["search"]["field"] == "industrial"
+    r = http.post("/api/setup/search", json={**body, "field": "finance"})
+    assert r.status_code == 200 and r.json()["search"]["fields"] == ["finance"]
+    r = http.post("/api/setup/search", json={**body, "fields": ["industrial", "consulting", "data", "finance", "software"]})
+    assert r.status_code == 422 and "field" in r.json()["errors"]

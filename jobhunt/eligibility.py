@@ -216,6 +216,9 @@ class SearchPreferences:
     # Top-level `field` (a jobhunt.fields preset id) and `seeking`. Unset ("" and ()) keeps the
     # original software/new-grad behaviour. Named field_id because `field` is dataclasses.field.
     field_id: str = ""
+    # Top-level `fields`: up to MAX_FIELDS preset ids; matching is the union. `field_id` is the
+    # first of them. () with `field_id` set (an older file) means just that one field.
+    field_ids: tuple[str, ...] = ()
     seeking: tuple[str, ...] = ()
     # Top-level `terms`: internship/co-op terms wanted (summer, fall, spring, winter). () means all.
     terms: tuple[str, ...] = ()
@@ -238,6 +241,25 @@ def load_field(value: object) -> str:
         raise ValueError("field must be a string (a preset id)")
     fields.get(value)  # raises ValueError naming the valid ids
     return value
+
+
+def load_fields(data: dict) -> tuple[str, ...]:
+    """The chosen field ids, in order: the `fields` list when present, else the single `field`.
+    () when neither is set. Raises ValueError for an unknown id or more than MAX_FIELDS."""
+    from jobhunt import fields
+
+    raw = data.get("fields")
+    if raw is None or raw == []:
+        one = load_field(data.get("field"))
+        return (one,) if one else ()
+    if not isinstance(raw, list) or not all(isinstance(x, str) for x in raw):
+        raise ValueError("fields must be a list of preset ids")
+    ids = tuple(dict.fromkeys(raw))
+    for fid in ids:
+        fields.get(fid)
+    if len(ids) > fields.MAX_FIELDS:
+        raise ValueError(f"choose at most {fields.MAX_FIELDS} fields")
+    return ids
 
 
 def load_seeking(value: object) -> tuple[str, ...]:
@@ -465,11 +487,11 @@ class EligibilityAssessment:
 def _target_roles(data: dict) -> tuple[str, ...]:
     """target_roles from the file; with `field` set, the preset's roles replace it (the template
     ships a software list, which must not override a student's chosen field)."""
-    field_id = load_field(data.get("field"))
-    if field_id:
+    ids = load_fields(data)
+    if ids:
         from jobhunt import fields
 
-        return fields.get(field_id).target_roles
+        return tuple(dict.fromkeys(r for fid in ids for r in fields.get(fid).target_roles))
     return tuple(data.get("target_roles", []))
 
 
@@ -504,7 +526,8 @@ def load_preferences(path: Path | None = None) -> SearchPreferences:
         autoapply=load_autoapply(data.get("autoapply")),
         resume=load_resume(data.get("resume")),
         ai=load_ai(data.get("ai")),
-        field_id=load_field(data.get("field")),
+        field_id=(load_fields(data) or ("",))[0],
+        field_ids=load_fields(data),
         seeking=load_seeking(data.get("seeking")),
         terms=_terms.load_terms(data.get("terms")),
     )

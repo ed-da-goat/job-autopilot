@@ -459,7 +459,10 @@ def _read_terms(prefs: dict) -> list[str]:
 
 def read_search() -> dict:
     prefs = _read_prefs()
-    field_id = prefs.get("field") if isinstance(prefs.get("field"), str) else ""
+    raw_ids = prefs.get("fields")
+    if not isinstance(raw_ids, list):
+        raw_ids = [prefs.get("field")]  # an older file: the single `field`
+    field_ids = [f for f in dict.fromkeys(raw_ids) if isinstance(f, str) and f in fields.PRESETS]
     seeking = prefs.get("seeking", [])
     seeking = [seeking] if isinstance(seeking, str) else [s for s in seeking if s in SEEKING_CHOICES]
     locations: list[dict] = []
@@ -476,7 +479,8 @@ def read_search() -> dict:
             if isinstance(x, dict)
         ]
     return {
-        "field": field_id if field_id in fields.PRESETS else "",
+        "field": field_ids[0] if field_ids else "",
+        "fields": field_ids,
         "seeking": seeking,
         "locations": locations,
         "remote_ok": bool(prefs.get("allow_us_remote", True)),
@@ -604,7 +608,7 @@ def start_find_jobs(conn: sqlite3.Connection) -> dict:
     if autopilot_state.run_busy(conn):
         raise SetupError("Autopilot is running. Wait for it to finish before searching.", 409)
     search = read_search()
-    if not search["field"] or not search["seeking"]:
+    if not search["fields"] or not search["seeking"]:
         raise SetupError("Choose your field and what you are looking for before searching.", 400)
     home = _home()
     env = {**os.environ, "JOBHUNT_HOME": str(home), "PYTHONUNBUFFERED": "1"}
@@ -661,7 +665,7 @@ def get_state(conn: sqlite3.Connection) -> dict:
     steps = {
         "profile": all(profile[k] not in ("", None) for k in _REQUIRED),
         "resume": resume["present"],
-        "search": bool(search["field"] and search["seeking"]),
+        "search": bool(search["fields"] and search["seeking"]),
         "jobs": jobs["state"] == "done",
     }
     return {
@@ -941,9 +945,20 @@ def validate_search(payload: object) -> dict:
     if not isinstance(payload, dict):
         raise SetupInputError({"search": "Send the search as a set of named fields."})
     errors: dict[str, str] = {}
-    field_id = payload.get("field")
-    if not isinstance(field_id, str) or field_id not in fields.PRESETS:
+    raw_fields = payload.get("fields")
+    if raw_fields is None:
+        raw_fields = [payload.get("field")]  # the older single-field shape
+    field_ids: list[str] = []
+    if (
+        not isinstance(raw_fields, list)
+        or not raw_fields
+        or not all(isinstance(f, str) and f in fields.PRESETS for f in raw_fields)
+    ):
         errors["field"] = "Pick your field from the list."
+    else:
+        field_ids = list(dict.fromkeys(raw_fields))
+        if len(field_ids) > fields.MAX_FIELDS:
+            errors["field"] = f"Pick at most {fields.MAX_FIELDS} fields."
     seeking = payload.get("seeking")
     if (
         not isinstance(seeking, list)
@@ -976,7 +991,7 @@ def validate_search(payload: object) -> dict:
         errors["remote_ok"] = "Choose yes or no for remote jobs."
     if errors:
         raise SetupInputError(errors)
-    return {"field": field_id, "seeking": list(dict.fromkeys(seeking)), "locations": locations, "remote_ok": remote,
+    return {"field": field_ids[0], "fields": field_ids, "seeking": list(dict.fromkeys(seeking)), "locations": locations, "remote_ok": remote,
             "terms": terms}
 
 
@@ -984,13 +999,18 @@ def save_search(conn: sqlite3.Connection, payload: object) -> dict:
     s = validate_search(payload)
     ensure_files()
     scrub_example_persona(conn)
-    preset = fields.get(s["field"])
-    include = list(preset.include_title_terms)
-    exclude = list(dict.fromkeys([*BASE_EXCLUDE_TERMS, *preset.exclude_title_terms]))
+    presets = [fields.get(fid) for fid in s["fields"]]
+    include = list(dict.fromkeys(t for p in presets for t in p.include_title_terms))
+    # A title is dropped only when every chosen field would drop it, so one field's exclusions
+    # never hide another field's postings.
+    shared_exclude = [t for t in presets[0].exclude_title_terms
+                      if all(t in p.exclude_title_terms for p in presets[1:])]
+    exclude = list(dict.fromkeys([*BASE_EXCLUDE_TERMS, *shared_exclude]))
     cities = list(dict.fromkeys(loc["city"].lower() for loc in s["locations"]))
 
     def edit(t: str) -> str:
         t = set_top_key(t, "field", _toml_string(s["field"]))
+        t = set_top_key(t, "fields", _toml_list(s["fields"]))
         t = set_top_key(t, "seeking", _toml_list(s["seeking"]))
         t = set_top_key(t, "allow_us_remote", "true" if s["remote_ok"] else "false")
         t = set_top_key(t, "terms", _toml_list(s["terms"])) if s["terms"] else remove_top_key(t, "terms")

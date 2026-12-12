@@ -27,8 +27,10 @@ const SELF_ID: Array<[SelfIdKey, string, string[]]> = [
 ];
 export type Term = "summer" | "fall" | "spring" | "winter";
 const TERMS: Array<[Term, string]> = [["summer", "Summer"], ["fall", "Fall"], ["spring", "Spring"], ["winter", "Winter"]];
+export const MAX_FIELDS = 4;
 export interface Search {
   field: string;
+  fields: string[];
   seeking: Array<"internship" | "new_grad">;
   locations: Array<{ city: string; state: string }>;
   remote_ok: boolean;
@@ -254,7 +256,7 @@ function ResumeStep({ state, onState }: { state: SetupState; onState: (s: SetupS
 }
 
 function SearchStep({ state, onState }: { state: SetupState; onState: (s: SetupState) => void }) {
-  const [form, setForm] = useState<Search>(state.search);
+  const [form, setForm] = useState<Search>({ ...state.search, fields: state.search.fields ?? (state.search.field ? [state.search.field] : []) });
   const [city, setCity] = useState("");
   const [region, setRegion] = useState("");
   const [errors, setErrors] = useState<Errors>({});
@@ -262,6 +264,10 @@ function SearchStep({ state, onState }: { state: SetupState; onState: (s: SetupS
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
 
+  const toggleField = (id: string) => setForm((f) => {
+    const next = f.fields.includes(id) ? f.fields.filter((x) => x !== id) : [...f.fields, id].slice(0, MAX_FIELDS);
+    return { ...f, fields: next, field: next[0] ?? "" };
+  });
   const toggle = (kind: "internship" | "new_grad") => setForm((f) => ({
     ...f, seeking: f.seeking.includes(kind) ? f.seeking.filter((k) => k !== kind) : [...f.seeking, kind],
   }));
@@ -286,14 +292,18 @@ function SearchStep({ state, onState }: { state: SetupState; onState: (s: SetupS
 
   return <StepCard n={3} title="What you're looking for" done={state.steps.search}>
     <form onSubmit={submit} noValidate>
-      <Field id="search-field" label="Field" error={err("field")}>
-        <select id="search-field" value={form.field} aria-invalid={err("field") ? true : undefined}
-          aria-describedby={describedBy("search-field", undefined, err("field"))}
-          onChange={(e) => setForm((f) => ({ ...f, field: e.target.value }))}>
-          <option value="">Choose a field</option>
-          {state.fields.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
-        </select>
-      </Field>
+      <fieldset className="setup-radios" aria-describedby={err("field") ? "search-field-error" : undefined}>
+        <legend>Fields</legend>
+        {state.fields.map((f) => {
+          const on = form.fields.includes(f.id);
+          return <label className="choice" key={f.id}>
+            <input type="checkbox" checked={on} disabled={!on && form.fields.length >= MAX_FIELDS}
+              onChange={() => toggleField(f.id)}/><span>{f.label}</span>
+          </label>;
+        })}
+        <small>Pick up to {MAX_FIELDS}. A job that fits any of them is kept.</small>
+        {err("field") && <small className="field-error" id="search-field-error">{err("field")}</small>}
+      </fieldset>
       <fieldset className="setup-radios" aria-describedby={err("seeking") ? "search-seeking-error" : undefined}>
         <legend>Kind of job</legend>
         <label className="choice"><input type="checkbox" checked={form.seeking.includes("internship")} onChange={() => toggle("internship")}/><span>Internship</span></label>

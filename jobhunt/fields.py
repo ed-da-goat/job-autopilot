@@ -188,6 +188,9 @@ PRESETS: dict[str, FieldPreset] = {
 INTERN_TERMS = ("intern", "interns", "internship", "internships", "co-op", "coop")
 
 
+MAX_FIELDS = 4  # most fields a student can pick at once
+
+
 def get(field_id: str) -> FieldPreset:
     """The preset for `field_id`; ValueError naming the valid ids when it is unknown."""
     try:
@@ -203,12 +206,19 @@ def list_presets() -> list[tuple[str, str]]:
     return [(p.id, p.label) for p in PRESETS.values()]
 
 
-def active() -> FieldPreset | None:
-    """The preset chosen by `field` in the search preferences, or None when `field` is unset."""
+def active_all() -> list[FieldPreset]:
+    """Every preset chosen in the search preferences (one or several), [] when none is set."""
     from jobhunt import eligibility
 
-    field_id = eligibility.load_preferences().field_id
-    return get(field_id) if field_id else None
+    prefs = eligibility.load_preferences()
+    ids = prefs.field_ids or ((prefs.field_id,) if prefs.field_id else ())
+    return [get(fid) for fid in ids]
+
+
+def active() -> FieldPreset | None:
+    """The first preset chosen in the search preferences, or None when none is set."""
+    chosen = active_all()
+    return chosen[0] if chosen else None
 
 
 def feed_queries(preset: FieldPreset, seeking: tuple[str, ...]) -> tuple[str, ...]:
@@ -223,20 +233,23 @@ def feed_queries(preset: FieldPreset, seeking: tuple[str, ...]) -> tuple[str, ..
 
 
 def feed_search_queries(default: tuple[str, ...]) -> tuple[str, ...]:
-    """The queries a keyword feed (Adzuna, Jooble, ZipRecruiter) should run: the active
-    preset's role phrases at the student's level, else the feed's own `default`."""
+    """The queries a keyword feed (Adzuna, Jooble, ZipRecruiter) should run: the chosen presets'
+    role phrases at the student's level (every field's, in order), else the feed's own `default`."""
     from jobhunt import eligibility
 
     prefs = eligibility.load_preferences()
-    if not prefs.field_id:
+    chosen = active_all()
+    if not chosen:
         return default
-    return feed_queries(get(prefs.field_id), prefs.seeking)
+    return tuple(dict.fromkeys(q for p in chosen for q in feed_queries(p, prefs.seeking)))
 
 
 def feed_muse_categories(default: tuple[str, ...]) -> tuple[str, ...]:
-    """The Muse categories to fetch: the active preset's, else `default`."""
-    preset = active()
-    return preset.muse_categories if preset else default
+    """The Muse categories to fetch: every chosen preset's, else `default`."""
+    chosen = active_all()
+    if not chosen:
+        return default
+    return tuple(dict.fromkeys(c for p in chosen for c in p.muse_categories))
 
 
 # Remotive's own category slugs (from its /remote-jobs/categories list), by preset. A preset
@@ -257,9 +270,15 @@ REMOTIVE_CATEGORIES: dict[str, str] = {
 }
 
 
+def feed_remotive_categories(default: str) -> list[str]:
+    """The Remotive categories for the chosen presets (none: skip the feed), else `default`."""
+    chosen = active_all()
+    if not chosen:
+        return [default]
+    return list(dict.fromkeys(c for p in chosen if (c := REMOTIVE_CATEGORIES.get(p.id))))
+
+
 def feed_remotive_category(default: str) -> str | None:
-    """The Remotive category for the active preset (None: skip the feed), else `default`."""
-    preset = active()
-    if preset is None:
-        return default
-    return REMOTIVE_CATEGORIES.get(preset.id)
+    """The Remotive category for the first chosen preset (None: skip the feed), else `default`."""
+    cats = feed_remotive_categories(default)
+    return cats[0] if cats else None

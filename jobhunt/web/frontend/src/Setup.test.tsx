@@ -12,7 +12,7 @@ const base: SetupState = {
     gender: "Decline", race_ethnicity: "Decline", hispanic_latino: "Decline", veteran_status: "Decline", disability_status: "Decline",
   },
   resume: { present: false, filename: "", uploaded_at: "", mode: "base", ai_found: false },
-  search: { field: "", seeking: [], locations: [], remote_ok: false, terms: [] },
+  search: { field: "", fields: [], seeking: [], locations: [], remote_ok: false, terms: [] },
   fields: [{ id: "software", label: "Software engineering" }, { id: "finance", label: "Finance" }],
   jobs: { state: "idle", message: "", found: 0, matched: 0, started_at: "", finished_at: "" },
 };
