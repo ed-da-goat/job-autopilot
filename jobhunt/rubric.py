@@ -101,21 +101,26 @@ def _load(path: Path) -> dict:
     return rubric
 
 
-def _apply_preferences(rubric: dict, prefs, *, use_field: bool) -> dict:
-    """A copy of `rubric` shaped by the `field` and `seeking` preferences. Never mutates the
-    cached original. `use_field` is False for an operator's rubric.local.json, which replaces
-    the shipped rubric whole; `seeking` still applies to it (it is a hard filter, not a weight)."""
+def _shaped(rubric: dict, field_id: str) -> dict:
+    """A copy of `rubric` with one field preset's titles and skills swapped in."""
     import copy
 
-    from jobhunt import eligibility, fields
+    from jobhunt import fields
 
     out = copy.deepcopy(rubric)
     kw = out["keywords"]
-    if use_field and prefs.field_id:
-        preset = fields.get(prefs.field_id)
-        kw["target_role_titles"] = list(dict.fromkeys((*preset.include_title_terms, *preset.target_roles)))
-        kw["skill_core"] = [[term] for term in preset.skill_terms]
-        kw["skill_secondary"] = []
+    preset = fields.get(field_id)
+    kw["target_role_titles"] = list(dict.fromkeys((*preset.include_title_terms, *preset.target_roles)))
+    kw["skill_core"] = [[term] for term in preset.skill_terms]
+    kw["skill_secondary"] = []
+    return out
+
+
+def _apply_seeking(out: dict, prefs) -> dict:
+    """Shape `out` (in place) for the `seeking` preference."""
+    from jobhunt import eligibility, fields
+
+    kw = out["keywords"]
     if eligibility.seeks_internship(prefs):
         kw["hard_filter_intern"] = []
         top = out["components"]["seniority_fit"]
@@ -126,6 +131,23 @@ def _apply_preferences(rubric: dict, prefs, *, use_field: bool) -> dict:
         if eligibility.internship_only(prefs):
             kw["require_intern_title"] = list(fields.INTERN_TERMS)
     return out
+
+
+def _apply_preferences(rubric: dict, prefs, *, use_field: bool) -> dict:
+    """A copy of `rubric` shaped by the `field` and `seeking` preferences. Never mutates the
+    cached original. `use_field` is False for an operator's rubric.local.json, which replaces
+    the shipped rubric whole; `seeking` still applies to it (it is a hard filter, not a weight)."""
+    import copy
+
+    ids = prefs.field_ids or ((prefs.field_id,) if prefs.field_id else ())
+    out = _shaped(rubric, ids[0]) if (use_field and ids) else copy.deepcopy(rubric)
+    if use_field and len(ids) > 1:
+        # One keyword set per chosen field; scoring keeps the best (see scoring.score_posting).
+        out["field_variants"] = [
+            {"field": fid, "keywords": _apply_seeking(_shaped(rubric, fid), prefs)["keywords"]}
+            for fid in ids
+        ]
+    return _apply_seeking(out, prefs)
 
 
 def load_rubric(path: Path | str | None = None) -> dict:

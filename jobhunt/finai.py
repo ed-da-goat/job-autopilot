@@ -252,15 +252,22 @@ def _target_roles_candidates(
     conn: sqlite3.Connection, prefs: eligibility.SearchPreferences, limit: int, max_tier: int
 ) -> list[dict[str, Any]]:
     lane = prefs.lane
-    preset = fields.get(prefs.field_id) if prefs.field_id else None
+    ids = prefs.field_ids or ((prefs.field_id,) if prefs.field_id else ())
+    presets = [fields.get(fid) for fid in ids]
+    preset_include = tuple(dict.fromkeys(t for p in presets for t in p.include_title_terms))
+    # Dropped only when every chosen field would drop the title.
+    preset_exclude = tuple(
+        t for t in (presets[0].exclude_title_terms if presets else ())
+        if all(t in p.exclude_title_terms for p in presets[1:])
+    )
     include_terms = list(
         lane.include_title_terms
-        or (preset.include_title_terms if preset else prefs.target_roles)
+        or (preset_include if presets else prefs.target_roles)
     )
     if not include_terms:
         return []  # no include terms and no target_roles: nothing can match
     include = _rx(include_terms)
-    exclude_terms = [*lane.exclude_title_terms, *(preset.exclude_title_terms if preset else ())]
+    exclude_terms = [*lane.exclude_title_terms, *preset_exclude]
     exclude = _rx(exclude_terms) if exclude_terms else None
     jd_terms = _rx(list(lane.require_jd_terms)) if lane.require_jd_terms else None
     cap = lane.max_tier if lane.max_tier is not None else max_tier

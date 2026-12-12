@@ -42,16 +42,18 @@ def _normalize(job: dict) -> dict | None:
 
 
 def fetch() -> list[dict]:
-    category = fields.feed_remotive_category(CATEGORY)
-    if category is None:
-        return []  # the chosen field has no matching Remotive category
-    resp = polite_get(API_URL, params={"category": category})
-    if resp.status_code != 200:
-        raise FetchError(f"remotive: category={category!r} HTTP {resp.status_code}", resp.status_code)
-    payload = resp.json()
-    jobs = payload.get("jobs", []) if isinstance(payload, dict) else []
-    if not isinstance(jobs, list):
-        jobs = []
+    categories = fields.feed_remotive_categories(CATEGORY)
+    if not categories:
+        return []  # the chosen fields have no matching Remotive category
+    jobs: list = []
+    for category in categories:
+        resp = polite_get(API_URL, params={"category": category})
+        if resp.status_code != 200:
+            raise FetchError(f"remotive: category={category!r} HTTP {resp.status_code}", resp.status_code)
+        payload = resp.json()
+        batch = payload.get("jobs", []) if isinstance(payload, dict) else []
+        if isinstance(batch, list):
+            jobs.extend(batch)
 
     postings: list[dict] = []
     skipped = 0

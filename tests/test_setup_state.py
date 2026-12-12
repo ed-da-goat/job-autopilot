@@ -322,6 +322,41 @@ def test_search_writes_lane_terms_from_the_preset(home, conn):
     assert state["search"]["field"] == "product" and state["search"]["remote_ok"] is False
 
 
+def test_search_saves_several_fields_and_keeps_field_as_the_first(home, conn):
+    from jobhunt import eligibility, fields
+
+    state = setup_state.save_search(
+        conn, {"fields": ["industrial", "consulting", "data"], "seeking": ["internship"],
+               "locations": [], "remote_ok": True})
+    prefs = tomllib.loads((home / setup_state.PREFS_REL).read_text(encoding="utf-8"))
+    assert prefs["field"] == "industrial" and prefs["fields"] == ["industrial", "consulting", "data"]
+    for fid in ("industrial", "consulting", "data"):
+        assert set(fields.get(fid).include_title_terms) <= set(prefs["lane"]["include_title_terms"])
+    assert state["search"]["field"] == "industrial"
+    assert state["search"]["fields"] == ["industrial", "consulting", "data"]
+    assert state["steps"]["search"]
+    assert eligibility.load_preferences(home / setup_state.PREFS_REL).field_ids == ("industrial", "consulting", "data")
+
+
+def test_search_with_the_old_single_field_still_works_and_old_files_read_back(home, conn):
+    state = setup_state.save_search(
+        conn, {"field": "finance", "seeking": ["new_grad"], "locations": [], "remote_ok": True})
+    assert state["search"]["field"] == "finance" and state["search"]["fields"] == ["finance"]
+    path = home / setup_state.PREFS_REL
+    text = "\n".join(line for line in path.read_text(encoding="utf-8").splitlines()
+                     if not line.startswith("fields ="))
+    path.write_text(text + "\n", encoding="utf-8")
+    assert setup_state.read_search()["fields"] == ["finance"]
+
+
+@pytest.mark.parametrize("fields_value", [[], ["nope"], ["a"] * 0 + ["industrial", "consulting", "data", "finance", "software"]])
+def test_search_rejects_empty_unknown_or_too_many_fields(home, conn, fields_value):
+    with pytest.raises(setup_state.SetupInputError) as caught:
+        setup_state.save_search(
+            conn, {"fields": fields_value, "seeking": ["internship"], "locations": [], "remote_ok": True})
+    assert "field" in caught.value.errors
+
+
 def test_search_with_no_locations_means_anywhere_in_the_us(home, conn):
     setup_state.save_search(conn, {"field": "software", "seeking": ["new_grad"], "locations": [], "remote_ok": True})
     prefs = tomllib.loads((home / setup_state.PREFS_REL).read_text(encoding="utf-8"))

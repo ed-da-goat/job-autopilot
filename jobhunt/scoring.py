@@ -70,7 +70,29 @@ def load_companies_by_name(conn: sqlite3.Connection) -> dict[str, dict]:
 
 def score_posting(posting_row: sqlite3.Row | dict, rubric: dict, company_row: dict | None) -> dict:
     """Score one posting. Pure given its inputs — company_row must already
-    be looked up by the caller (see load_companies_by_name)."""
+    be looked up by the caller (see load_companies_by_name).
+
+    With several chosen fields the rubric carries `field_variants` (one keyword set each): the
+    posting is scored under every one, kept if any keeps it, and the best score wins. The kept
+    result names the field that matched in score_evidence["matched_field"]."""
+    variants = rubric.get("field_variants")
+    if not variants:
+        return _score_one(posting_row, rubric, company_row)
+    base = {k: v for k, v in rubric.items() if k != "field_variants"}
+    best: dict | None = None
+    first_excluded: dict | None = None
+    for variant in variants:
+        result = _score_one(posting_row, {**base, "keywords": variant["keywords"]}, company_row)
+        if result["excluded"]:
+            first_excluded = first_excluded or result
+            continue
+        if best is None or result["total"] > best["total"]:
+            result["score_evidence"] = {**result["score_evidence"], "matched_field": variant["field"]}
+            best = result
+    return best or first_excluded  # type: ignore[return-value]
+
+
+def _score_one(posting_row: sqlite3.Row | dict, rubric: dict, company_row: dict | None) -> dict:
     title, description, has_description = extract_text(posting_row)
     status = posting_row["status"]
 

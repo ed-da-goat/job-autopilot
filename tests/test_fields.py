@@ -320,3 +320,57 @@ def test_local_rubric_still_wins_over_the_general_one(monkeypatch, tmp_path):
     local.write_text(json.dumps(data), encoding="utf-8")
     monkeypatch.setattr(rubric_module, "LOCAL_RUBRIC_PATH", local)
     assert rubric_module.load_rubric()["version"] == 77
+
+
+# --- several fields at once ---------------------------------------------------------------------
+
+CONSULT = "Excel PowerPoint stakeholder market research problem solving. Bachelor's degree."
+
+
+def test_fields_list_loads_with_first_as_field_id_and_old_files_still_load(monkeypatch, tmp_path):
+    use_prefs(monkeypatch, tmp_path, 'fields = ["industrial", "consulting", "data"]\n')
+    prefs = eligibility.load_preferences()
+    assert prefs.field_ids == ("industrial", "consulting", "data") and prefs.field_id == "industrial"
+    use_prefs(monkeypatch, tmp_path, 'field = "finance"\n')
+    prefs = eligibility.load_preferences()
+    assert prefs.field_ids == ("finance",) and prefs.field_id == "finance"
+
+
+def test_more_than_four_or_unknown_fields_fail_loudly(monkeypatch, tmp_path):
+    use_prefs(monkeypatch, tmp_path, 'fields = ["industrial", "consulting", "data", "finance", "software"]\n')
+    with pytest.raises(ValueError, match="at most 4"):
+        eligibility.load_preferences()
+    use_prefs(monkeypatch, tmp_path, 'fields = ["industrial", "nope"]\n')
+    with pytest.raises(ValueError, match="unknown field"):
+        eligibility.load_preferences()
+
+
+def test_union_keeps_a_posting_that_matches_any_chosen_field(monkeypatch, tmp_path):
+    title = "Strategy Intern"
+    use_prefs(monkeypatch, tmp_path, 'fields = ["industrial"]\nseeking = ["internship"]\n')
+    assert score(title, CONSULT)["excluded"]
+    use_prefs(monkeypatch, tmp_path, 'fields = ["industrial", "consulting"]\nseeking = ["internship"]\n')
+    both = score(title, CONSULT)
+    assert not both["excluded"] and both["total"] > 40
+    assert both["score_evidence"]["matched_field"] == "consulting"
+    # A posting for the first field still matches, scored as that field.
+    ind = score("Supply Chain Intern", IE)
+    assert not ind["excluded"] and ind["score_evidence"]["matched_field"] == "industrial"
+    # Same score as choosing that field alone: the best variant wins, nothing is averaged.
+    use_prefs(monkeypatch, tmp_path, 'fields = ["consulting"]\nseeking = ["internship"]\n')
+    assert score(title, CONSULT)["total"] == both["total"]
+
+
+def test_union_keeps_the_graduation_year_filter(monkeypatch, tmp_path):
+    use_prefs(monkeypatch, tmp_path, 'fields = ["industrial", "consulting"]\nseeking = ["internship"]\n')
+    rubric = {**rubric_module.load_rubric(), "grad_window": {"year": 2027, "month": 5, "degree_level": "bachelor"}}
+    wrong_year = posting("Strategy Intern", CONSULT + " Open to students graduating in December 2029.")
+    assert scoring.score_posting(wrong_year, rubric, None)["excluded"]
+
+
+def test_union_feeds_use_every_chosen_field(monkeypatch, tmp_path):
+    use_prefs(monkeypatch, tmp_path, 'fields = ["industrial", "consulting"]\nseeking = ["internship"]\n')
+    queries = fields.feed_search_queries(("default",))
+    assert any("supply chain" in q.lower() for q in queries)
+    assert any("consult" in q.lower() or "strategy" in q.lower() for q in queries)
+    assert fields.feed_remotive_categories("software-dev") == ["supply-chain", "strategy"]
