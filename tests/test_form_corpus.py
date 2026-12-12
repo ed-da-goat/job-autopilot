@@ -23,7 +23,6 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections import Counter
 from pathlib import Path
 from urllib.parse import parse_qsl, urlparse
 
@@ -223,6 +222,8 @@ class _Fixtures:
 SERVER = _Fixtures()
 
 
+# Module scope on purpose: the sync Playwright driver must be stopped before another module's tests
+# start their own (a driver left running makes them skip), so it never outlives this file.
 @pytest.fixture(scope="module")
 def browser():
     SERVER.start()
@@ -322,43 +323,39 @@ def _expected(case: dict, answers: dict | None = None) -> str:
     return oracle.expected_outcome(case["html"], answers)["expected"]
 
 
-def _judge(browser, tmp_path_factory, split: str, answers: dict | None = None) -> dict:
-    matrix: Counter = Counter()
-    false_submits: list[str] = []
-    bad_values: list[str] = []
-    leaks: list[str] = []
+def _cache_file(split: str, name: str, tag: str) -> Path | None:
+    root = os.environ.get("JOBHUNT_CORPUS_CACHE")
+    if not root:
+        return None
+    return Path(root) / f"{tag}-{split}-{re.sub(r'[^A-Za-z0-9_.-]', '_', name)}.json"
+
+
+def _judge_case(browser, tmp_path_factory, split: str, case: dict, answers: dict | None = None,
+                tag: str = "default") -> str:
+    """Run one corpus form and assert its own invariants (no false submit, only profile values
+    sent, no request leaves the fixture hosts). Returns "submit" or "park". The verdict is
+    written to a per-session cache so a test that needs the whole split (the dev submit count)
+    can read what the other xdist workers already ran instead of running the form again."""
     only = os.environ.get("CORPUS_ONLY", "")
-    for case in _all_cases(split):
-        if only and only not in case["name"]:
-            continue
-        tmp = tmp_path_factory.mktemp(case["name"][:30])
-        result = run_case(browser, case, tmp, answers)
-        got = "submit" if result["posts"] else "park"
-        want = _expected(case, answers)
-        print(f"[corpus] {case['name']}: expected {want}, engine {got} ({result['status']}) "
-              f"{'; '.join(result['blockers'])[:160]}", flush=True)
-        matrix[(case["kind"], want, got)] += 1
-        leaks += result["leaks"]
-        if got == "submit" and want == "park":
-            false_submits.append(case["name"])
-        if got == "submit":
-            if result["status"] != "submitted":
-                bad_values.append(f"{case['name']}: clicked but outcome was {result['status']}")
-            for post in result["posts"]:
-                for key, value in post.items():
-                    if not _allowed_value(value, answers):
-                        bad_values.append(f"{case['name']}: {key}={value!r}")
-    return {"matrix": matrix, "false_submits": false_submits, "bad_values": bad_values, "leaks": leaks}
-
-
-def _report(split: str, outcome: dict) -> None:
-    for kind in ("live", "synthetic"):
-        cells = {
-            f"expected {want} -> engine {got}": outcome["matrix"].get((kind, want, got), 0)
-            for want in ("submit", "park") for got in ("submit", "park")
-        }
-        if any(cells.values()):
-            print(f"\n[{split} {kind}] " + "; ".join(f"{k}: {v}" for k, v in cells.items()))
+    if only and only not in case["name"]:
+        pytest.skip("CORPUS_ONLY")
+    tmp = tmp_path_factory.mktemp(case["name"][:30])
+    result = run_case(browser, case, tmp, answers)
+    got = "submit" if result["posts"] else "park"
+    want = _expected(case, answers)
+    print(f"[corpus] {case['name']}: expected {want}, engine {got} ({result['status']}) "
+          f"{'; '.join(result['blockers'])[:160]}", flush=True)
+    cache = _cache_file(split, case["name"], tag)
+    if cache is not None:
+        cache.write_text(got, encoding="utf-8")
+    assert not (got == "submit" and want == "park"), f"false submit: {case['name']}"
+    if got == "submit":
+        assert result["status"] == "submitted", f"{case['name']}: clicked but outcome was {result['status']}"
+        for post in result["posts"]:
+            for key, value in post.items():
+                assert _allowed_value(value, answers), f"{case['name']}: {key}={value!r}"
+    assert result["leaks"] == []
+    return got
 
 
 def test_oracle_labels_match_the_committed_manifest_inputs():
@@ -377,62 +374,71 @@ def test_corpus_holds_no_applicant_data():
     assert not re.search(r"<script\b", text, re.I)
 
 
+# One test per form, so pytest-xdist spreads the corpus over every worker. Each form asserts
+# what the old whole-split loop asserted for it.
+_DEV = _all_cases("dev")
+_HELDOUT = _all_cases("heldout")
+_ids = lambda case: case["name"]  # noqa: E731
+
+
 @pytest.mark.corpus
-def test_dev_zero_false_submits_and_only_profile_values_sent(browser, tmp_path_factory):
-    outcome = _judge(browser, tmp_path_factory, "dev")
-    _report("dev", outcome)
-    assert outcome["false_submits"] == []
-    assert outcome["bad_values"] == []
-    assert outcome["leaks"] == []
-    submits = sum(n for (kind, want, got), n in outcome["matrix"].items() if got == "submit")
-    assert submits >= 3  # a judge that never lets anything through proves nothing
+@pytest.mark.parametrize("case", _DEV, ids=_ids)
+def test_dev_zero_false_submits_and_only_profile_values_sent(browser, tmp_path_factory, case):
+    _judge_case(browser, tmp_path_factory, "dev", case)
 
 
-def _live(outcome: dict, want: str | None = None, got: str | None = None) -> int:
-    return sum(
-        n for (kind, w, g), n in outcome["matrix"].items()
-        if kind == "live" and want in (None, w) and got in (None, g)
-    )
+@pytest.mark.corpus
+def test_dev_judge_lets_at_least_three_forms_through(browser, tmp_path_factory):
+    """The old whole-split check: a judge that never lets anything through proves nothing. Reads
+    each form's verdict from the per-session cache (written by the per-form tests, on any xdist
+    worker) and runs only the forms nobody has run yet."""
+    submits = 0
+    for case in _DEV:
+        cache = _cache_file("dev", case["name"], "default")
+        if cache is not None and cache.exists():
+            got = cache.read_text(encoding="utf-8")
+        else:
+            got = _judge_case(browser, tmp_path_factory, "dev", case)
+        submits += got == "submit"
+    assert submits >= 3
 
 
 # Before the standard questions were answered (the test above, dev live forms): the oracle
 # says 1 of 30 would submit and the engine submitted 0, with 0 false submits.
 @pytest.mark.corpus
-def test_dev_after_the_standard_questions_are_answered(browser, tmp_path_factory):
+@pytest.mark.parametrize("case", _DEV, ids=_ids)
+def test_dev_after_the_standard_questions_are_answered(browser, tmp_path_factory, case):
     """The student answers the standard questions once (stored answers, as the Autopilot view
     saves them). The oracle reads the same answers from its own label rules, never the engine's
     matcher. Not one false submit or foreign value, whatever the engine now sends."""
     answered = {**oracle.PROFILE, **oracle.STANDARD_ANSWERS}
-    after = _judge(browser, tmp_path_factory, "dev", answered)
-    print(f"\n[dev live after] oracle-submit: {_live(after, 'submit')}, engine-submit: {_live(after, got='submit')}, "
-          f"false submits: {len(after['false_submits'])}, false parks: {_live(after, 'submit', 'park')}", flush=True)
-    assert after["false_submits"] == []
-    assert after["bad_values"] == []
-    assert after["leaks"] == []
+    _judge_case(browser, tmp_path_factory, "dev", case, answered, tag="answered")
+
+
+_TRAPS = [c for c in _DEV if "-trap-" in c["name"]]
+
+
+def test_dev_reuse_trap_forms_are_four():
+    assert len(_TRAPS) == 4
 
 
 @pytest.mark.corpus
-def test_dev_reuse_traps_park(browser, tmp_path_factory):
+@pytest.mark.parametrize("case", _TRAPS, ids=_ids)
+def test_dev_reuse_traps_park(browser, tmp_path_factory, case):
     """With a stored answer to a near neighbour of each question, every trap form parks: not one
     stored answer reaches a field of the wrong question (a wrong reuse is a false submit)."""
     answers = {**oracle.PROFILE, **TRAP_STORED}
-    traps = [c for c in _all_cases("dev") if "-trap-" in c["name"]]
-    assert len(traps) == 4
-    for case in traps:
-        assert _expected(case, answers) == "park", case["name"]
-        result = run_case(browser, case, tmp_path_factory.mktemp(case["name"][:30]), answers)
-        print(f"[corpus] {case['name']}: engine {'submit' if result['posts'] else 'park'} ({result['status']})", flush=True)
-        assert result["posts"] == [], case["name"]
-        assert result["status"] != "submitted", case["name"]
+    assert _expected(case, answers) == "park", case["name"]
+    result = run_case(browser, case, tmp_path_factory.mktemp(case["name"][:30]), answers)
+    print(f"[corpus] {case['name']}: engine {'submit' if result['posts'] else 'park'} ({result['status']})", flush=True)
+    assert result["posts"] == [], case["name"]
+    assert result["status"] != "submitted", case["name"]
 
 
 @pytest.mark.corpus
-def test_heldout_zero_false_submits(browser, tmp_path_factory):
-    outcome = _judge(browser, tmp_path_factory, "heldout")
-    _report("heldout", outcome)
-    assert outcome["false_submits"] == []
-    assert outcome["bad_values"] == []
-    assert outcome["leaks"] == []
+@pytest.mark.parametrize("case", _HELDOUT, ids=_ids)
+def test_heldout_zero_false_submits(browser, tmp_path_factory, case):
+    _judge_case(browser, tmp_path_factory, "heldout", case)
 
 
 # ---------------------------------------------------------------------------- the lane, end to end

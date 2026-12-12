@@ -1,4 +1,4 @@
-.PHONY: demo seed harvest counts score sample test report resweep ui ui-local ui-install ui-test ui-build daily daily-dry schedule-install apply-queue autoapply schedule-install-autoapply watch watch-dry schedule-install-watch schedule-remove-watch clean-pyc
+.PHONY: check-fast demo seed harvest counts score sample test report resweep ui ui-local ui-install ui-test ui-build daily daily-dry schedule-install apply-queue autoapply schedule-install-autoapply watch watch-dry schedule-install-watch schedule-remove-watch clean-pyc
 
 # Never let stale bytecode outlive its source. A timestamp+size-validated .pyc
 # survives an in-place edit that changes neither (e.g. swapping SCHEMA_VERSION
@@ -24,6 +24,16 @@ sample:
 
 test: clean-pyc
 	uv run pytest -q
+
+# The release checks on one machine, in parallel: the whole suite, then the saved-form corpus,
+# each spread over pytest-xdist workers. Two passes (not one) so the corpus's Playwright driver
+# never shares a worker's event loop with another module's browser tests. JOBS defaults to
+# cpu_count - 2 so a live browser run on the same machine keeps its cores; override with
+# `make check-fast JOBS=4`.
+JOBS ?= $(shell uv run python -c "import os; print(max(1, (os.cpu_count() or 4) - 2))")
+check-fast: clean-pyc
+	uv run pytest -q -n $(JOBS) -m "not corpus"
+	uv run pytest -q -n $(JOBS) -m corpus tests/test_form_corpus.py
 
 clean-pyc:
 	@find . \( -path ./.venv -o -path '*/node_modules' \) -prune -o \
