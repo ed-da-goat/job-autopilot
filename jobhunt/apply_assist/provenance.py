@@ -590,7 +590,7 @@ def _plain_legal_question(res: Resolution, key: str) -> bool:
 
 # School, degree and GPA are about the student's own current studies. A label may only use
 # these words: one more ("high", "graduate", "master's", "parents") asks about something else.
-_FILLER = "a an the your you is are was what which please select enter provide list name of or and do did have if applicable current currently most recent education required optional"
+_FILLER = "a an the your you is are was what which please select enter provide indicate list name of or and do did have if applicable current currently most recent education required optional"
 _PLAIN_WORDS = {
     key: frozenset(f"{_FILLER} {words}".split())
     for key, words in {

@@ -23,6 +23,7 @@ STORED = {
     "github": "https://github.com/jordanquill", "website": "https://jordan.example.com",
     "work_authorization": "Yes", "sponsorship": "No", "willing_to_relocate": "Yes", "onsite_ok": "Yes",
     "how_heard": "Company website",
+    "custom:are you at least 18 years old": "Yes",
 }
 
 # Each names a key by keyword, is about someone else or a framing the stored answers do
@@ -62,6 +63,28 @@ HELD = [
     "Email of the recruiter you spoke with",
     "Full name of the person who referred you",
     "Phone number of the person who referred you",
+    # Near-misses of wordings added in standard-wordings: a different degree, a different
+    # age, a question that says more than the standard one, or sponsorship "in the country
+    # where the job is open" (the stored answer is for the United States).
+    "Graduate GPA: Please convert your GPA to a 4.0 scale. Select \"Not Applicable\" if you do not have a doctorate GPA",
+    "Masters GPA: Please convert your GPA to a 4.0 scale. Select \"Not Applicable\" if you do not have a Masters GPA",
+    "Doctorate GPA: Please convert your GPA to a 4.0 scale. Select \"Not Applicable\" if you do not have a doctorate GPA",
+    "Do you now or will you in the future need employer sponsorship for a visa to work in the country where the job is open?",
+    "Are you at least 18 years of age and a US citizen?",
+    "Are you at least 21 years of age?",
+    "What is your target start date for the program your friend joined?",
+]
+
+# These name another person in wording the denylist also catches; the allowlist must hold
+# them too, and the new patterns must not reopen them.
+HELD_NAMED = [
+    "Will you now require immigration sponsorship by our company to attain or maintain employment eligibility for a previous role?",
+    "Please indicate your friend's most recent GPA",
+    "What is your friend's target start date?",
+    "What is your manager's ideal start date in office?",
+    "Do you now or will you in the future need employer sponsorship for a visa for your spouse to work in the country where the job is open?",
+    "Will your manager now require immigration sponsorship by our company to attain or maintain employment eligibility",
+    "Is your friend at least 18 years of age?",
 ]
 
 # Standard wordings of the applicant's own question, as saved forms write them.
@@ -96,6 +119,15 @@ OWN = [
     ("Are you willing to relocate?", "Yes"),
     ("How did you hear about this opportunity?", "Company website"),
     ("How did you hear about us?*", "Company website"),
+    # Wordings added in standard-wordings: the applicant's own start date, GPA and age
+    # questions as forms write them.
+    ("What is your target start date?", "June 1, 2027"),
+    ("Ideal start date in office", "June 1, 2027"),
+    ("Please indicate your most recent GPA", "3.8"),
+    ("Are you at least 18 years of age?", "Yes"),
+    ("Are you 18 years of age or older?", "Yes"),
+    ("Are you over 18?", "Yes"),
+    ("Are you over the age of 18?", "Yes"),
 ]
 
 
@@ -116,6 +148,11 @@ def test_denylist_does_not_name_these(label):
 
 @pytest.mark.parametrize("label", HELD)
 def test_question_about_someone_else_is_held_back_unattended(prefs, label):
+    assert _filled(label) == []
+
+
+@pytest.mark.parametrize("label", HELD_NAMED)
+def test_named_other_person_wording_stays_held(prefs, label):
     assert _filled(label) == []
 
 

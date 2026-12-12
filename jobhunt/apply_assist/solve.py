@@ -1358,7 +1358,7 @@ def _custom_answer(field: FieldSpec, answers: dict[str, str]) -> Resolution | No
     a list that has exactly one matching option. Never a textarea, a checkbox or a file."""
     if field.kind not in ("text", "email", "tel", "url", "number", "select", "radio"):
         return None
-    key = custom_questions.custom_key(field.label or "")
+    key = custom_questions.stored_id(custom_questions.custom_key(field.label or ""), field.label or "")
     if not custom_questions.is_custom(key):
         return None
     stored = str(answers.get(key) or "").strip()

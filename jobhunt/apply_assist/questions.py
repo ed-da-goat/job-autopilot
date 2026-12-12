@@ -143,6 +143,24 @@ def custom_key(label: str) -> str:
     return f"{CUSTOM_PREFIX}{words[:47].rstrip()}~{digest}"
 
 
+# Wordings of the age question that mean exactly "are you at least 18". Each is matched against
+# the whole normalised label, so a question that adds anything (a citizenship, another age, a
+# person) is not the age question.
+_AGE_18_WORDINGS = re.compile(
+    r"are you (?:at least|over|older than) (?:the age of )?(?:18|eighteen)(?: years?(?: of age| old)?)?"
+    r"|are you (?:18|eighteen)(?: years?(?: of age| old)?)?(?: or (?:older|over))?"
+    r"|are you (?:at least|over) (?:18|eighteen) years of age or older"
+)
+
+
+def stored_id(key: str, label: str) -> str:
+    """The id a stored answer lives under. A standard question asked in other words
+    ("Are you at least 18 years of age?") reads the answer stored for the standard wording."""
+    if key != AGE_18_ID and _AGE_18_WORDINGS.fullmatch(norm_label(label)):
+        return AGE_18_ID
+    return key
+
+
 def is_custom(key: str) -> bool:
     return str(key).startswith(CUSTOM_PREFIX) and len(key) > len(CUSTOM_PREFIX)
 

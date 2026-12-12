@@ -130,7 +130,7 @@ def normalize_question(label: str) -> tuple[str, str]:
 
 _LEAD = (
     r"(?:(?:what|which)(?: is| are| was| s)?|enter|provide|share|give|list|type|input|add|confirm|"
-    r"tell us|let us know|state|select|choose|full|enter full)\s+"
+    r"tell us|let us know|state|select|choose|full|enter full|indicate|specify)\s+"
 )
 _NAME_MODS = r"(?:(?:legal|preferred|full|current|home|personal|primary|mobile|cell|contact|work|business|best|main)\s+)*"
 _AND = r"(?:and|or|&|/)?"
@@ -454,6 +454,26 @@ _OPEN_TOPIC_KEYS = frozenset({"years_experience"})
 _YEARS_LABEL = re.compile(r"(?:(?:total|relevant|professional)\s+)*years(?: of)?(?: (?:total|relevant|professional|work|industry))* experience")
 _OPEN_TOPIC_OPENER = re.compile(r"^(?:do you have|have you (?:got|had)|how many|are you at least)\b")
 
+# Whole-sentence wordings a question key's bag of words cannot read (a word nothing
+# recognizes, a long tail). Each is matched against the whole normalized asking sentence,
+# nothing before or after it, and the other-person check below still applies. Add a wording
+# only when it asks about the applicant and the stored key already answers it.
+_QUESTION_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "start_date": (
+        re.compile(r"(?:what is )?(?:ideal|target|preferred|desired) start date(?: in office)?"),
+    ),
+}
+
+
+def _anchored_ok(key: str, text: str, everything: str) -> bool:
+    patterns = _QUESTION_PATTERNS.get(key)
+    if not patterns or not any(pattern.fullmatch(text) for pattern in patterns):
+        return False
+    words = text.split()
+    checked = text if ("you" in words or "i" in words) else everything
+    return not any(word in _OTHERS for word in checked.split())
+
+
 # Long question keys whose key term must be present.
 _MUST: dict[str, re.Pattern[str]] = {
     "sponsorship": re.compile(r"sponsor|immigration|visa"),
@@ -561,6 +581,8 @@ def is_whole_question(
         text = normalize(label)
         return bool(text) and any(pattern.fullmatch(text) for pattern in patterns)
     text, everything = normalize_question(label)
+    if text and _anchored_ok(key, text, everything):
+        return True
     return bool(text) and _question_ok(key, text, everything, company, places, asking_sentence(label))
 
 
