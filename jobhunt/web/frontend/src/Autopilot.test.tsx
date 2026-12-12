@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Autopilot, type AutopilotState } from "./Autopilot";
 
@@ -146,6 +146,40 @@ describe("Autopilot", () => {
     const call = fetchMock.mock.calls.find((c) => c[0] === "/api/autopilot/answer-for-job")!;
     expect(JSON.parse((call[1] as RequestInit).body as string)).toEqual(
       { posting_id: 3, id: "custom:what is your top location preference", value: "Fort Collins, CO" });
+  });
+
+  it("shows a multi-select's captured options as checkboxes and saves the ticked ones as a list", async () => {
+    const label = "In what cities are you available to work?";
+    const withJq: AutopilotState = { ...base, job_questions: [
+      { posting_id: 3, company: "Initech", title: "Intern", id: "custom:cities", label, kind: "choice", multi: true,
+        options: ["Atlanta", "Austin", "None of the above"] }] };
+    const fetchMock = vi.fn((url: string, _init?: RequestInit) => Promise.resolve(
+      url === "/api/autopilot/answer-for-job" ? json(200, { ...withJq, job_questions: [] }) : json(200, withJq)));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Autopilot/>);
+    const group = await screen.findByRole("group", { name: label });
+    expect(group).toBeInTheDocument();
+    expect(within(group).getAllByRole("checkbox")).toHaveLength(3);
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    const save = screen.getByRole("button", { name: "Answer for this job" });
+    expect(save).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("Austin"));
+    fireEvent.click(screen.getByLabelText("Atlanta"));
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.queryByRole("group", { name: label })).not.toBeInTheDocument());
+    const call = fetchMock.mock.calls.find((c) => c[0] === "/api/autopilot/answer-for-job")!;
+    expect(JSON.parse((call[1] as RequestInit).body as string)).toEqual(
+      { posting_id: 3, id: "custom:cities", value: ["Atlanta", "Austin"] });
+  });
+
+  it("keeps a free-text box for a question with no captured options", async () => {
+    const label = "Which terms are you available?";
+    const withJq: AutopilotState = { ...base, job_questions: [
+      { posting_id: 3, company: "Initech", title: "Intern", id: "custom:terms", label, kind: "text", options: [] }] };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, withJq)));
+    render(<Autopilot/>);
+    expect(await screen.findByLabelText(label)).toHaveAttribute("type", "text");
+    expect(screen.queryByRole("group", { name: label })).not.toBeInTheDocument();
   });
 
   it("shows a refusal from the server beside the question", async () => {

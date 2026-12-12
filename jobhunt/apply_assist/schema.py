@@ -19,6 +19,12 @@ class FieldSpec:
     placeholder: str = ""
     required: bool = False
     options: list[str] = field(default_factory=list)
+    # A react-select's menu as a user sees it (fill.capture_menu_options): the option texts, or
+    # [] when they could not be read. Kept apart from `options` so the rules that read a select's
+    # or radio's options never treat a scanned menu as one; only the student's own per-job
+    # answer (solve._job_answer, provenance.job_source) reads it.
+    menu_options: list[str] = field(default_factory=list)
+    multi: bool = False  # a react-select that takes several options
 
     def to_dict(self) -> dict:
         return asdict(self)

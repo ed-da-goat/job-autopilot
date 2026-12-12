@@ -29,7 +29,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from jobhunt.apply_assist import citizenship, questions, self_id, solve
+from jobhunt.apply_assist import citizenship, job_answers, questions, self_id, solve
 from jobhunt.apply_assist.keys import CHECKBOX_TITLE_SEP, names_company_site, years_at_least
 from jobhunt.apply_assist.schema import Resolution
 
@@ -165,10 +165,23 @@ def job_source(res: Resolution, key: str, value: str, answers: dict[str, str]) -
         return ""
     if questions.job_refusal(label) or _CONSENT_LABEL_RE.search(solve._plain(label)):
         return ""
-    options = res.field.options
+    options = res.field.options or res.field.menu_options
     recorded = (getattr(answers, "job_options", None) or {}).get(key) or []
     if recorded and sorted(map(_plain_option, recorded)) != sorted(map(_plain_option, options)):
         return ""
+    if res.field.multi:
+        # The student's own list, every item exactly one current option, none agreeing to
+        # something, and the value being that very list (job_answers.encode_multi).
+        want = job_answers.decode_multi(stored)
+        got = job_answers.decode_multi(value)
+        if not want or not got or not options or len(set(map(_plain_option, got))) != len(got):
+            return ""
+        if sorted(map(_plain_option, want)) != sorted(map(_plain_option, got)):
+            return ""
+        for item in got:
+            if len([o for o in options if _plain_option(o) == _plain_option(item)]) != 1 or assents(item):
+                return ""
+        return "stored"
     if options:
         matches = [o for o in options if _plain_option(o) == _plain_option(value)]
         if len(matches) != 1 or value not in options or _plain_option(stored) != _plain_option(value):

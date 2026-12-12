@@ -26,7 +26,7 @@ from jobhunt.apply_assist.keys import (
     names_company_site,
     years_at_least,
 )
-from jobhunt.apply_assist import citizenship, self_id
+from jobhunt.apply_assist import citizenship, job_answers, self_id
 from jobhunt.apply_assist import questions as custom_questions
 from jobhunt.apply_assist.mapper import fingerprint
 from jobhunt.apply_assist.schema import FieldSpec, Resolution
@@ -1069,6 +1069,11 @@ def _resolve_one(
         if own is not None:
             return own
 
+    # A multi-select is answered only by the student's own per-job list (above); no rule, stored
+    # or derived answer ever picks options for it.
+    if autoapply and field.multi:
+        return Resolution(field, key or "", "ask", reason="unrecognized field")
+
     # The unattended lane sends a stored answer only for a question a whole-question rule
     # recognizes as asking about the applicant (whole_question.py). A keyword hit, or a
     # key the mapper picked for a label no rule recognizes, is left for the student; the
@@ -1343,7 +1348,10 @@ def _option_words(text: str) -> str:
 
 def _job_answer(field: FieldSpec, answers: dict[str, str]) -> Resolution | None:
     """The student's answer to this question for THIS posting (job_answers), when the lane laid
-    one over `answers` for this posting_id and the label matches exactly. A short answer only."""
+    one over `answers` for this posting_id and the label matches exactly. A short answer only.
+    A menu whose options the scan read (field.menu_options) takes only exactly one of them; a
+    multi-select takes only the list of option texts the student picked (job_answers.encode_multi),
+    each exactly one option, and its value is that list's encoding."""
     pid = getattr(answers, "posting_id", None)
     if pid is None or field.kind not in ("text", "number", "select", "radio"):
         return None
@@ -1352,9 +1360,21 @@ def _job_answer(field: FieldSpec, answers: dict[str, str]) -> Resolution | None:
     stored = str(answers.get(key) or "").strip()
     if not stored or custom_questions.job_refusal(label):
         return None
-    if field.kind in _CHOICE_KINDS:
+    if field.multi:
+        picked = job_answers.decode_multi(stored)
+        if picked is None or not field.menu_options:
+            return None
+        canon = []
+        for want in picked:
+            found = [o for o in field.menu_options if " ".join(o.split()).casefold() == want.casefold()]
+            if len(found) != 1 or custom_questions.is_consent_option(found[0]) or found[0] in canon:
+                return None
+            canon.append(found[0])
+        return Resolution(field, key, "fill", value=job_answers.encode_multi(canon))
+    options = field.options if field.kind in _CHOICE_KINDS else field.menu_options
+    if options:
         same = " ".join(stored.split()).casefold()
-        found = [o for o in field.options if " ".join(o.split()).casefold() == same]
+        found = [o for o in options if " ".join(o.split()).casefold() == same]
         if len(found) != 1 or custom_questions.is_consent_option(found[0]):
             return None
         return Resolution(field, key, "fill", value=found[0])

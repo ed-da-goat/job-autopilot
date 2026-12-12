@@ -17,6 +17,28 @@ from typing import Any
 from jobhunt.apply_assist import questions as qa
 
 _CHOICE_KINDS = ("select", "radio")
+_MAX_MULTI_CHARS = 2000
+
+
+def encode_multi(picked: list[str]) -> str:
+    """The stored text of a multi-select answer: a JSON array of the option texts, each with
+    spacing normalised, in the order given. The one place the encoding lives."""
+    return json.dumps([" ".join(str(o).split()) for o in picked], ensure_ascii=False)
+
+
+def decode_multi(text: Any) -> list[str] | None:
+    """The option texts in a stored multi-select answer, or None when `text` is not one (not
+    a JSON array of non-empty strings, or an empty array)."""
+    if not isinstance(text, str) or not text.lstrip().startswith("["):
+        return None
+    try:
+        listed = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(listed, list) or not listed or not all(isinstance(o, str) for o in listed):
+        return None
+    picked = [" ".join(o.split()) for o in listed]
+    return picked if all(picked) else None
 
 
 def get_for_posting(conn: sqlite3.Connection, posting_id: int) -> dict[str, str]:
@@ -79,6 +101,8 @@ def check_value(question: dict, value: Any) -> str:
     """The value to store, or ValueError with a plain sentence. A list question takes only the
     form's own option text, as the form spells it; a yes/no question without a recorded list
     takes Yes or No. Nothing that agrees to something is stored."""
+    if question.get("multi"):
+        return _check_multi(question, value)
     if not isinstance(value, str):
         raise ValueError("Type an answer first.")
     text = " ".join(value.split())
@@ -104,14 +128,51 @@ def check_value(question: dict, value: Any) -> str:
     return text
 
 
+def _check_multi(question: dict, value: Any) -> str:
+    """A multi-select takes a list of the form's own option texts (or its encoding), each
+    exactly once. Nothing that agrees to something is stored."""
+    picked = decode_multi(value) if isinstance(value, str) else None
+    if isinstance(value, list):
+        picked = [" ".join(str(o).split()) for o in value] or None
+    if picked is None or not all(picked):
+        raise ValueError("Choose at least one option.")
+    options = {" ".join(o.split()): o for o in question.get("options") or [] if isinstance(o, str)}
+    if not options:
+        raise ValueError("Choose from the options the form offers.")
+    if len(set(p.casefold() for p in picked)) != len(picked) or any(p not in options for p in picked):
+        raise ValueError("Choose each option the form offers at most once.")
+    from jobhunt.apply_assist import provenance
+
+    if any(qa.is_consent_option(p) or provenance.picked_assents(p) or provenance.assents(p) for p in picked):
+        raise ValueError("Answer this one on the form yourself: it agrees to or certifies something.")
+    text = encode_multi(picked)
+    if len(text) > _MAX_MULTI_CHARS:
+        raise ValueError("That is too many options.")
+    return text
+
+
+def multi_of(digest: Any) -> list[str]:
+    """The normalised labels of the multi-select questions a run left unanswered."""
+    out = []
+    for res in getattr(digest, "residual", None) or []:
+        spec = getattr(res, "field", None)
+        key = qa.norm_label(getattr(spec, "label", "") or "") if spec is not None else ""
+        if key and getattr(spec, "multi", False) and getattr(spec, "menu_options", None):
+            out.append(key)
+    return out
+
+
 def options_of(digest: Any) -> dict[str, list[str]]:
     """{normalised label: the form's option texts} for the list questions a run left unanswered."""
     out: dict[str, list[str]] = {}
     for res in getattr(digest, "residual", None) or []:
         spec = getattr(res, "field", None)
-        if spec is None or getattr(spec, "kind", "") not in _CHOICE_KINDS:
+        if spec is None:
             continue
-        opts = [" ".join(str(o).split()) for o in (spec.options or []) if str(o).strip()]
+        menu = list(getattr(spec, "menu_options", None) or [])
+        if getattr(spec, "kind", "") not in _CHOICE_KINDS and not menu:
+            continue
+        opts = [" ".join(str(o).split()) for o in (menu or spec.options or []) if str(o).strip()]
         key = qa.norm_label(getattr(spec, "label", "") or "")
         if key and opts:
             out[key] = opts[: qa._MAX_OPTIONS]

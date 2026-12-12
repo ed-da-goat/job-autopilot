@@ -16,6 +16,7 @@ export interface Question {
 export interface JobQuestion {
   posting_id: number; company: string; title: string; id: string; label: string;
   kind: "text" | "choice" | "yesno"; options: string[];
+  multi?: boolean; // a menu that takes several options: shown as checkboxes, saved as a list
 }
 export interface AutopilotState {
   armed: boolean; armed_at: string; submit: "handoff" | "click";
@@ -175,6 +176,12 @@ function QuestionsSection({ state, onState }: { state: AutopilotState; onState: 
 }
 
 function JobQuestionRow({ q, onState }: { q: JobQuestion; onState: (s: AutopilotState) => void }) {
+  return q.multi && q.options.length > 0
+    ? <MultiJobQuestionRow q={q} onState={onState}/>
+    : <SingleJobQuestionRow q={q} onState={onState}/>;
+}
+
+function SingleJobQuestionRow({ q, onState }: { q: JobQuestion; onState: (s: AutopilotState) => void }) {
   const [value, setValue] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -200,6 +207,36 @@ function JobQuestionRow({ q, onState }: { q: JobQuestion; onState: (s: Autopilot
           </select>
         : <input id={inputId} type="text" value={value} maxLength={300} onChange={(e) => setValue(e.target.value)}/>}
       <button type="submit" disabled={busy || !value.trim()}>{busy ? "Saving…" : "Answer for this job"}</button>
+      <Message text={error}/>
+    </div>
+  </form>;
+}
+
+// A multi-select: one checkbox per option the form showed; the answer is the list of the ones ticked.
+function MultiJobQuestionRow({ q, onState }: { q: JobQuestion; onState: (s: AutopilotState) => void }) {
+  const [picked, setPicked] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const toggle = (o: string) => setPicked((p) => (p.includes(o) ? p.filter((x) => x !== o) : [...p, o]));
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true); setError("");
+    // Sent in the form's own order, so the saved list reads the way the menu does.
+    const value = q.options.filter((o) => picked.includes(o));
+    const r = await jsonPost("/api/autopilot/answer-for-job", { posting_id: q.posting_id, id: q.id, value });
+    setBusy(false);
+    if (r.ok) onState(r.state); else setError(r.message || Object.values(r.errors).join(" "));
+  }
+  return <form onSubmit={save} noValidate className="ap-question">
+    <fieldset>
+      <legend>{q.label}</legend>
+      <small>Answer for this job only. Tick every option that applies.</small>
+      {q.options.map((o) => <label key={o} className="ap-choice">
+        <input type="checkbox" checked={picked.includes(o)} onChange={() => toggle(o)}/> {o}
+      </label>)}
+    </fieldset>
+    <div className="setup-actions">
+      <button type="submit" disabled={busy || picked.length === 0}>{busy ? "Saving…" : "Answer for this job"}</button>
       <Message text={error}/>
     </div>
   </form>;

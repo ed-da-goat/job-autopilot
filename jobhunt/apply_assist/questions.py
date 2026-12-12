@@ -381,15 +381,27 @@ def job_question_from_blocker(blocker: str) -> dict | None:
 
 def job_questions_of(item: dict) -> list[dict]:
     """The questions one needs-you item may be answered for, as job_question_from_blocker, each
-    with the form's own option texts when the run recorded them (item["options"], by norm)."""
+    with the form's own option texts when the run recorded them (item["options"], by norm). A
+    multi-select the run recorded (item["multi"], norms) is also one: its options are what the
+    student picks from, whatever the label asks, and "multi" is True on it."""
     recorded = item.get("options") if isinstance(item.get("options"), dict) else {}
+    multi = {str(m) for m in item.get("multi") or []} if isinstance(item.get("multi"), list) else set()
     found: dict[str, dict] = {}
     for blocker in blockers_of(item):
         q = job_question_from_blocker(blocker)
-        if q is None or q["norm"] in found:
+        if q is None:
+            parsed = _job_blocker(blocker)
+            if parsed is None or norm_label(parsed[0]) not in multi:
+                continue
+            label = parsed[0]
+            if not norm_label(label) or is_clipped(label) or job_refusal(label):
+                continue
+            q = {"id": custom_key(label), "label": label, "norm": norm_label(label), "kind": "text"}
+        if q["norm"] in found:
             continue
         opts = recorded.get(q["norm"])
         q["options"] = [str(o) for o in opts][:_MAX_OPTIONS] if isinstance(opts, list) else []
+        q["multi"] = q["norm"] in multi and bool(q["options"])
         if q["options"]:
             q["kind"] = "choice"
         found[q["norm"]] = q

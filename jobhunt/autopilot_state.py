@@ -456,7 +456,8 @@ def job_questions(conn: sqlite3.Connection) -> list[dict]:
             if q["norm"] in done:
                 continue
             out.append({"posting_id": pid, "company": item.get("company", ""), "title": item.get("title", ""),
-                        **{k: q[k] for k in ("id", "label", "kind", "options")}})
+                        **{k: q[k] for k in ("id", "label", "kind", "options")},
+                        **({"multi": True} if q.get("multi") else {})})
     return out
 
 
