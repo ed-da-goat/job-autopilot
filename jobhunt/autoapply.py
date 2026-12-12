@@ -256,6 +256,11 @@ class AutoApplyConfig:
     click_drafts: bool = field(
         default_factory=lambda: eligibility.user_preferences().autoapply.click_drafts
     )
+    # Tick the one box of a required checkbox group that says the stored answer, per
+    # [autoapply] check_single_boxes (default off).
+    check_single_boxes: bool = field(
+        default_factory=lambda: eligibility.user_preferences().autoapply.check_single_boxes
+    )
     # Handoff only: filled forms kept open (one tab each) before the stack is handed to the candidate.
     handoff_stack: int = 10
     # No-model hard-requirement filter (jobhunt/hardreq.py): skip, before a tailoring call, a
@@ -1355,6 +1360,8 @@ class _Run:
             )
             if drafting and not self.cfg.handoff:
                 draft_lane["click_drafts"] = True
+            if self.cfg.check_single_boxes:
+                draft_lane["check_single_boxes"] = True
             digest = self.assist_fn(
                 page, cand.posting_id, cand.url, answers, str(resume_pdf),
                 conn=self.conn, company=cand.company or None, autoapply=True, **draft_lane,

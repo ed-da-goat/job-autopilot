@@ -925,6 +925,7 @@ def resolve(
     company: str | None = None,
     *,
     autoapply: bool = False,
+    check_single_boxes: bool = False,
 ) -> list[Resolution]:
     """Decide what to do with each field, given the stored answer map.
 
@@ -949,7 +950,9 @@ def resolve(
     question and every checkbox is asked about. No lane ticks a consent.
     A key the posting decides (keys.POSTING_DERIVED_KEYS) is read from `answers`
     like any other, so the caller merges posting_answers.posting_answers into it.
-    Pure: no DB, no network."""
+    `check_single_boxes` ([autoapply] check_single_boxes, default off; unattended lane only)
+    also ticks the one box of a required checkbox group that says a stored answer
+    (_single_box_picks). Pure: no DB, no network."""
     # Which pieces of a postal address the form asks for. A lone "City" is the
     # city of that address when a street, state or zip box sits beside it, and
     # a location question otherwise.
@@ -975,17 +978,25 @@ def resolve(
                 education=education.get(index),
             )
         )
+    single_picks: dict[int, Resolution] = {}
+    if autoapply and check_single_boxes:
+        single_picks = _single_box_picks(
+            fields, resolutions, relocation_picks, answers, resume_path, company
+        )
+        for index, pick in single_picks.items():
+            resolutions[index] = pick
     if autoapply:
         # Lever and Ashby put `required` on every box of a multi-select,
         # so once one box of a group is ticked (the relocation pick) its
         # other boxes would still resolve to "ask" and submit._digest_blockers would block
         # the form on each. Their required flag is cleared and they are skipped instead; the
         # live-page gate (submit.py group_checked) still checks that the group has a box ticked.
+        picked = relocation_picks | frozenset(single_picks)
         for indexes in _checkbox_groups(fields).values():
-            if not relocation_picks.intersection(indexes):
+            if not picked.intersection(indexes):
                 continue
             for i in indexes:
-                if i not in relocation_picks and resolutions[i].action == "ask":
+                if i not in picked and resolutions[i].action == "ask":
                     resolutions[i] = Resolution(
                         dataclasses.replace(fields[i], required=False),
                         None,
@@ -993,6 +1004,97 @@ def resolve(
                         reason="left unticked: another box of this required group is ticked",
                     )
     return resolutions
+
+
+# A group whose question or options touch any of these is the student's to answer by hand:
+# a consent, certification, terms or policy box, a demographic question, a clearance, a
+# fellowship or event list, a language list, an accommodation request, a signature.
+_SINGLE_BOX_EXCLUDED_RE = re.compile(
+    r"\b(?:consent\w*|agree\w*|acknowledg\w*|certif\w*|attest\w*|terms|conditions|privacy"
+    r"|polic(?:y|ies)|i\s+understand|i\s+declare|signature|sign\s+below|authoriz\w*\s+(?:us|the\s+company)"
+    r"|gender|sex|race|racial|ethnic\w*|hispanic|latin[oax]|veteran|military|disabilit\w*|pronouns?"
+    r"|lgbt\w*|sexual|orientation|transgender|clearance|fellowships?|language|languages|fluen\w*"
+    r"|accommodations?|sms|text\s+messag\w*)\b"
+)
+# Keys a group may be answered from: the stored yes/no answers (never the military one) and
+# how-heard. A stored custom or per-job answer is accepted by its key prefix instead.
+_SINGLE_BOX_KEYS = (YES_NO_KEYS - {"military_service"}) | {"how_heard"}
+
+
+def _single_box_picks(
+    fields: list[FieldSpec],
+    resolutions: list[Resolution],
+    relocation_picks: frozenset[int],
+    answers: dict[str, str],
+    resume_path: str | None,
+    company: str | None,
+) -> dict[int, Resolution]:
+    """[autoapply] check_single_boxes: the one box to tick in each required checkbox group
+    that is effectively single-choice for a question this tool already answers.
+
+    The group is asked as the radio it is (its question as the label, its boxes as the
+    options) and must resolve to a fill that equals the label of exactly ONE box. Only a
+    Yes/No pair, a how-heard list, or a stored custom or per-job answer qualify, and only a
+    group of two or more boxes with a title, a required box and no box already settled. Any
+    box or question that names a consent, certification, demographic, clearance, fellowship
+    or language, or whose answer provenance does not stand behind, ticks nothing."""
+    from jobhunt.apply_assist import provenance  # provenance imports this module
+
+    picks: dict[int, Resolution] = {}
+    for kind_title, indexes in _checkbox_groups(fields).items():
+        if kind_title[0] != "title" or len(indexes) < 2:
+            continue
+        if relocation_picks.intersection(indexes):
+            continue
+        if any(resolutions[i].action != "ask" for i in indexes):
+            continue
+        if not any(fields[i].required for i in indexes):
+            continue
+        owns = [fields[i].label.partition(CHECKBOX_TITLE_SEP)[0].strip() for i in indexes]
+        title = fields[indexes[0]].label.partition(CHECKBOX_TITLE_SEP)[2].strip()
+        if not title or not all(owns):
+            continue
+        if any(_SINGLE_BOX_EXCLUDED_RE.search(_plain(t)) for t in (title, *owns)):
+            continue
+        if len({_plain(o) for o in owns}) != len(owns):
+            continue
+        yes_no = sorted(_plain(o) for o in owns) == ["no", "yes"]
+        group = FieldSpec(
+            selector=fields[indexes[0]].selector,
+            kind="radio",
+            label=title,
+            name=fields[indexes[0]].name,
+            required=True,
+            options=owns,
+        )
+        res = _resolve_one(group, answers, resume_path, None, company, autoapply=True)
+        key = res.semantic_key or ""
+        value = str(res.value or "").strip()
+        if res.action != "fill" or res.draft or not key or not value:
+            continue
+        if key == "how_heard":
+            stored = str(answers.get("how_heard") or "")
+            if not (names_company_site(value, company) or _plain(value) == _plain(stored)):
+                continue
+        elif custom_questions.is_custom(key) or key.startswith(custom_questions.JOB_PREFIX):
+            pass  # a stored answer to this very question: the one box that equals it
+        elif key not in _SINGLE_BOX_KEYS or not yes_no:
+            continue
+        hits = [i for i, o in zip(indexes, owns) if _plain(o) == _plain(value)]
+        if len(hits) != 1:
+            continue
+        if provenance.source_of(res, answers, resume_path) not in provenance.ALLOWED_SOURCES:
+            continue
+        picks[hits[0]] = Resolution(
+            fields[hits[0]],
+            key,
+            "check",
+            value=value,
+            reason="your stored answer for this question",
+            option_rule=res.option_rule,
+            option_args=list(res.option_args),
+        )
+    return picks
 
 
 def _resolve_one(

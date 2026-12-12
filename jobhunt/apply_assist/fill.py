@@ -101,7 +101,7 @@ _IS_VISIBLE_JS = """
 """
 
 _SCAN_JS = """
-() => {
+(withGroupTitles) => {
   const out = [];
   const usedNames = new Set();
 
@@ -232,6 +232,8 @@ __IS_VISIBLE__
       options: [],
       selector: sel,
     };
+    // Only when asked ([autoapply] check_single_boxes): the question the box sits under.
+    if (isCheckbox && withGroupTitles === true) entry.group_title = questionLabel(el);
 
     if (tag === 'select') {
       entry.options = Array.from(el.options).map(o => (o.textContent || '').trim()).filter(Boolean);
@@ -528,17 +530,25 @@ def wait_for_fields(
         page.wait_for_timeout(poll_ms)
 
 
-def scan_fields(page: Any, *, autoapply: bool = False) -> list[FieldSpec]:
+def scan_fields(
+    page: Any, *, autoapply: bool = False, group_titles: bool = False
+) -> list[FieldSpec]:
     """Scan the page for visible fillable fields via a single evaluate() pass.
 
     `autoapply` (the armed lane only) adds a second pass for Ashby's own widgets
     (`_ASHBY_SCAN_JS`): a Yes/No pair of buttons, radio and checkbox groups the page
     hides behind a label, a location box, a date picker. Without it the scan is this
-    one pass, exactly."""
+    one pass, exactly. `group_titles` ([autoapply] check_single_boxes, default off) also
+    reads the question each checkbox sits under, and labels the box "<option> | <question>"
+    as Ashby's boxes already are; without it a checkbox's label is its option's text only."""
     wait_for_fields(page)
-    raw = page.evaluate(_SCAN_JS)
+    raw = page.evaluate(_SCAN_JS, True) if group_titles else page.evaluate(_SCAN_JS)
     specs: list[FieldSpec] = []
     for entry in raw:
+        title = " ".join(str(entry.get("group_title") or "").split())
+        own = str(entry.get("label") or "")
+        if title and entry.get("type") == "checkbox" and title != own.strip():
+            entry = {**entry, "label": f"{own}{CHECKBOX_TITLE_SEP}{title}"}
         specs.append(_field_from_raw(entry))
     if autoapply:
         raw_widgets = page.evaluate(_ASHBY_SCAN_JS, [_WIDGET_CSS, CHECKBOX_TITLE_SEP])
@@ -2031,6 +2041,7 @@ def run_assist(
     autoapply: bool = False,
     type_drafts: bool = False,
     click_drafts: bool = False,
+    check_single_boxes: bool = False,
     audit_root: Path | None = None,
 ) -> TriageDigest:
     """Scan the page, resolve fields against `answers`, optionally apply the
@@ -2087,7 +2098,10 @@ def run_assist(
     ats = detect_ats(url)
 
     try:
-        fields = scan_fields(page, autoapply=True) if autoapply else scan_fields(page)
+        if autoapply and check_single_boxes:
+            fields = scan_fields(page, autoapply=True, group_titles=True)
+        else:
+            fields = scan_fields(page, autoapply=True) if autoapply else scan_fields(page)
     except Exception as exc:  # noqa: BLE001
         return TriageDigest(
             posting_id=posting_id,
@@ -2125,8 +2139,11 @@ def run_assist(
             mapper_sink.append(mapper_result)
 
     if autoapply:
+        single_boxes = {"check_single_boxes": True} if check_single_boxes else {}
         resolutions = _adapt_to_date_picker(
-            solve.resolve(fields, answers, resume_path, key_overrides, company, autoapply=True)
+            solve.resolve(
+                fields, answers, resume_path, key_overrides, company, autoapply=True, **single_boxes
+            )
         )
     else:
         resolutions = [

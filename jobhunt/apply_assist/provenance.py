@@ -649,6 +649,14 @@ def source_of(res: Resolution, answers: dict[str, str], resume_path: str | None)
         if key != "resume" or not resume_path or res.value != resume_path:
             return ""
         return "resume" if _is_own_resume(resume_path) else ""
+    if res.action == "check" and res.value:
+        # A box of a required group ticked for the stored answer ([autoapply]
+        # check_single_boxes): its source is the one the same answer has as a radio's option.
+        own, grouped, title = res.field.label.partition(CHECKBOX_TITLE_SEP)
+        if not grouped or solve._plain(own) != solve._plain(res.value):
+            return ""
+        radio = replace(res.field, kind="radio", label=title.strip(), options=[res.value])
+        return source_of(replace(res, action="fill", field=radio), answers, resume_path)
     if res.action not in ("fill", "check") or not key or _needs_the_student(res, key):
         return ""
     student = getattr(answers, "student", answers)

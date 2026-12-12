@@ -317,6 +317,8 @@ class AutoApplyLimits:
     submit: str = "handoff"
     # Click mode only: also draft and type essay and cover-letter answers, as handoff mode does.
     click_drafts: bool = False
+    # Also tick the one box of a required checkbox group whose label is the stored answer.
+    check_single_boxes: bool = False
 
 
 SUBMIT_MODES = ("handoff", "click")
@@ -343,8 +345,14 @@ def load_autoapply(raw: object) -> AutoApplyLimits:
     click_drafts = raw.get("click_drafts", defaults.click_drafts)
     if not isinstance(click_drafts, bool):
         raise ValueError(f"[autoapply] click_drafts must be true or false (got {click_drafts!r})")
+    check_single_boxes = raw.get("check_single_boxes", defaults.check_single_boxes)
+    if not isinstance(check_single_boxes, bool):
+        raise ValueError(
+            f"[autoapply] check_single_boxes must be true or false (got {check_single_boxes!r})"
+        )
     return AutoApplyLimits(
         click_drafts=click_drafts,
+        check_single_boxes=check_single_boxes,
         daily_cap=_capped(raw.get("daily_cap"), defaults.daily_cap),
         per_company_30d=_capped(raw.get("per_company_30d"), defaults.per_company_30d),
         submit=submit.strip().lower(),
