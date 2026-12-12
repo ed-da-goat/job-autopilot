@@ -30,6 +30,7 @@ from jobhunt.apply_assist import citizenship, self_id
 from jobhunt.apply_assist import questions as custom_questions
 from jobhunt.apply_assist.mapper import fingerprint
 from jobhunt.apply_assist.schema import FieldSpec, Resolution
+from jobhunt.apply_assist.whole_question import is_whole_question
 
 _UNSUPPORTED_KINDS = {"unknown", "hidden"}
 _CHOICE_KINDS = {"select", "radio"}
@@ -1059,6 +1060,19 @@ def _resolve_one(
                 reason="your stored answer: willing to relocate",
             )
         return Resolution(field, key, "ask", reason="checkbox — never auto-checked")
+
+    # The unattended lane sends a stored answer only for a question a whole-question rule
+    # recognizes as asking about the applicant (whole_question.py). A keyword hit, or a
+    # key the mapper picked for a label no rule recognizes, is left for the student; the
+    # press-Send lane, where a person reads the page first, keeps the keyword answer.
+    if autoapply and key is not None:
+        if overridden:
+            return Resolution(field, None, "ask", reason="unrecognized field")
+        places = " ".join(answers.get(k, "") for k in ("work_location", "desired_location"))
+        if not is_whole_question(field, key, company, places):
+            return Resolution(
+                field, key, "ask", reason="held back: not a question this tool recognizes as yours"
+            )
 
     # What limits classify() limits the mapper too. The mapper only sees
     # fields classify() left unnamed, and a field is often unnamed precisely
