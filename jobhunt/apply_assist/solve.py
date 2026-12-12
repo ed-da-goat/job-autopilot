@@ -1033,10 +1033,7 @@ def _resolve_one(
     # contact, a reference, a dependent, family) is never answered with the applicant's own.
     if (
         autoapply
-        and (
-            custom_questions.section_is_other_person(field.section_text())
-            or field.section_unknown
-        )
+        and custom_questions.section_is_other_person(field.section_text())
         and (
             key in SENSITIVE_KEYS
             or key in custom_questions.LEGAL_JOB_KEYS
@@ -1380,6 +1377,12 @@ def _job_answer(field: FieldSpec, answers: dict[str, str]) -> Resolution | None:
     key = custom_questions.job_key(pid, label)
     stored = str(answers.get(key) or "").strip()
     if not stored or custom_questions.job_refusal(label, field.section_text()):
+        return None
+    # An Ashby widget the scan placed under no heading: the student's own answer is not sent to a
+    # legal or test-score question there, since it may sit in a group about someone else.
+    if field.section_unknown and (
+        custom_questions.is_legal_label(label) or custom_questions.is_test_score_label(label)
+    ):
         return None
     if field.multi:
         picked = job_answers.decode_multi(stored)
