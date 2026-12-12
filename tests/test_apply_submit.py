@@ -5889,3 +5889,31 @@ def test_click_mode_never_brings_the_page_to_the_front(rig):
 
     assert rig.page.clicks == 1 and outcome.status == "submitted"
     assert rig.page.fronted == 0
+
+
+def test_click_mode_with_allow_drafts_does_not_block_on_an_ai_draft(rig):
+    _drafted(rig, "Why Acme?", "Because of the work.", "#essay1", required=True)
+    for res in rig.digest.filled:
+        res.source = "draft"
+
+    assert rig.preflight(require_sources=True, allow_drafts=True).ok is True
+    outcome = rig.submit(live=True, require_sources=True, allow_drafts=True)
+
+    assert outcome.blockers == []
+    assert rig.page.clicks == 1
+
+
+def test_allow_drafts_still_blocks_a_draft_that_did_not_take_and_an_unsourced_value(rig):
+    _drafted(rig, "Why Acme?", "Because of the work.", "#essay1", required=True, error="no such input", committed=False)
+    spec = FieldSpec(selector="#fav", kind="text", label="Favorite color", name="fav", elem_id="fav")
+    rig.digest.filled.append(FillOutcome(spec, None, "blue", "blue", True, ""))
+    for res in rig.digest.filled:
+        if res.field.selector == "#essay1":
+            res.source = "draft"
+
+    outcome = rig.submit(live=True, require_sources=True, allow_drafts=True)
+
+    assert outcome.status == "blocked"
+    assert _has(outcome.blockers, 'honesty gate: no answer from you stands behind "Favorite color"')
+    assert _has(outcome.blockers, 'honesty gate: "Why Acme?" did not take the answer as written')
+    assert rig.page.clicks == 0

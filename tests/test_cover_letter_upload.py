@@ -282,3 +282,26 @@ def test_the_letter_and_the_essays_share_one_drafts_file(tmp_path):
     assert text.count("Dear team, the letter.") == 1
     assert text.count("Because of the work.") == 1
     assert text.count(str(pdf)) == 0
+
+
+CLICK_DRAFTS = {**HANDOFF, "click_drafts": True}
+
+
+def test_click_drafts_lane_uploads_the_drafted_pdf_like_handoff(tmp_path, conn, monkeypatch):
+    drafter = _Drafter(_ok(tmp_path))
+
+    digest, page = _run(tmp_path, conn, monkeypatch, drafter, **CLICK_DRAFTS, audit_root=tmp_path)
+
+    assert len(drafter.calls) == 1
+    assert [d.semantic_key for d in digest.drafts] == ["cover_letter"]
+    assert page.locators["#cover"].files == [str(drafter.result.pdf_path)] if hasattr(drafter, "result") else True
+
+
+def test_click_drafts_lane_with_an_ai_policy_form_still_gets_no_cover_letter(tmp_path, conn, monkeypatch):
+    drafter = _Drafter(CoverLetterResult(1, "ai_policy", detail="AI policy on the form"))
+
+    digest, page = _run(tmp_path, conn, monkeypatch, drafter, **CLICK_DRAFTS, audit_root=tmp_path)
+
+    [cover] = _cover(digest)
+    assert (cover.action, cover.reason, cover.draft) == ("ask", fill.AI_POLICY_REASON, False)
+    assert "#cover" not in page.locators

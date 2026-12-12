@@ -1016,7 +1016,7 @@ def _already_submitted(conn: sqlite3.Connection, posting_id: int, audit_root: Pa
     return blockers
 
 
-def _honesty_blockers(digest: TriageDigest) -> list[str]:
+def _honesty_blockers(digest: TriageDigest, allow_drafts: bool = False) -> list[str]:
     """Click mode only: every value typed into the form must trace to something the student
     gave (apply_assist/provenance.py). An AI draft, a lane constant or a value with no recorded
     source blocks the click; the form is parked with the question it could not honestly answer.
@@ -1024,6 +1024,15 @@ def _honesty_blockers(digest: TriageDigest) -> list[str]:
     would be sent, so it passes only if the form reads back exactly what was meant."""
     blockers: list[str] = []
     for outcome in digest.filled:
+        if allow_drafts and outcome.source == "draft":
+            # [autoapply] click_drafts: a drafted answer is allowed; a draft that did not
+            # take on the page still blocks.
+            if outcome.error and outcome.readback.strip() != outcome.value.strip():
+                blockers.append(
+                    f'honesty gate: "{_question_text(outcome.field)}" did not take the answer '
+                    "as written; check it yourself"
+                )
+            continue
         if outcome.source in provenance.ALLOWED_SOURCES:
             if outcome.error and outcome.readback.strip() != outcome.value.strip():
                 blockers.append(
@@ -1045,7 +1054,10 @@ def _honesty_blockers(digest: TriageDigest) -> list[str]:
 
 
 def _digest_blockers(
-    digest: TriageDigest, handoff: bool = False, require_sources: bool = False
+    digest: TriageDigest,
+    handoff: bool = False,
+    require_sources: bool = False,
+    allow_drafts: bool = False,
 ) -> list[str]:
     """`handoff`: the candidate's own Submit click is the approval of any drafted answer, so a
     draft is not a blocker (a draft that failed to type still blocks through the
@@ -1066,12 +1078,13 @@ def _digest_blockers(
                 f"required field was skipped: {_field_name(res.field)} ({res.reason or 'skipped'})"
             )
     if not handoff:
-        for res in digest.drafts:
-            blockers.append(
-                f"AI-drafted answer is never auto-submitted: {_field_name(res.field)}"
-            )
+        if not allow_drafts:
+            for res in digest.drafts:
+                blockers.append(
+                    f"AI-drafted answer is never auto-submitted: {_field_name(res.field)}"
+                )
         if require_sources:
-            blockers += _honesty_blockers(digest)
+            blockers += _honesty_blockers(digest, allow_drafts)
     for err in digest.errors:
         blockers.append(f"fill error: {_clip(str(err), 200)}")
     for outcome in digest.filled:
@@ -1343,6 +1356,7 @@ def _evaluate_gate(
     audit_root: Path,
     handoff: bool = False,
     require_sources: bool = False,
+    allow_drafts: bool = False,
 ) -> tuple[GateResult, Any | None, list[str]]:
     """Run every gate check. Returns the result; the locator that clicks the
     one submit button (None unless the whole gate passed); and the blockers
@@ -1357,7 +1371,7 @@ def _evaluate_gate(
         lambda: _already_submitted(conn, digest.posting_id, Path(audit_root)),
         crashes,
     )
-    blockers += _safely("the fill digest", lambda: _digest_blockers(digest, handoff, require_sources), crashes)
+    blockers += _safely("the fill digest", lambda: _digest_blockers(digest, handoff, require_sources, allow_drafts), crashes)
     blockers += _safely("the page URL", lambda: _url_blockers(page, ats), crashes)
     questions: list[dict] = []
     blockers += _safely(
@@ -1399,13 +1413,14 @@ def preflight(
     audit_root: Path = DEFAULT_AUDIT_ROOT,
     handoff: bool = False,
     require_sources: bool = False,
+    allow_drafts: bool = False,
 ) -> GateResult:
     """Read-only gate: can this posting be submitted unattended? Never clicks,
     never writes. `audit_root` only locates the `submitted/` marker. `handoff`
     judges the form as a handoff to the candidate, where an AI draft is not a blocker."""
     gate, _button, _crashes = _evaluate_gate(
         page, conn, digest, resume_path=resume_path, ats=ats, audit_root=audit_root,
-        handoff=handoff, require_sources=require_sources,
+        handoff=handoff, require_sources=require_sources, allow_drafts=allow_drafts,
     )
     return gate
 
@@ -1971,12 +1986,14 @@ def submit_application(
     handoff_label: str = "",
     handoff_defer: bool = False,
     require_sources: bool = False,
+    allow_drafts: bool = False,
 ) -> SubmitOutcome:
     """Gate the posting and, only when `live` and the gate passes, either hand the
     filled form to the candidate (`handoff`: never clicks) or click submit once and confirm it
     (click mode). `require_sources` (click mode; the lane always sets it) adds the honesty
     gate: any typed value without a source the student gave (apply_assist/provenance.py)
-    blocks the click.
+    blocks the click. `allow_drafts` (click mode, `[autoapply] click_drafts`) lets a typed AI
+    draft pass both the draft rule and the honesty gate; every other check stands.
 
     Always writes `<audit_root>/runs/YYYY-MM-DD/<id>/` with `pre_submit.png`,
     `fields.json` and `gate.json`. Statuses:
@@ -2003,7 +2020,7 @@ def submit_application(
     try:
         gate, button, crashes = _evaluate_gate(
             page, conn, digest, resume_path=resume_path, ats=ats, audit_root=audit_root,
-            handoff=handoff, require_sources=require_sources,
+            handoff=handoff, require_sources=require_sources, allow_drafts=allow_drafts,
         )
         _write_audit(
             page,

@@ -14,6 +14,10 @@ Guards, in order:
   ANTHROPIC_BASE_URL (plus the Bedrock/Vertex/Foundry switches), so a key
   exported in the parent shell cannot move the call onto a metered path.
 - Child env also drops CLAUDE* vars except CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CONFIG_DIR.
+- HOME: the child runs with the real user's HOME so their Claude login is found even when the
+  app itself runs with an overridden HOME (the student app uses HOME=<app>/home). Set
+  JOBHUNT_CLAUDE_HOME to that real home folder; it replaces HOME (and USERPROFILE) in the
+  child env only. CLAUDE_CONFIG_DIR, if set, is passed through and wins over it.
 - Hooks are off: --setting-sources project and --settings {"disableAllHooks":true}.
 - The stream's `system/init` event must report `apiKeySource == "none"`
   (subscription auth). Any other value, or no init event at all, raises
@@ -146,6 +150,10 @@ def _child_env() -> dict[str, str]:
         if key.startswith("CLAUDE") and key not in _KEPT_CLAUDE_ENV:
             continue
         env[key] = value
+    real_home = os.environ.get("JOBHUNT_CLAUDE_HOME", "").strip()
+    if real_home:
+        env["HOME"] = real_home
+        env["USERPROFILE"] = real_home
     return env
 
 

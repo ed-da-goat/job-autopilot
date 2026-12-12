@@ -4126,3 +4126,24 @@ def test_each_posting_tab_opens_through_the_background_page_helper(conn, root, m
     rig.run()
 
     assert opened and opened[0] is rig.browser.context
+
+
+def test_click_drafts_asks_the_filler_to_draft_and_the_gate_to_allow_drafts(conn, root):
+    pid = add(conn, company="Globex")
+    arm_now(root)
+    rig = Rig(conn, root, dataclasses.replace(AutoApplyConfig(), click_drafts=True), handoff=False)
+    rig.run()
+    kwargs = next(c["kwargs"] for c in rig.assist.calls if c["posting_id"] == pid)
+    assert kwargs == {"conn": conn, "tailor": True, "type_drafts": True, "click_drafts": True,
+                      "company": "Globex", "autoapply": True, "audit_root": root}
+    assert rig.submit.calls[0]["extra"] == {"require_sources": True, "allow_drafts": True}
+
+
+def test_click_drafts_off_keeps_click_mode_non_drafting(conn, root):
+    pid = add(conn, company="Globex")
+    arm_now(root)
+    rig = Rig(conn, root, dataclasses.replace(AutoApplyConfig(), click_drafts=False), handoff=False)
+    rig.run()
+    kwargs = next(c["kwargs"] for c in rig.assist.calls if c["posting_id"] == pid)
+    assert kwargs == {"conn": conn, "tailor": False, "company": "Globex", "autoapply": True}
+    assert rig.submit.calls[0]["extra"] == {"require_sources": True}

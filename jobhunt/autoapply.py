@@ -22,7 +22,9 @@ in data/facts.local.md and the master resume) and typed into the form. Their Sub
 tab is their approval of them: the gate does not block on a draft in handoff mode, the handoff list
 and notification name every drafted question, and every draft goes to runs/<date>/drafts.md. A
 form with an AI policy on it gets no drafts (the essays go to needs-you). Click mode (handoff
-False) never drafts and its gate still blocks on any draft.
+False) never drafts unless `[autoapply] click_drafts = true` (default false); then it drafts and
+types like handoff mode and its gate does not block on a draft, while the honesty gate still holds
+every other typed value to the student's own answers.
 
 State under data/autoapply/ (all of it holds the candidate's contact details, gitignored):
   state.json       dry runs recorded + armed_at/armed_note   (written here)
@@ -249,6 +251,11 @@ class AutoApplyConfig:
     # Handoff only: minutes with no tab resolving (an idle timeout over the whole stack) before
     # every form still open is left `handed_off`.
     handoff_timeout_min: float = 60.0
+    # Click mode only: draft and type essay answers (apply_assist/tailor_answers.py), per
+    # [autoapply] click_drafts (default off).
+    click_drafts: bool = field(
+        default_factory=lambda: eligibility.user_preferences().autoapply.click_drafts
+    )
     # Handoff only: filled forms kept open (one tab each) before the stack is handed to the candidate.
     handoff_stack: int = 10
     # No-model hard-requirement filter (jobhunt/hardreq.py): skip, before a tailoring call, a
@@ -1340,17 +1347,20 @@ class _Run:
             # Essay and cover-letter drafting (subscription, grounded in the resume and the
             # facts file) is a handoff-lane feature only: the candidate's Submit click in the tab is
             # their approval of a draft. Click mode never drafts, and its call is unchanged.
-            draft_lane = (
+            drafting = self.cfg.handoff or self.cfg.click_drafts
+            draft_lane: dict[str, Any] = (
                 {"tailor": True, "type_drafts": True, "audit_root": self.root}
-                if self.cfg.handoff
+                if drafting
                 else {"tailor": False}
             )
+            if drafting and not self.cfg.handoff:
+                draft_lane["click_drafts"] = True
             digest = self.assist_fn(
                 page, cand.posting_id, cand.url, answers, str(resume_pdf),
                 conn=self.conn, company=cand.company or None, autoapply=True, **draft_lane,
             )
             self._job_options = {**getattr(self, "_job_options", {}), cand.posting_id: job_answers.options_of(digest)}
-            drafted = _record_drafts(self.root, digest, cand.company) if self.cfg.handoff else []
+            drafted = _record_drafts(self.root, digest, cand.company) if (self.cfg.handoff or self.cfg.click_drafts) else []
             filled = any(not o.error for o in getattr(digest, "filled", None) or [])
             extra: dict[str, Any] = {}
             extra_click: dict[str, Any] = {}
@@ -1369,6 +1379,8 @@ class _Run:
                 # Click mode, armed or rehearsed dry: the honesty gate is always on, so only
                 # values the student gave (apply_assist/provenance.py) can ever be sent.
                 extra_click = {"require_sources": True}
+                if self.cfg.click_drafts:
+                    extra_click["allow_drafts"] = True
             outcome = self.submit_fn(
                 page, self.conn, digest, resume_path=resume_pdf, ats=cand.ats,
                 live=self.armed, audit_root=self.root, **extra, **extra_click,
@@ -1927,6 +1939,7 @@ def status_summary(
         "dry_runs_done": total,
         "dry_runs_needed": cfg.dry_run_quota,
         "submit_mode": "handoff" if cfg.handoff else "click",
+        "click_drafts": bool(cfg.click_drafts and not cfg.handoff),
         "today_submitted": submitted_today,
         "today_parked": parked_today,
         "caps": {
