@@ -302,6 +302,8 @@ class AutoApplyLimits:
     # "handoff": the lane fills each form and leaves Submit to the student. "click": the lane
     # clicks Submit itself. Click takes effect only while the lane is armed (autoapply.arm).
     submit: str = "handoff"
+    # Click mode only: also draft and type essay and cover-letter answers, as handoff mode does.
+    click_drafts: bool = False
 
 
 SUBMIT_MODES = ("handoff", "click")
@@ -325,7 +327,11 @@ def load_autoapply(raw: object) -> AutoApplyLimits:
         raise ValueError(
             f"[autoapply] submit must be one of: {', '.join(SUBMIT_MODES)} (got {submit!r})"
         )
+    click_drafts = raw.get("click_drafts", defaults.click_drafts)
+    if not isinstance(click_drafts, bool):
+        raise ValueError(f"[autoapply] click_drafts must be true or false (got {click_drafts!r})")
     return AutoApplyLimits(
+        click_drafts=click_drafts,
         daily_cap=_capped(raw.get("daily_cap"), defaults.daily_cap),
         per_company_30d=_capped(raw.get("per_company_30d"), defaults.per_company_30d),
         submit=submit.strip().lower(),

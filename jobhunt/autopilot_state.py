@@ -305,6 +305,12 @@ def read_submit_mode() -> str:
     return value if value in SUBMIT_MODES else "handoff"
 
 
+def read_click_drafts() -> bool:
+    """`[autoapply] click_drafts` (read-only here; set it in the prefs file)."""
+    table = _prefs().get("autoapply")
+    return isinstance(table, dict) and table.get("click_drafts") is True
+
+
 def read_schedule() -> dict:
     table = _prefs().get("schedule")
     table = table if isinstance(table, dict) else {}
@@ -336,6 +342,7 @@ def get_state(conn: sqlite3.Connection) -> dict:
         "armed": info["armed"],
         "armed_at": info["armed_at"],
         "submit": read_submit_mode(),
+        "click_drafts": read_click_drafts(),
         "dry_runs": {"done": info["dry_runs_done"], "needed": info["dry_runs_needed"]},
         "caps": read_caps(),
         "today": {"submitted": info["today_submitted"], "parked": info["today_parked"]},

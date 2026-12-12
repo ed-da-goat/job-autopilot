@@ -4111,3 +4111,24 @@ def test_the_default_tailor_accepts_any_ready_ai_backend_not_only_claude(conn, m
         autoapply_module._default_tailor(conn, 7)
     assert isinstance(err.value, SpendGateError)
     assert "AI is off" in str(err.value)
+
+
+def test_click_drafts_asks_the_filler_to_draft_and_the_gate_to_allow_drafts(conn, root):
+    pid = add(conn, company="Globex")
+    arm_now(root)
+    rig = Rig(conn, root, dataclasses.replace(AutoApplyConfig(), click_drafts=True), handoff=False)
+    rig.run()
+    kwargs = next(c["kwargs"] for c in rig.assist.calls if c["posting_id"] == pid)
+    assert kwargs == {"conn": conn, "tailor": True, "type_drafts": True, "click_drafts": True,
+                      "company": "Globex", "autoapply": True, "audit_root": root}
+    assert rig.submit.calls[0]["extra"] == {"require_sources": True, "allow_drafts": True}
+
+
+def test_click_drafts_off_keeps_click_mode_non_drafting(conn, root):
+    pid = add(conn, company="Globex")
+    arm_now(root)
+    rig = Rig(conn, root, dataclasses.replace(AutoApplyConfig(), click_drafts=False), handoff=False)
+    rig.run()
+    kwargs = next(c["kwargs"] for c in rig.assist.calls if c["posting_id"] == pid)
+    assert kwargs == {"conn": conn, "tailor": False, "company": "Globex", "autoapply": True}
+    assert rig.submit.calls[0]["extra"] == {"require_sources": True}

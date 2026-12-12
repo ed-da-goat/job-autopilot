@@ -2030,6 +2030,7 @@ def run_assist(
     company: str | None = None,
     autoapply: bool = False,
     type_drafts: bool = False,
+    click_drafts: bool = False,
     audit_root: Path | None = None,
 ) -> TriageDigest:
     """Scan the page, resolve fields against `answers`, optionally apply the
@@ -2109,7 +2110,9 @@ def run_assist(
     key_overrides: dict[str, str] = {}
     # Click mode never asks the AI mapper: it could put a stored value under a question that
     # means something else, and nobody reads the form before it goes out.
-    click_mode = autoapply and not type_drafts
+    # `click_drafts` is click mode that also types drafts ([autoapply] click_drafts): it keeps
+    # click mode's no-mapper rule and its park-the-unsourced rule, and only adds the drafts.
+    click_mode = autoapply and (not type_drafts or click_drafts)
     if conn is not None and not click_mode:
         unknown_fields = [
             f for f in fields if classify(f) is None and classify(f, company) is None
@@ -2149,7 +2152,7 @@ def run_assist(
             residual = [r for r in resolutions if r.action == "ask"]
 
     resolutions = provenance.annotate(resolutions, answers, resume_path)
-    if autoapply and not type_drafts:
+    if click_mode:
         # Click mode (the handoff lane is the one that types drafts): a value nothing the
         # student said stands behind never reaches the page.
         resolutions = provenance.park_unsourced(resolutions)

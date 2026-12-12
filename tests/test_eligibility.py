@@ -118,3 +118,20 @@ def test_autoapply_limits_are_read_and_hard_limited_to_100(tmp_path, body, expec
     path.write_text("version = 1\n" + body, encoding="utf-8")
     limits = load_preferences(path).autoapply
     assert (limits.daily_cap, limits.per_company_30d) == expected
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [("", False), ("[autoapply]\nclick_drafts = true\n", True), ("[autoapply]\nclick_drafts = false\n", False)],
+)
+def test_click_drafts_setting_defaults_off_and_reads_a_boolean(tmp_path, body, expected):
+    path = tmp_path / "prefs.toml"
+    path.write_text("version = 1\n" + body, encoding="utf-8")
+    assert load_preferences(path).autoapply.click_drafts is expected
+
+
+def test_click_drafts_setting_rejects_a_non_boolean(tmp_path):
+    path = tmp_path / "prefs.toml"
+    path.write_text('version = 1\n[autoapply]\nclick_drafts = "yes"\n', encoding="utf-8")
+    with pytest.raises(Exception, match="click_drafts"):
+        load_preferences(path)

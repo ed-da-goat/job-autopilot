@@ -560,3 +560,12 @@ def test_multiline_system_prompt_goes_by_file_not_argv(fake_claude):
     assert "--system-prompt" not in argv
     assert "Line one." not in " ".join(argv)
     assert "--system-prompt-file" in argv
+
+
+def test_child_env_uses_jobhunt_claude_home_for_home(monkeypatch):
+    monkeypatch.setattr(
+        os, "environ",
+        {"HOME": "/app/home", "JOBHUNT_CLAUDE_HOME": "/real/user", "PATH": "/usr/bin"},
+    )
+    env = claude_cli._child_env()
+    assert env["HOME"] == "/real/user" and env["USERPROFILE"] == "/real/user"
