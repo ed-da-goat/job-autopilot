@@ -119,3 +119,18 @@ def pytest_configure(config):
     # The saved-form corpus judge drives Chrome over 43 forms (~10+ minutes). CI runs it once,
     # on Linux, in its own job; the per-OS suites run `-m "not corpus"`.
     config.addinivalue_line("markers", "corpus: saved-form corpus judge runs (slow, Chrome)")
+    # A scratch folder the corpus tests share across pytest-xdist workers (each form's verdict, for
+    # the dev submit count). Made by the controller before the workers start, so they inherit it.
+    if "JOBHUNT_CORPUS_CACHE" not in os.environ and not hasattr(config, "workerinput"):
+        cache = tempfile.mkdtemp(prefix="jobhunt-corpus-cache-")
+        os.environ["JOBHUNT_CORPUS_CACHE"] = cache
+        atexit.register(shutil.rmtree, cache, ignore_errors=True)
+
+
+
+def pytest_collection_modifyitems(config, items):
+    # The corpus's whole-split submit count reads the verdicts the per-form tests cache; queue it
+    # last so, under pytest-xdist's in-order hand-out, those have normally run already.
+    last = [i for i in items if i.name.startswith("test_dev_judge_lets_at_least_three")]
+    if last:
+        items[:] = [i for i in items if i not in last] + last
