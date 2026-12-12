@@ -1,7 +1,6 @@
 """Playwright field scanning + resolution execution for apply-assist.
 
-HARD SAFETY RULE: this module never presses Enter, never presses Escape except to close a
-menu that `capture_menu_options` itself opened to read it, never calls
+HARD SAFETY RULE: this module never presses Enter or Escape, never calls
 form.submit() or dispatches submit, and never submits anything: the only
 submitter is `apply_assist/submit.py` (specs/2026-10-23-autoapply.md). Without
 `autoapply` it also never clicks anything and never auto-checks a checkbox.
@@ -51,6 +50,7 @@ from urllib.parse import urlparse
 from jobhunt.apply_assist import (
     cover_letter,
     job_answers,
+    menu_capture,
     provenance,
     questions,
     solve,
@@ -551,64 +551,8 @@ def scan_fields(page: Any, *, autoapply: bool = False) -> list[FieldSpec]:
     if autoapply:
         raw_widgets = page.evaluate(_ASHBY_SCAN_JS, [_WIDGET_CSS, CHECKBOX_TITLE_SEP])
         specs = _merge_ashby_scan(specs, raw_widgets)
-        specs = capture_menu_options(page, specs)
+        specs = menu_capture.capture_menu_options(page, specs)
     return specs
-
-
-_CAPTURE_POLLS = 10  # x _OPTION_POLL_S = 1 s to see a menu open on its first option
-
-
-def capture_menu_options(page: Any, fields: list[FieldSpec]) -> list[FieldSpec]:
-    """The same fields, each react-select (single or multi) carrying `menu_options`: the option
-    texts a user sees when the menu is open, and `multi` for one that takes several. Per menu:
-    ArrowDown opens it, the listbox is read, Escape closes it and focus leaves; nothing is typed,
-    picked or committed, so no value changes. A menu that does not open, cannot be read, looks
-    partial or lists more than the answer list allows records no options (never a guess)."""
-    out: list[FieldSpec] = []
-    for spec in fields:
-        try:
-            out.append(_with_menu_options(page, spec))
-        except Exception:  # noqa: BLE001 — a menu that cannot be read has no options recorded
-            out.append(spec)
-    return out
-
-
-def _with_menu_options(page: Any, spec: FieldSpec) -> FieldSpec:
-    if spec.kind != "text" or spec.options or not spec.selector or _widget(spec):
-        return spec
-    loc = page.locator(spec.selector).first
-    combobox = _detect_react_select(loc)
-    if combobox is None:
-        return spec
-    spec = replace(spec, multi=bool(combobox.get("multi")))
-    options: list[str] | None = None
-    try:
-        loc.focus(timeout=_ACTION_TIMEOUT_MS)
-        loc.press("ArrowDown", timeout=_ACTION_TIMEOUT_MS)  # opens the menu
-        focused = ""
-        for _ in range(_CAPTURE_POLLS):
-            focused = _focused_option(loc)
-            if focused:
-                break
-            _pause(_OPTION_POLL_S)
-        if focused and not _menu_is_partial(loc):
-            options = _menu_options(loc)
-    finally:
-        try:
-            loc.press("Escape", timeout=_ACTION_TIMEOUT_MS)  # closes the menu it opened
-            loc.blur(timeout=_ACTION_TIMEOUT_MS)
-        except Exception:  # noqa: BLE001 — the page keeps the menu closed on the next focus change
-            pass
-    if not options:
-        return spec
-    seen: list[str] = []
-    for text in options:
-        text = " ".join(str(text).split())
-        if text and text not in seen:
-            seen.append(text)
-    if not seen or len(seen) > questions._MAX_OPTIONS:
-        return spec
-    return replace(spec, menu_options=seen)
 
 
 def _field_from_raw(entry: dict) -> FieldSpec:
@@ -1945,9 +1889,7 @@ def _commit_multi(loc: Any, wanted: list[str], combobox: dict) -> str:
             loc.focus(timeout=_ACTION_TIMEOUT_MS)
             loc.press("ArrowDown", timeout=_ACTION_TIMEOUT_MS)
         focused = _wait_for_focused_option(loc)
-        if searchable and not focused and _menu_is_closed(loc):
-            focused = _type_like_a_person(loc, want)
-        first = _norm(focused)
+        first = _norm(focused)  # a menu that stays shut to fill() is left for the student
         committed = False
         for presses in range(_MAX_ARROW_PRESSES + 1):
             if focused and _norm(focused) == target:

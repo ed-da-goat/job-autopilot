@@ -172,6 +172,27 @@ describe("Autopilot", () => {
       { posting_id: 3, id: "custom:cities", value: ["Atlanta", "Austin"] });
   });
 
+  it("shows a menu the scan read as radio buttons and saves the one picked", async () => {
+    const label = "Are you legally authorised to work full-time in the country where this job is based?";
+    const options = ["No", "No, but I will be in the future", "Yes"];
+    const withJq: AutopilotState = { ...base, job_questions: [
+      { posting_id: 3, company: "Initech", title: "Intern", id: "custom:auth", label, kind: "choice", menu: true, options }] };
+    const fetchMock = vi.fn((url: string, _init?: RequestInit) => Promise.resolve(
+      url === "/api/autopilot/answer-for-job" ? json(200, { ...withJq, job_questions: [] }) : json(200, withJq)));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Autopilot/>);
+    const group = await screen.findByRole("group", { name: label });
+    expect(within(group).getAllByRole("radio")).toHaveLength(3);
+    const save = screen.getByRole("button", { name: "Answer for this job" });
+    expect(save).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("No, but I will be in the future"));
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.queryByRole("group", { name: label })).not.toBeInTheDocument());
+    const call = fetchMock.mock.calls.find((c) => c[0] === "/api/autopilot/answer-for-job")!;
+    expect(JSON.parse((call[1] as RequestInit).body as string)).toEqual(
+      { posting_id: 3, id: "custom:auth", value: "No, but I will be in the future" });
+  });
+
   it("keeps a free-text box for a question with no captured options", async () => {
     const label = "Which terms are you available?";
     const withJq: AutopilotState = { ...base, job_questions: [

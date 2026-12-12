@@ -162,6 +162,18 @@ def multi_of(digest: Any) -> list[str]:
     return out
 
 
+def menus_of(digest: Any) -> list[str]:
+    """The normalised labels of the react-select menus (single or multi) whose options a run
+    read: the questions the student picks an exact option for."""
+    out = []
+    for res in getattr(digest, "residual", None) or []:
+        spec = getattr(res, "field", None)
+        key = qa.norm_label(getattr(spec, "label", "") or "") if spec is not None else ""
+        if key and getattr(spec, "menu_options", None):
+            out.append(key)
+    return out
+
+
 def options_of(digest: Any) -> dict[str, list[str]]:
     """{normalised label: the form's option texts} for the list questions a run left unanswered."""
     out: dict[str, list[str]] = {}

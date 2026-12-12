@@ -17,6 +17,7 @@ export interface JobQuestion {
   posting_id: number; company: string; title: string; id: string; label: string;
   kind: "text" | "choice" | "yesno"; options: string[];
   multi?: boolean; // a menu that takes several options: shown as checkboxes, saved as a list
+  menu?: boolean; // a menu the scan read from the form: one option, shown as radio buttons
 }
 export interface AutopilotState {
   armed: boolean; armed_at: string; submit: "handoff" | "click";
@@ -176,9 +177,36 @@ function QuestionsSection({ state, onState }: { state: AutopilotState; onState: 
 }
 
 function JobQuestionRow({ q, onState }: { q: JobQuestion; onState: (s: AutopilotState) => void }) {
-  return q.multi && q.options.length > 0
-    ? <MultiJobQuestionRow q={q} onState={onState}/>
-    : <SingleJobQuestionRow q={q} onState={onState}/>;
+  if (q.options.length > 0 && q.multi) return <MultiJobQuestionRow q={q} onState={onState}/>;
+  if (q.options.length > 0 && q.menu) return <RadioJobQuestionRow q={q} onState={onState}/>;
+  return <SingleJobQuestionRow q={q} onState={onState}/>;
+}
+
+// A menu the scan read: one radio button per option the form showed, the answer is the one picked.
+function RadioJobQuestionRow({ q, onState }: { q: JobQuestion; onState: (s: AutopilotState) => void }) {
+  const [value, setValue] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true); setError("");
+    const r = await jsonPost("/api/autopilot/answer-for-job", { posting_id: q.posting_id, id: q.id, value });
+    setBusy(false);
+    if (r.ok) onState(r.state); else setError(r.message || Object.values(r.errors).join(" "));
+  }
+  return <form onSubmit={save} noValidate className="ap-question">
+    <fieldset>
+      <legend>{q.label}</legend>
+      <small>Answer for this job only</small>
+      {q.options.map((o) => <label key={o} className="ap-choice">
+        <input type="radio" name={`ap-jq-${q.posting_id}-${q.id}`} checked={value === o} onChange={() => setValue(o)}/> {o}
+      </label>)}
+    </fieldset>
+    <div className="setup-actions">
+      <button type="submit" disabled={busy || !value}>{busy ? "Saving…" : "Answer for this job"}</button>
+      <Message text={error}/>
+    </div>
+  </form>;
 }
 
 function SingleJobQuestionRow({ q, onState }: { q: JobQuestion; onState: (s: AutopilotState) => void }) {

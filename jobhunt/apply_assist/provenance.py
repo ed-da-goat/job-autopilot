@@ -174,7 +174,7 @@ def job_source(res: Resolution, key: str, value: str, answers: dict[str, str]) -
         # something, and the value being that very list (job_answers.encode_multi).
         want = job_answers.decode_multi(stored)
         got = job_answers.decode_multi(value)
-        if not want or not got or not options or len(set(map(_plain_option, got))) != len(got):
+        if not want or not got or not options or not recorded or len(set(map(_plain_option, got))) != len(got):
             return ""
         if sorted(map(_plain_option, want)) != sorted(map(_plain_option, got)):
             return ""

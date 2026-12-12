@@ -6,14 +6,18 @@ its react-selects to life with a small script, since a saved page has no menus."
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
-from jobhunt.apply_assist import fill, job_answers, provenance, solve, submit
+from jobhunt import autopilot_state, db
+from jobhunt.apply_assist import fill, job_answers, menu_capture, provenance, solve, submit
 from jobhunt.apply_assist import questions as qa
 from jobhunt.apply_assist.schema import FieldSpec, Resolution, TriageDigest
+from tests.test_autopilot_api import http  # noqa: F401  # the fixture
 from tests.test_click_invariant import EMPTY, RESUME, _prefs, click_pass
+from tests.test_job_answer_gate import _park_with_options
 from tests.test_fill_browser import browser, fast_waits, page  # noqa: F401  # fixtures
 
 FORM = Path(__file__).parent / "fixtures" / "forms" / "dev" / "greenhouse-datadog-8226352.html"
@@ -188,19 +192,6 @@ def test_a_recorded_multi_select_is_a_question_the_student_may_answer_for_the_jo
     assert qa.job_questions_of({**item, "multi": []}) == []
 
 
-def test_a_single_menu_with_recorded_options_takes_only_one_of_them_never_a_guess_at_the_list():
-    # The review finding: with no options captured, a stored "No" was typed into a menu the
-    # student never saw. With them recorded, he is shown the list and picks one exact option.
-    why = "no stored answer for 'work_authorization'"
-    item = {"blockers": [f"required field needs a human: {AUTH} ({why})"],
-            "options": {qa.norm_label(AUTH): AUTH_OPTIONS}}
-    [q] = qa.job_questions_of(item)
-    assert q["options"] == AUTH_OPTIONS and not q.get("multi")
-    assert job_answers.check_value(q, "No, but I will be in the future") == "No, but I will be in the future"
-    with pytest.raises(ValueError):
-        job_answers.check_value(q, "No, but I will")
-
-
 # --- resolving and the gate ---------------------------------------------------------------
 
 
@@ -270,7 +261,7 @@ def test_the_scan_reads_every_menu_on_a_real_form_without_changing_a_value(page,
 
 
 def test_a_menu_that_does_not_open_records_no_options(page, fast_waits, monkeypatch):
-    monkeypatch.setattr(fill, "_CAPTURE_POLLS", 2)
+    monkeypatch.setattr(menu_capture, "_POLLS", 2)
     page.set_content(FORM.read_text())
     page.evaluate(_SIM, {IDS[CITIES]: {"options": []}})
     spec = _spec(fill.scan_fields(page, autoapply=True), CITIES)
@@ -346,3 +337,52 @@ def test_options_of_lists_a_captured_menu_and_the_multi_flag():
     plain = FieldSpec(selector="#x", kind="text", label=CITIES)
     digest = TriageDigest(5, "u", "greenhouse", [], [Resolution(plain, None, "ask")], [], [])
     assert job_answers.options_of(digest) == {} and job_answers.multi_of(digest) == []
+
+
+def _parked_from_a_scan(page, monkeypatch):
+    """What a run leaves for the student: the scan's own capture, through the digest, into the
+    ledger row (options, multi and menus), as autoapply writes it."""
+    _prefs(monkeypatch)
+    _load(page)
+    fields = fill.scan_fields(page, autoapply=True)
+    asked = [f for f in fields if f.label.startswith((CITIES[:HEAD], AUTH[:HEAD]))]
+    digest = TriageDigest(7, "u", "greenhouse", [], [Resolution(f, None, "ask") for f in asked], [], [])
+    blockers = [f"required field needs a human: {CITIES} (unrecognized field)",
+                f"required field needs a human: {AUTH} (no stored answer for 'work_authorization')"]
+    return digest, blockers
+
+
+def test_the_student_is_shown_and_picks_from_the_real_list_the_scan_read(page, fast_waits, monkeypatch, http):
+    # The review finding: with no options captured, a stored "No" was typed into a menu the student
+    # never saw ("No" out of ["No", "No, but I will be in the future"]). Now the scan records the
+    # list, the question offers it, and only one exact option of it is accepted.
+    digest, blockers = _parked_from_a_scan(page, monkeypatch)
+    home = autopilot_state._home()
+    _park_with_options(home, 7, blockers, job_answers.options_of(digest))
+    path = home / "data" / "autoapply" / "needs-you.jsonl"
+    row = [json.loads(x) for x in path.read_text().splitlines()][-1]
+    row |= {"multi": job_answers.multi_of(digest), "menus": job_answers.menus_of(digest)}
+    path.write_text(json.dumps(row) + "\n")
+    asked = {q["label"]: q for q in http.get("/api/autopilot").json()["job_questions"] if q["posting_id"] == 7}
+    assert asked[AUTH]["options"] == AUTH_OPTIONS and asked[AUTH].get("menu") and not asked[AUTH].get("multi")
+    assert asked[CITIES]["options"] == CITY_OPTIONS and asked[CITIES].get("multi") and not asked[CITIES].get("menu")
+    bad = http.post("/api/autopilot/answer-for-job", json={"posting_id": 7, "id": asked[AUTH]["id"], "value": "No, but I will"})
+    assert bad.status_code == 400
+    # the multi-select takes a list, stored as its encoding, with the options he saw recorded
+    for wrong in (["Atlanta", "Boston"], [], "Atlanta"):
+        r = http.post("/api/autopilot/answer-for-job", json={"posting_id": 7, "id": asked[CITIES]["id"], "value": wrong})
+        assert r.status_code == 400
+    ok = http.post("/api/autopilot/answer-for-job",
+                   json={"posting_id": 7, "id": asked[CITIES]["id"], "value": ["Atlanta", "New York"]})
+    assert ok.status_code == 200
+    conn = db.connect(home / "data" / "jobhunt.db")
+    key = qa.job_key(7, CITIES)
+    assert job_answers.decode_multi(job_answers.get_for_posting(conn, 7)[key]) == ["Atlanta", "New York"]
+    assert job_answers.get_options_for_posting(conn, 7)[key] == CITY_OPTIONS
+    # and the next run's gate lets exactly that list out
+    answers = provenance.lane_answers(
+        dict(EMPTY), {}, job=job_answers.get_for_posting(conn, 7), posting_id=7,
+        job_options=job_answers.get_options_for_posting(conn, 7),
+    )
+    [(value, source)] = _passed(answers)
+    assert (job_answers.decode_multi(value), source) == (["Atlanta", "New York"], "stored")

@@ -386,6 +386,7 @@ def job_questions_of(item: dict) -> list[dict]:
     student picks from, whatever the label asks, and "multi" is True on it."""
     recorded = item.get("options") if isinstance(item.get("options"), dict) else {}
     multi = {str(m) for m in item.get("multi") or []} if isinstance(item.get("multi"), list) else set()
+    menus = {str(m) for m in item.get("menus") or []} if isinstance(item.get("menus"), list) else set()
     found: dict[str, dict] = {}
     for blocker in blockers_of(item):
         q = job_question_from_blocker(blocker)
@@ -402,6 +403,7 @@ def job_questions_of(item: dict) -> list[dict]:
         opts = recorded.get(q["norm"])
         q["options"] = [str(o) for o in opts][:_MAX_OPTIONS] if isinstance(opts, list) else []
         q["multi"] = q["norm"] in multi and bool(q["options"])
+        q["menu"] = q["norm"] in menus and bool(q["options"])  # the form's own menu, read by the scan
         if q["options"]:
             q["kind"] = "choice"
         found[q["norm"]] = q
