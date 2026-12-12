@@ -1176,6 +1176,8 @@ def label_matches_any_key(field: FieldSpec) -> bool:
     """
     text = _label_text(field)
     name_id = _name_id_text(field)
+    if asks_about_someone_else(field):
+        return True
     if _matching_keys(text) or _END_DATE_RE.search(f"{text} {_name_id_words(field)}"):
         return True
     refused_by_name = YES_NO_KEYS
@@ -1416,7 +1418,59 @@ def _names_a_work_place(field: FieldSpec) -> bool:
     return bool(_WORK_LOCATION_RE.search(_label_text(field)))
 
 
+# A label about someone else, or about a job the applicant no longer holds, is not
+# a question the stored answers answer: "Current title of your referrer" asks the
+# referrer's title, "Start date of your previous job" a date that is not the
+# earliest start date. A keyword hit ("title", "start date") says what kind of
+# value is asked, never whose, so the unattended lane must not fill it. This is
+# read from the whole label, asides included.
+_OTHER_PERSON = (
+    r"referrers?|referees?|references?|supervisors?|(?:(?:your|my|current|direct|reporting|line)\s+)managers?|managers?['’]s|spouses?|husbands?|wi(?:fe|ves)"
+    r"|significant\s+others?|parents?(?!\s+(?:company|organi[sz]ation|firm))|fathers?|mothers?"
+    r"|guardians?|siblings?|brothers?|sisters?|emergency|recommenders?|mentors?|colleagues?"
+    r"|co-?workers?|employers?['’]s|(?:his|her|their)"
+)
+_PAST_JOB_NOUN = (
+    r"jobs?|employers?|employment|positions?|roles?|titles?|salar(?:y|ies)|pay|compensation"
+    r"|compan(?:y|ies)|organi[sz]ations?|workplaces?|internships?"
+)
+_NOT_THE_APPLICANT_RE = re.compile(
+    r"\b(?:" + _OTHER_PERSON + r")\b"
+    r"|\b(?:previous|prior|past|former|last|earlier|old)\s+(?:\w+\s+){0,2}(?:" + _PAST_JOB_NOUN + r")\b"
+    r"|\b(?:at|in|for|with)\s+(?:your\s+)?(?:previous|prior|past|former|last)\s+\w+"
+)
+# Keys decided about the posting or the company, where "previous"/"prior" and a
+# reference to a referrer are the question itself ("Have you previously worked here?").
+# "Prior US Government Employment?" asks the applicant's own history, so the yes/no
+# history keys are left alone too.
+_ABOUT_OTHERS_EXEMPT: frozenset[str] = frozenset(
+    {"prior_relationship", "referred", "how_heard", "government_employment", "defense_work", "military_service"}
+)
+
+
+def asks_about_someone_else(field: FieldSpec) -> bool:
+    """True when the label names another person (referrer, reference, manager,
+    spouse, parent, emergency contact) or a past job (previous employer, last
+    job's salary): the stored answers describe the applicant's own present."""
+    return bool(_NOT_THE_APPLICANT_RE.search(_label_text(field)))
+
+
 def classify(field: FieldSpec, company: str | None = None) -> str | None:
+    """`_classify` held back when the label is about someone else or a past job
+    (asks_about_someone_else). A key from the browser's own autocomplete
+    attribute, and the posting-decided keys, are left alone."""
+    key = _classify(field, company)
+    if (
+        key is not None
+        and key not in _ABOUT_OTHERS_EXEMPT
+        and (field.autocomplete or "").strip().lower() not in AUTOCOMPLETE_MAP
+        and asks_about_someone_else(field)
+    ):
+        return None
+    return key
+
+
+def _classify(field: FieldSpec, company: str | None = None) -> str | None:
     """Return the best-guess semantic key for `field`, or None.
 
     A yes/no key (YES_NO_KEYS) is named from the label's wording alone, never
