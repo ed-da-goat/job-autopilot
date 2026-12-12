@@ -234,7 +234,10 @@ class AutoApplyConfig:
     max_consecutive_failures: int = 5
     # Beyond the spec: stop after this many blocks in a row. A blocked posting is not a failure,
     # so without this a page change that blocks every form would tailor and block the whole pool.
-    max_consecutive_blocked: int = 15
+    # [autoapply] max_blocked_streak sets it (default 15).
+    max_consecutive_blocked: int = field(
+        default_factory=lambda: eligibility.user_preferences().autoapply.max_blocked_streak
+    )
     # Dry mode only: dry attempts (dry_run_ok or blocked) allowed per company, so the
     # dry sample covers many companies and forms instead of one company's three postings.
     dry_company_cap: int = 1

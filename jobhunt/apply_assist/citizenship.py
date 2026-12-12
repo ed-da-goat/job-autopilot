@@ -237,3 +237,25 @@ def answer(field: FieldSpec, answers: dict[str, str]) -> Resolution | None:
         option_rule=RULE, option_args=[qtype, status, listed],
         reason=f"{qtype} from stored citizenship, chosen from the menu",
     )
+
+
+# Click mode ([autoapply] answer_citizenship): only the two plain question shapes, only for a
+# stored us_citizen, and never a question about other countries, another person or a clearance.
+_CLICK_HOLD_RE = re.compile(
+    r"\bdual\b|\banother\b|\bother (?:countr|nation)|\bany (?:other )?countr|\bcountries\b"
+    r"|\bspouse\b|\bfamily\b|\brelative|\bparent|\bhousehold\b|\banyone\b|\bsomeone\b"
+    r"|\bhave you ever\b|\bpreviously\b|\bsecret\b|\bpolygraph\b"
+)
+
+
+def click_may_answer(field: FieldSpec, answers: dict[str, str]) -> bool:
+    """Whether click mode may send this field's citizenship answer: the stored status is
+    us_citizen and the label is a citizenship-status menu or a U.S.-person / citizen-LPR
+    question (not export-license or "any of the following" shapes, not the held wordings)."""
+    if str(answers.get(KEY) or "").strip() != "us_citizen":
+        return False
+    text = _plain(f"{field.label} {field.placeholder}")
+    if not text or _CLICK_HOLD_RE.search(text):
+        return False
+    found = _question_type(text)
+    return found is not None and found[0] in (STATUS_LIST, US_PERSON)

@@ -616,20 +616,39 @@ _PLAIN_WORDS = {
 }
 
 
-def _needs_the_student(res: Resolution, key: str) -> bool:
+def _citizenship_allowed(res: Resolution, answers: dict[str, str] | None) -> bool:
+    """`[autoapply] answer_citizenship` is on, the student stored us_citizen, and this is one of
+    the plain question shapes citizenship.click_may_answer accepts (the value itself is then
+    re-derived by _recomputed, so only the rule's own answer stands)."""
+    if answers is None or res.action != "fill":
+        return False
+    try:
+        from jobhunt import eligibility
+
+        if not eligibility.user_preferences().autoapply.answer_citizenship:
+            return False
+    except Exception:  # noqa: BLE001 - unreadable settings mean the default: off
+        return False
+    return citizenship.click_may_answer(res.field, answers)
+
+
+def _needs_the_student(res: Resolution, key: str, answers: dict[str, str] | None = None) -> bool:
     """Whether this field is one only the student may answer: a citizenship or export-control
     question (by its wording or its choices), one that redefines Yes and No, or a major GPA."""
     if key.startswith("custom:"):
         return False
     text = f"{res.field.label} {res.field.placeholder}"
-    if key == citizenship.KEY or _INSTRUCTED_RE.search(text):
+    if _INSTRUCTED_RE.search(text):
         return True
-    if _ATTESTATION_RE.search(" ".join([text, *res.field.options])):
+    own_citizenship = key == citizenship.KEY and _citizenship_allowed(res, answers)
+    if key == citizenship.KEY and not own_citizenship:
+        return True
+    if not own_citizenship and _ATTESTATION_RE.search(" ".join([text, *res.field.options])):
         return True
     if key in _LEGAL_ASKS:
         if not _plain_legal_question(res, key):
             return True
-    elif key not in DEMOGRAPHIC_KEYS and key not in CONSENT_KEYS and res.action == "fill":
+    elif not own_citizenship and key not in DEMOGRAPHIC_KEYS and key not in CONSENT_KEYS and res.action == "fill":
         if re.match(r"\W*(?:yes|no)\b(?!')", str(res.value or ""), re.I):
             return True
     # "Not Applicable" to a master's GPA is true for a bachelor's student, so that rule keeps its own check.
@@ -649,7 +668,7 @@ def source_of(res: Resolution, answers: dict[str, str], resume_path: str | None)
         if key != "resume" or not resume_path or res.value != resume_path:
             return ""
         return "resume" if _is_own_resume(resume_path) else ""
-    if res.action not in ("fill", "check") or not key or _needs_the_student(res, key):
+    if res.action not in ("fill", "check") or not key or _needs_the_student(res, key, getattr(answers, "student", answers)):
         return ""
     student = getattr(answers, "student", answers)
     standing = _standing()

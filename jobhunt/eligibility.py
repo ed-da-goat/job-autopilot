@@ -304,8 +304,13 @@ class AutoApplyLimits:
     submit: str = "handoff"
     # Click mode only: also draft and type essay and cover-letter answers, as handoff mode does.
     click_drafts: bool = False
+    # Stop a run after this many forms blocked in a row (default 15, allowed 1..5000).
+    max_blocked_streak: int = 15
+    # Click mode only: answer plain citizenship / U.S.-person questions for a stored `us_citizen`.
+    answer_citizenship: bool = False
 
 
+BLOCKED_STREAK_MAX = 5000
 SUBMIT_MODES = ("handoff", "click")
 
 
@@ -330,8 +335,18 @@ def load_autoapply(raw: object) -> AutoApplyLimits:
     click_drafts = raw.get("click_drafts", defaults.click_drafts)
     if not isinstance(click_drafts, bool):
         raise ValueError(f"[autoapply] click_drafts must be true or false (got {click_drafts!r})")
+    streak = raw.get("max_blocked_streak", defaults.max_blocked_streak)
+    if isinstance(streak, bool) or not isinstance(streak, int) or not 1 <= streak <= BLOCKED_STREAK_MAX:
+        raise ValueError(
+            f"[autoapply] max_blocked_streak must be a whole number from 1 to {BLOCKED_STREAK_MAX} (got {streak!r})"
+        )
+    answer_citizenship = raw.get("answer_citizenship", defaults.answer_citizenship)
+    if not isinstance(answer_citizenship, bool):
+        raise ValueError(f"[autoapply] answer_citizenship must be true or false (got {answer_citizenship!r})")
     return AutoApplyLimits(
         click_drafts=click_drafts,
+        max_blocked_streak=streak,
+        answer_citizenship=answer_citizenship,
         daily_cap=_capped(raw.get("daily_cap"), defaults.daily_cap),
         per_company_30d=_capped(raw.get("per_company_30d"), defaults.per_company_30d),
         submit=submit.strip().lower(),
