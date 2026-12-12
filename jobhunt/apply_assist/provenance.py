@@ -467,7 +467,8 @@ def _recomputed(res: Resolution, key: str, answers: dict[str, str], standing: An
         latest = standing.latest_end.isoformat() if standing.latest_end else ""
         wanted.append(
             solve._picked(
-                field, key, standing.earliest_start_text, "internship_start",
+                # What the lane types: the stored start date when there is one, else the standing text.
+                field, key, _text(answers, key) or standing.earliest_start_text, "internship_start",
                 [standing.earliest_start.isoformat(), latest],
             )
         )
@@ -511,15 +512,24 @@ _WHEN = (
 )
 _VISA_EXAMPLES = (
     r"(?: \((?:e\.? ?g\.?,?|i\.e\.,?|such as|for example,?)"
-    r"(?:[ ,/]|\b(?:an?|h-?1b|tn|o-?1|e-?3|f-?1|opt|stem|visa|status|transfer|or|etc\.?))+\))"
+    r"(?:[ ,/]|\b(?:an?|h-?1b|tn|o-?1|e-?3|f-?1|opt|stem|visa|status|transfer|or|etc\.?))+\)"
+    # A bare list of visa types: "(H1B, F1, J1, TN, etc.)".
+    r"| \((?:[ ,/&]|\b(?:h-?1b|tn|o-?1|e-?3|f-?1|j-?1|opt|cpt|stem|visa|or|and|etc\.?))+\))"
+)
+# "from an employer", "from Acme": the employer is named by its capitalized name, never "from your spouse".
+_FROM = (
+    r"(?: from (?:an? employer|the employer|the company|us"
+    r"|(?-i:(?!(?:You|Your)\b)[A-Z][\w&.'-]*(?: [A-Z][\w&.'-]*){0,3})))"
 )
 _LEGAL_ASKS = {
     "sponsorship": re.compile(
         rf"(?:will|do|would) you{_WHEN}? (?:require|need)"
-        rf"(?: (?:visa|employment|immigration|employer|work))?(?: visa)? sponsorship{_WHEN}?"
-        r"(?: for (?:an? )?(?:employment|work) (?:visa|authori[sz]ation)(?: status)?)?"
+        rf"(?: (?:visa|employment|immigration|employer|work))?(?: visa)? sponsorship{_FROM}?{_WHEN}?{_VISA_EXAMPLES}?"
+        r"(?: for (?:an? )?(?:employment|work)(?: (?:visa|authori[sz]ation)(?: status)?)?)?"
         rf"{_VISA_EXAMPLES}?"
-        rf"(?: (?:in order )?to (?:(?:legally|lawfully) )?(?:work|continue working)(?: (?:legally|lawfully))?)?"
+        rf"(?: (?:in order )?to (?:(?:legally|lawfully) )?(?:work|continue working)(?: (?:legally|lawfully))?"
+        r"| (?:in order )?to (?:obtain|extend|renew)(?:,? (?:or |and )?(?:obtain|extend|renew))*"
+        r"(?: your)?(?: (?:work|employment))? authori[sz]ation(?: to work)?)?"
         rf"{_US}?{_WHEN}?{_VISA_EXAMPLES}? ?\??",
         re.I,
     ),
@@ -527,8 +537,10 @@ _LEGAL_ASKS = {
         r"(?:are you(?: (?:currently|presently))?(?: (?:legally|lawfully))?(?: (?:currently|presently))?"
         r" (?:authori[sz]ed|eligible|permitted) to(?: (?:legally|lawfully))? work(?: (?:legally|lawfully))?"
         r"|are you(?: currently)? (?:legally|lawfully) able to work"
-        r"|do you(?: currently)? have (?:the )?(?:legal )?(?:right|authori[sz]ation) to work)"
-        rf"{_US}? ?\??",
+        r"|do you(?: currently)? have (?:the )?(?:legal )?(?:right|authori[sz]ation) to work"
+        # A bare heading over Yes/No choices ("U.S. work authorization").
+        r"|(?:u\.? ?s\.?|united states) work authori[sz]ation)"
+        rf"(?: for any employer)?{_US}? ?\??",
         re.I,
     ),
     "willing_to_relocate": re.compile(
@@ -542,7 +554,10 @@ _LEGAL_ASKS = {
     "onsite_ok": re.compile(
         r"(?:are you|would you be)(?: (?:willing|open|able|comfortable|available))?(?: and (?:willing|able))?"
         r"(?: to)?(?: (?:work|working|commute and work))"
-        r"(?: (?:on[- ]?site|in[- ](?:the[- ])?(?:office|person)|(?:from|in|at) (?:our|the) office)) ?\??",
+        r"(?: (?:on[- ]?site|in[- ](?:the[- ])?(?:office|person)|(?:from|in|at) (?:our|the) office))"
+        # How long the posting says the stay is: "in-person for 12 weeks during the internship".
+        r"(?: for (?:the )?(?:\d+|twelve|ten) (?:weeks?|months?)"
+        r"(?: (?:during|of) (?:the|this) (?:internship|program|summer|role|position))?)? ?\??",
         re.I,
     ),
     "over_18": re.compile(
@@ -594,9 +609,9 @@ _FILLER = "a an the your you is are was what which please select enter provide i
 _PLAIN_WORDS = {
     key: frozenset(f"{_FILLER} {words}".split())
     for key, words in {
-        "school": "school university college institution attended attend attending undergraduate undergrad",
+        "school": "school university college institution attended attend attending undergraduate undergrad other not listed",
         "degree": "degree type level highest completed earned obtained pursuing studying toward towards for expected undergraduate undergrad",
-        "gpa": "gpa cumulative overall grade point average out on in scale 4 0 00 undergraduate undergrad college university",
+        "gpa": "gpa cumulative overall grade point average out on in scale 4 0 00 undergraduate undergrad college university convert to",
     }.items()
 }
 

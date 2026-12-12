@@ -344,7 +344,7 @@ _VOCAB["sponsorship"] = _words(
     eligibility authorization authorisation order commence sign support h 1b tn ead opt cpt stem permit
     permits legally lawfully legal work location located based reside live later sometime permanent
     permanently temporary new existing additional possible forward moving employ employer allow type
-    free
+    free h1b f1 j1 o1 e3 l1 cpt etc
     """
 )
 _VOCAB["work_authorization"] = _words(
