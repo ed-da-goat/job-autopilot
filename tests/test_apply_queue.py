@@ -849,3 +849,28 @@ def test_apply_lite_no_tailor_flag_skips_drafting(tmp_path, monkeypatch, capsys)
     assert called == []
     assert "tailored drafts" not in out
     assert opened == [GREENHOUSE_URL.format(1)]
+
+
+def test_batch_tabs_open_through_the_background_page_helper(tmp_path, monkeypatch):
+    conn = _conn(tmp_path)
+    try:
+        _insert_posting(conn, 1, url=GREENHOUSE_URL.format(1))
+        rows = _queue_rows(conn)
+        fake_context = _FakeContext()
+        opened: list = []
+
+        def fake_open(context):
+            opened.append(context)
+            return context.new_page()
+
+        monkeypatch.setattr("jobhunt.apply_assist.bgpage.open_background_page", fake_open)
+        monkeypatch.setattr(
+            "jobhunt.apply_assist.driver.open_browser", lambda: (None, fake_context, True)
+        )
+        monkeypatch.setattr("jobhunt.apply_assist.fill.run_assist", _fake_run_assist)
+
+        queue.run_queue(conn, rows, {}, None)
+
+        assert opened == [fake_context]
+    finally:
+        conn.close()

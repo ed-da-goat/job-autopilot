@@ -182,6 +182,7 @@ def run_queue(
     """
     from jobhunt import lifecycle as lifecycle_module
     from jobhunt import applypack as applypack_module
+    from jobhunt.apply_assist import bgpage as bgpage_module
     from jobhunt.apply_assist import driver as driver_module
     from jobhunt.apply_assist import fill as fill_module
 
@@ -197,7 +198,7 @@ def run_queue(
         url = row["url"]
         page = None
         try:
-            page = context.new_page()
+            page = bgpage_module.open_background_page(context)
             # application_url, not url — the batch path opens its own tabs and
             # does not go through driver.open_page, so it needs the same
             # description-page → form-page rewrite.

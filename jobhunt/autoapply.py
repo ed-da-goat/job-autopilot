@@ -72,6 +72,7 @@ from typing import Any
 from jobhunt import applylock, eligibility, paths
 from jobhunt import finai as finai_module
 from jobhunt.apply_assist import detect as detect_module
+from jobhunt.apply_assist.bgpage import open_background_page
 from jobhunt.apply_assist import job_answers, profile_store, provenance
 from jobhunt.apply_assist import submit_guard
 from jobhunt.apply_assist import submitwatch
@@ -1316,7 +1317,7 @@ class _Run:
         page = None
         try:
             try:
-                page = context.new_page()
+                page = open_background_page(context)
             except Exception as exc:
                 raise _BrowserGone(f"browser unavailable: {exc}") from exc
             self.attempted += 1  # a posting counts once it has a page, not before

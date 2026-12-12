@@ -5882,3 +5882,10 @@ def test_real_browser_a_live_run_lifts_the_guard_for_the_click(rig, guarded):
     # With the guard off the page's own submit handler runs again.
     guarded.click("#stray")
     assert guarded.evaluate("window.__submitted") == ["stray"]
+
+
+def test_click_mode_never_brings_the_page_to_the_front(rig):
+    outcome = rig.submit(live=True)
+
+    assert rig.page.clicks == 1 and outcome.status == "submitted"
+    assert rig.page.fronted == 0

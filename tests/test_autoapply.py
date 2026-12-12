@@ -4111,3 +4111,18 @@ def test_the_default_tailor_accepts_any_ready_ai_backend_not_only_claude(conn, m
         autoapply_module._default_tailor(conn, 7)
     assert isinstance(err.value, SpendGateError)
     assert "AI is off" in str(err.value)
+
+
+def test_each_posting_tab_opens_through_the_background_page_helper(conn, root, monkeypatch):
+    add(conn, ats="lever", company="Veeva Systems")
+    rig = Rig(conn, root)
+    opened: list = []
+
+    def fake_open(context):
+        opened.append(context)
+        return context.new_page()
+
+    monkeypatch.setattr(autoapply_module, "open_background_page", fake_open)
+    rig.run()
+
+    assert opened and opened[0] is rig.browser.context
