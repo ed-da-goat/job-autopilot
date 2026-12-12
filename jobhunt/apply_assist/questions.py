@@ -66,10 +66,25 @@ OTHER_WORDING: dict[str, str] = {
 }
 WORDING: dict[str, str] = {**STANDARD, **OTHER_WORDING}
 
+# The applicant swears to something in the first person, or the answer itself is the oath ("By
+# selecting Yes, I confirm ..."). A question addressed to the student ("Can you confirm you
+# can work onsite?") is not this: it has no "I" doing the confirming.
+_CERT_VERBS = (
+    r"confirm|verify|swear|represent|warrant|declare|acknowledge|attest|certify|affirm|agree|"
+    r"consent|authori[sz]e|understand"
+)
+CERTIFYING_WORDING = (
+    rf"|\bi\s+(?:(?:hereby|do|also|further|solemnly|expressly|fully)\s+)*(?:{_CERT_VERBS})\b"
+    r"|\bi\s+am\s+(?:hereby\s+)?(?:confirming|verifying|certifying|attesting|representing|"
+    r"affirming|declaring|swearing|acknowledging)\b"
+    r"|\bby\s+(?:selecting|checking|clicking|choosing|ticking|marking|answering|submitting|"
+    r"entering|ticking|pressing)\b"
+)
 _CONSENT = re.compile(
     r"\b(consent|agree|certify|certif|acknowledg|attest|affirm|declare|authori[sz]e us"
     r"|authori[sz]e the company|background check|privacy|data (?:processing|protection)"
-    r"|terms|true and (?:complete|accurate)|i understand|under penalty|signature)",
+    r"|terms|true and (?:complete|accurate)|i understand|under penalty|signature)"
+    + CERTIFYING_WORDING,
     re.I,
 )
 _ESSAY = re.compile(
@@ -286,7 +301,20 @@ def job_refusal(label: str) -> str:
     text = clean_label(label)
     if not norm_label(text):
         return "answer this one on the form yourself."
-    return refusal(custom_key(text), text)
+    why = refusal(custom_key(text), text)
+    # "Citizenship Status" and "SAT Score" are two words, but they say exactly what they ask.
+    if why and "too short" in why and (is_legal_label(text) or is_test_score_label(text)):
+        return ""
+    return why
+
+
+# A standardized-test score box ("SAT Score", "ACT Composite Score"): the student's own number.
+_TEST_ACRONYM_RE = re.compile(r"\b(?:SAT|ACT|GRE|GMAT|LSAT|MCAT|TOEFL|IELTS)\b")
+
+
+def is_test_score_label(label: str) -> bool:
+    text = clean_label(label)
+    return bool(_TEST_ACRONYM_RE.search(text) and re.search(r"score|result|composite|percentile", text, re.I))
 
 
 # Citizenship and export-control wordings (also provenance._ATTESTATION_RE): the student's own
@@ -345,7 +373,7 @@ def job_question_from_blocker(blocker: str) -> dict | None:
     if not norm_label(label) or is_clipped(label) or job_refusal(label):
         return None
     legal = key in LEGAL_JOB_KEYS or (not key and is_legal_label(label))
-    if (key and not legal) or not (legal or is_company_dependent(label)):
+    if (key and not legal) or not (legal or is_company_dependent(label) or is_test_score_label(label)):
         return None
     return {"id": custom_key(label), "label": label, "norm": norm_label(label),
             "kind": kind_of(custom_key(label), label)}

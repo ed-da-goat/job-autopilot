@@ -13,7 +13,7 @@ from jobhunt import paths
 
 DEFAULT_DB_PATH = paths.data_dir() / "jobhunt.db"
 BACKUP_DIR = DEFAULT_DB_PATH.parent / "backups"
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 
 def _default_resume_path() -> str:
@@ -542,6 +542,8 @@ def _apply_migrations(conn: sqlite3.Connection, version: int) -> None:
     # CREATE TABLE IF NOT EXISTS runs on every connect, so there is nothing to
     # migrate here.
     # v9 adds job_answers (per-posting answers), also purely additive.
+    # v10 adds job_answer_options (the options the student saw), also purely additive: the
+    # version bump is what makes an existing v9 install run the CREATE TABLE IF NOT EXISTS script.
 
     now = datetime.now(UTC).isoformat()
     conn.execute(

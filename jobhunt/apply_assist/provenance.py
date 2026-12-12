@@ -55,6 +55,7 @@ _CONSENT_LABEL_RE = re.compile(
     r"|certify|certification|attest\w*|arbitration|do\s+you\s+(?:accept|authori[sz]e)"
     r"|i\s+(?:hereby\s+)?(?:accept|authori[sz]e)|authori[sz]e\s+(?:us|the\s+company)"
     r"|terms\s+(?:of|and)|privacy\s+(?:policy|notice|statement))\b"
+    + questions.CERTIFYING_WORDING.lower()
 )
 # An option that assents to something, whatever word it opens with.
 _ASSENT_OPTION_RE = re.compile(
