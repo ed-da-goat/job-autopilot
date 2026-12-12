@@ -136,3 +136,25 @@ def test_every_heading_in_the_chain_decides_and_the_outermost_is_shown():
     item["section_chains"] = {norm: ["Address", "Work eligibility"]}
     [q] = qa.job_questions_of(item)
     assert q["section"] == "Address"
+
+
+@pytest.mark.parametrize("heading", [
+    "Husband's details", "Wife", "Mother / Father", "Stepmother", "Fiancé information", "Fiancée",
+    "Fiance", "Caregiver", "Grandparent", "Grandmother", "Uncle", "Aunt", "Cousin", "In-law",
+    "Stepparent", "Guardian",
+    "Contacto de emergencia", "Emergencia", "Cónyuge", "Padre", "Madre", "Familiar",
+    "Notfallkontakt", "Ehepartner", "Eltern",
+    "Contact d'urgence", "En cas d'urgence", "Conjoint", "Parent",
+])
+def test_more_family_and_other_language_headings_refuse_legal_answers(heading):
+    assert qa.section_is_other_person(heading)
+    assert qa.job_refusal("Citizenship", heading)
+    field = FieldSpec(selector="#g", kind="text", label="Gender", required=True, sections=[heading], section=heading)
+    [res] = solve.resolve([field], {"gender": "Male"}, None, None, "Acme", autoapply=True)
+    assert res.action == "ask" and res.value is None
+
+
+@pytest.mark.parametrize("heading", ["Your contact information", "Work Preferences", "Contact us", "Padrón"])
+def test_ordinary_headings_still_leave_the_answer_to_the_student(heading):
+    assert not qa.section_is_other_person(heading)
+    assert qa.job_refusal("Citizenship", heading) == ""

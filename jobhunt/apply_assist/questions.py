@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 
 from jobhunt.apply_assist.keys import POSTING_DERIVED_KEYS, SENSITIVE_KEYS, YES_NO_KEYS
 
@@ -350,7 +351,8 @@ _YOUR_OK = frozenset(
 _ANOTHER_ONE = re.compile(
     r"\b(?:he|she|him|her|his|hers|they|them|their|theirs|someone|somebody|"
     r"employee|candidate|referr\w*|referral|friend|colleague|coworker|spouse|partner|"
-    r"family|member|relative|contact)\b"
+    r"family|member|relative|contact|husband|wife|mother|father|fiance|caregiver|grandparent|"
+    r"uncle|aunt|cousin|in-?law)\b"
 )
 
 
@@ -387,17 +389,22 @@ def own_legal_form(label: str) -> bool:
 
 
 _OTHER_SECTION_RE = re.compile(
-    r"\b(?:emergency|contact person|roommates?|guardians?|beneficiar(?:y|ies)|co-?signers?|"
-    r"cosigners?|guarantors?|households?|next of kin|dependents?|child|children|sons?|daughters?|"
-    r"siblings?|partners?|spouses?|parents?|relatives?|referrers?|referees?|references?|"
-    r"family|families|sponsors?)\b",
+    r"\b(?:emergency|emergencia|emergencias|urgence|notfall\w*|contact person|roommates?|guardians?|"
+    r"beneficiar(?:y|ies)|co-?signers?|cosigners?|guarantors?|households?|next of kin|dependents?|"
+    r"child|children|sons?|daughters?|siblings?|partners?|spouses?|parents?|relatives?|"
+    r"referrers?|referees?|references?|family|families|sponsors?|"
+    r"husbands?|wife|wives|mothers?|fathers?|fiancee?s?|caregivers?|grandparents?|grandmothers?|"
+    r"grandfathers?|uncles?|aunts?|cousins?|in-?laws?|step-?(?:parent|mother|father)s?|"
+    r"conyuge|padres?|madres?|familiar(?:es)?|ehepartner\w*|eltern|conjoints?|conjointe)\b",
     re.I,
 )
 
 
 def section_is_other_person(section: str) -> bool:
     """Whether a group heading names someone other than the applicant."""
-    return bool(_OTHER_SECTION_RE.search(str(section or "")))
+    plain = unicodedata.normalize("NFKD", str(section or ""))
+    plain = "".join(c for c in plain if not unicodedata.combining(c))  # accents do not matter
+    return bool(_OTHER_SECTION_RE.search(plain))
 
 
 # Citizenship and export-control wordings (also provenance._ATTESTATION_RE): the student's own
