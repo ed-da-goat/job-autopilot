@@ -344,7 +344,7 @@ _YOUR_OK = frozenset(
     "location".split()
 )
 _ANOTHER_ONE = re.compile(
-    r"\b(?:he|she|him|her|his|hers|they|them|their|theirs|someone|somebody|person|people|"
+    r"\b(?:he|she|him|her|his|hers|they|them|their|theirs|someone|somebody|"
     r"employee|candidate|referr\w*|referral|friend|colleague|coworker|spouse|partner|"
     r"family|member|relative|contact)\b"
 )
