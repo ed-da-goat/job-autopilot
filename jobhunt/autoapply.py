@@ -268,7 +268,7 @@ class AutoApplyConfig:
     )
 
     def __post_init__(self) -> None:
-        self.daily_cap = min(self.daily_cap, eligibility.AUTOAPPLY_MAX_CAP)
+        self.daily_cap = min(self.daily_cap, eligibility.max_daily_cap())
         self.company_cap = min(self.company_cap, MAX_PER_COMPANY)
         self.company_window_days = max(self.company_window_days, COMPANY_WINDOW_DAYS)
 
@@ -1944,7 +1944,7 @@ def status_summary(
         "today_parked": parked_today,
         "caps": {
             "daily": cfg.daily_cap, "per_company_30d": cfg.company_cap,
-            "max_daily": eligibility.AUTOAPPLY_MAX_CAP,
+            "max_daily": eligibility.max_daily_cap(),
         },
         "dry_runs": total,
         "dry_run_quota": cfg.dry_run_quota,

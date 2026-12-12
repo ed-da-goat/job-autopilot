@@ -33,6 +33,21 @@ def test_daily_cap_is_clamped_to_100_and_defaults_to_25():
     assert eligibility.load_autoapply({"per_company_30d": 3}).per_company_30d == 3
 
 
+def test_env_raises_the_daily_ceiling_to_2500_only_when_valid(monkeypatch):
+    monkeypatch.delenv("JOBHUNT_MAX_DAILY_CAP", raising=False)
+    assert eligibility.max_daily_cap() == 100
+    monkeypatch.setenv("JOBHUNT_MAX_DAILY_CAP", "2500")
+    assert eligibility.max_daily_cap() == 2500
+    assert eligibility.load_autoapply({"daily_cap": 2500}).daily_cap == 2500
+    assert eligibility.load_autoapply({"daily_cap": 9000}).daily_cap == 2500
+    assert autoapply.AutoApplyConfig(daily_cap=2500).daily_cap == 2500
+    for bad in ("2600", "junk", "0", "-5", ""):
+        monkeypatch.setenv("JOBHUNT_MAX_DAILY_CAP", bad)
+        assert eligibility.max_daily_cap() == 100
+        assert eligibility.load_autoapply({"daily_cap": 2500}).daily_cap == 100
+        assert autoapply.AutoApplyConfig(daily_cap=2500).daily_cap == 100
+
+
 ANSWERS = {"first_name": "Taylor", "last_name": "Morgan", "email": "t@example.com", "degree": "BS CS GPA 3.5"}
 
 

@@ -27,7 +27,6 @@ RUN_LOG_REL = "data/autopilot_run.log"
 AUTOAPPLY_REL = "data/autoapply"
 DRY_RUNS_NEEDED = 10
 PRACTICE_LIMIT = 10
-MAX_DAILY = eligibility.AUTOAPPLY_MAX_CAP
 MAX_PER_COMPANY = 3
 DEFAULT_DAILY = 25
 DEFAULT_TIME = "19:00"
@@ -293,9 +292,9 @@ def read_caps() -> dict:
     table = _prefs().get("autoapply")
     table = table if isinstance(table, dict) else {}
     return {
-        "daily": _cap(table.get("daily_cap"), DEFAULT_DAILY, MAX_DAILY),
+        "daily": _cap(table.get("daily_cap"), DEFAULT_DAILY, eligibility.max_daily_cap()),
         "per_company_30d": _cap(table.get("per_company_30d"), MAX_PER_COMPANY, MAX_PER_COMPANY),
-        "max_daily": MAX_DAILY,
+        "max_daily": eligibility.max_daily_cap(),
     }
 
 
@@ -529,7 +528,7 @@ def disarm(conn: sqlite3.Connection) -> dict:
 def save_caps(conn: sqlite3.Connection, payload: object) -> dict:
     body = payload if isinstance(payload, dict) else {}
     errors: dict[str, str] = {}
-    for key, top in (("daily", MAX_DAILY), ("per_company_30d", MAX_PER_COMPANY)):
+    for key, top in (("daily", eligibility.max_daily_cap()), ("per_company_30d", MAX_PER_COMPANY)):
         value = body.get(key)
         if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= top:
             errors[key] = f"Enter a whole number from 1 to {top}."

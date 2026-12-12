@@ -8,6 +8,7 @@ and ambiguous roles are routed to a separate review queue.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import tomllib
@@ -291,6 +292,18 @@ def has_intern_term(title: str) -> bool:
 
 # Hard ceiling on the [autoapply] limits: a config value above this is clamped to it.
 AUTOAPPLY_MAX_CAP = 100
+# One install may raise the ceiling with JOBHUNT_MAX_DAILY_CAP (whole number 1..2500).
+AUTOAPPLY_MAX_CAP_LIMIT = 2500
+
+
+def max_daily_cap() -> int:
+    """The daily-submission ceiling: 100 unless JOBHUNT_MAX_DAILY_CAP holds a whole number 1..2500."""
+    raw = os.environ.get("JOBHUNT_MAX_DAILY_CAP", "").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        return AUTOAPPLY_MAX_CAP
+    return value if 1 <= value <= AUTOAPPLY_MAX_CAP_LIMIT else AUTOAPPLY_MAX_CAP
 
 
 @dataclass(frozen=True)
@@ -310,10 +323,10 @@ SUBMIT_MODES = ("handoff", "click")
 
 
 def _capped(value: object, default: int) -> int:
-    """A cap from config: a whole number clamped to 1..AUTOAPPLY_MAX_CAP, else `default`."""
+    """A cap from config: a whole number clamped to 1..max_daily_cap(), else `default`."""
     if isinstance(value, bool) or not isinstance(value, int):
         return default
-    return max(1, min(value, AUTOAPPLY_MAX_CAP))
+    return max(1, min(value, max_daily_cap()))
 
 
 def load_autoapply(raw: object) -> AutoApplyLimits:

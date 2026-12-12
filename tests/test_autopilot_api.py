@@ -55,6 +55,15 @@ def test_get_state_shape(http):
     assert body["schedule"]["enabled"] is False
 
 
+def test_env_ceiling_lets_caps_save_above_100(http, monkeypatch):
+    assert http.post("/api/autopilot/caps", json={"daily": 2500, "per_company_30d": 3}).status_code == 422
+    monkeypatch.setenv("JOBHUNT_MAX_DAILY_CAP", "2500")
+    ok = http.post("/api/autopilot/caps", json={"daily": 2500, "per_company_30d": 3})
+    assert ok.status_code == 200 and ok.json()["caps"]["daily"] == 2500
+    assert http.get("/api/autopilot").json()["caps"] == {"daily": 2500, "per_company_30d": 3, "max_daily": 2500}
+    assert http.post("/api/autopilot/caps", json={"daily": 2501, "per_company_30d": 3}).status_code == 422
+
+
 def test_caps_save_and_validation(http):
     ok = http.post("/api/autopilot/caps", json={"daily": 40, "per_company_30d": 2})
     assert ok.status_code == 200
