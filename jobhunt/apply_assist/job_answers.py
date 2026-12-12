@@ -162,6 +162,18 @@ def multi_of(digest: Any) -> list[str]:
     return out
 
 
+def sections_of(digest: Any) -> dict[str, str]:
+    """{normalised label: the group heading above it} for the questions a run left unanswered."""
+    out: dict[str, str] = {}
+    for res in getattr(digest, "residual", None) or []:
+        spec = getattr(res, "field", None)
+        key = qa.norm_label(getattr(spec, "label", "") or "") if spec is not None else ""
+        section = " ".join(str(getattr(spec, "section", "") or "").split())
+        if key and section:
+            out[key] = section[:200]
+    return out
+
+
 def menus_of(digest: Any) -> list[str]:
     """The normalised labels of the react-select menus (single or multi) whose options a run
     read: the questions the student picks an exact option for."""

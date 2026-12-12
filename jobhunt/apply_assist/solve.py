@@ -1009,6 +1009,10 @@ def _resolve_one(
 ) -> Resolution:
     if field.kind in _UNSUPPORTED_KINDS:
         return Resolution(field, None, "skip", reason="unsupported field kind")
+    # A menu the scan could not read safely (its options repeat a text, or reading it changed
+    # the field's value) is left to the student whatever else the field is: before every path.
+    if field.disturbed:
+        return Resolution(field, "", "ask", reason="unrecognized field")
 
     classified = classify(field, company)
     key = classified
@@ -1024,6 +1028,20 @@ def _resolve_one(
     if key is None and key_overrides:
         key = key_overrides.get(fingerprint(field))
         overridden = key is not None
+
+    # A legal, test-score or self-ID question inside a group about someone else (an emergency
+    # contact, a reference, a dependent, family) is never answered with the applicant's own.
+    if (
+        autoapply
+        and custom_questions.section_is_other_person(field.section)
+        and (
+            key in SENSITIVE_KEYS
+            or key in custom_questions.LEGAL_JOB_KEYS
+            or custom_questions.is_legal_label(field.label or "")
+            or custom_questions.is_test_score_label(field.label or "")
+        )
+    ):
+        return Resolution(field, key or "", "ask", reason="unrecognized field")
 
     # Sensitive/checkbox/file/cover_letter guards run AFTER the override is
     # applied, so a mapper override can never route around them — the
@@ -1064,8 +1082,6 @@ def _resolve_one(
     # The student's own answer for THIS posting and this exact label beats every rule answer,
     # the legal questions included (v0.1.10). It never reaches a self-ID question (returned
     # above) or a box; provenance.job_source decides whether the click gate lets it out.
-    if autoapply and field.disturbed:
-        return Resolution(field, key or "", "ask", reason="unrecognized field")
     if autoapply and not overridden:
         own = _job_answer(field, answers)
         if own is not None:
@@ -1360,7 +1376,7 @@ def _job_answer(field: FieldSpec, answers: dict[str, str]) -> Resolution | None:
     label = field.label or ""
     key = custom_questions.job_key(pid, label)
     stored = str(answers.get(key) or "").strip()
-    if not stored or custom_questions.job_refusal(label):
+    if not stored or custom_questions.job_refusal(label, field.section):
         return None
     if field.multi:
         picked = job_answers.decode_multi(stored)

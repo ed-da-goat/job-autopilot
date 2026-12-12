@@ -28,6 +28,9 @@ class FieldSpec:
     # Reading the menu changed (or could not confirm) the field's committed value: nothing about
     # it is trusted, so no answer is filled and it is left to the student.
     disturbed: bool = False
+    # The nearest group heading above the field (a fieldset legend, a labelled group, or the
+    # closest h2-h4 or section label in the form): "" when there is none.
+    section: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)

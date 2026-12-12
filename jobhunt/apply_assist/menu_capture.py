@@ -74,8 +74,10 @@ def _with_menu_options(page: Any, spec: FieldSpec) -> FieldSpec:
     shown = [" ".join(str(t).split()) for t in options or []]
     shown = [t for t in shown if t]
     keys = [t.casefold() for t in shown]
-    if not shown or len(shown) > questions._MAX_OPTIONS or len(set(keys)) != len(keys):
-        return spec  # unreadable, too long, or a text the menu repeats: no option is a safe pick
+    if shown and len(set(keys)) != len(keys):
+        return replace(spec, disturbed=True)  # a repeated text: no pick or typing can be trusted
+    if not shown or len(shown) > questions._MAX_OPTIONS:
+        return spec  # unreadable or too long: no options recorded
     return replace(spec, menu_options=shown)
 
 

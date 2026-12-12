@@ -193,6 +193,22 @@ describe("Autopilot", () => {
       { posting_id: 3, id: "custom:auth", value: "No, but I will be in the future" });
   });
 
+  it("shows the group heading above a question", async () => {
+    const label = "Do you hold an active security clearance?";
+    const withJq: AutopilotState = { ...base, job_questions: [
+      { posting_id: 3, company: "Initech", title: "Intern", id: "custom:c", label, kind: "choice", multi: true, section: "Work eligibility",
+        options: ["Yes", "No"] },
+      { posting_id: 3, company: "Initech", title: "Intern", id: "custom:d", label: "Anything else?", kind: "text", section: "Other details", options: [] }] };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, withJq)));
+    render(<Autopilot/>);
+    const heading = await screen.findByText("Work eligibility");
+    expect(heading.compareDocumentPosition(screen.getByRole("group", { name: label }))
+      & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const other = screen.getByText("Other details");
+    expect(other.compareDocumentPosition(screen.getByLabelText("Anything else?"))
+      & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("keeps a free-text box for a question with no captured options", async () => {
     const label = "Which terms are you available?";
     const withJq: AutopilotState = { ...base, job_questions: [

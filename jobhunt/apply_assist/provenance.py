@@ -163,7 +163,7 @@ def job_source(res: Resolution, key: str, value: str, answers: dict[str, str]) -
     stored = _text(getattr(answers, "student", {}), key)
     if not stored or assents(value):
         return ""
-    if questions.job_refusal(label) or _CONSENT_LABEL_RE.search(solve._plain(label)):
+    if questions.job_refusal(label, res.field.section) or _CONSENT_LABEL_RE.search(solve._plain(label)):
         return ""
     options = res.field.options or res.field.menu_options
     recorded = (getattr(answers, "job_options", None) or {}).get(key) or []

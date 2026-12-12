@@ -295,56 +295,22 @@ def job_key(posting_id: int, label: str) -> str:
     return f"{JOB_PREFIX}{int(posting_id)}:{norm_label(label)}"
 
 
-def job_refusal(label: str) -> str:
+def job_refusal(label: str, section: str = "") -> str:
     """Why a question may not be answered even for one posting ("" when it may be): consent,
-    legal and signature statements, essays, a label cut short, one too short to tell what it asks."""
+    legal and signature statements, essays, a label cut short, one too short to tell what it asks.
+    A legal or test-score question is answerable only in the forms `own_legal_form` allows, and
+    never inside a group headed for someone else (`section`)."""
     text = clean_label(label)
     if not norm_label(text):
         return "answer this one on the form yourself."
     why = refusal(custom_key(text), text)
-    if (is_legal_label(text) or is_test_score_label(text)) and _names_another_person(text):
-        return "answer this one on the form yourself: it asks about someone else."
-    # "Citizenship Status" and "SAT Score" are two words, but they say exactly what they ask.
-    if why and "too short" in why and _own_short_subject(text):
-        return ""
+    if is_legal_label(text) or is_test_score_label(text):
+        if section_is_other_person(section) or not own_legal_form(text):
+            return "answer this one on the form yourself: it may ask about someone else."
+        # "Citizenship Status" and "SAT Score" are two words, but they say exactly what they ask.
+        if why and "too short" in why:
+            return ""
     return why
-
-
-# The only words a short label may hold to be exempt from "too short": the subject itself, never
-# a person ("Spouse citizenship"), a qualifier ("Citizenship (dependent)") or another noun
-# ("Sponsor name"). Whole-label match, so no other word rides along.
-_SHORT_SUBJECT_RE = re.compile(
-    r"(?:your |current |country of |country |of |work |us |u s |"
-    r"citizenship|citizen|nationality|status|authorization|authorisation|sponsorship|visa|"
-    r"sat|act|gre|gmat|lsat|mcat|toefl|ielts|score|scores|result|results|composite|total|percentile|\s)+"
-)
-
-
-_OTHER_PERSON_RE = re.compile(
-    r"\b(?:mother|father|parent|sibling|brother|sister|spouse|wife|husband|partner|dependent|"
-    r"child|children|reference|emergency|family|guardian|relative)\w*"
-)
-
-
-def _names_another_person(text: str) -> bool:
-    """Whether the label is about someone other than the applicant (keys.asks_about_someone_else,
-    or a family or reference word): a stored or typed answer of his never describes them."""
-    from jobhunt.apply_assist.keys import asks_about_someone_else
-    from jobhunt.apply_assist.schema import FieldSpec
-
-    plain = " ".join(re.sub(r"[^a-z0-9]+", " ", text.casefold()).split())
-    return bool(_OTHER_PERSON_RE.search(plain)) or asks_about_someone_else(
-        FieldSpec(selector="", kind="text", label=text)
-    )
-
-
-def _own_short_subject(text: str) -> bool:
-    """A short legal or test-score label that asks about the applicant's own: the legal or
-    test-score words are the whole subject."""
-    if not (is_legal_label(text) or is_test_score_label(text)) or _names_another_person(text):
-        return False
-    plain = " ".join(re.sub(r"[^a-z0-9]+", " ", text.casefold()).split())
-    return bool(_SHORT_SUBJECT_RE.fullmatch(plain))
 
 
 # A standardized-test score box ("SAT Score", "ACT Composite Score"): the student's own number.
@@ -354,6 +320,69 @@ _TEST_ACRONYM_RE = re.compile(r"\b(?:SAT|ACT|GRE|GMAT|LSAT|MCAT|TOEFL|IELTS)\b")
 def is_test_score_label(label: str) -> bool:
     text = clean_label(label)
     return bool(_TEST_ACRONYM_RE.search(text) and re.search(r"score|result|composite|percentile", text, re.I))
+
+
+# --- who a legal or test-score question is about ------------------------------------------------
+# A positive allowlist: a legal or test-score label is the student's own to answer only in one of
+# three forms; anything else holding those words is left on the form (deny-lists leaked).
+_LEGAL_NOUN = (
+    r"(?:country of citizenship|citizenship status|citizenship|nationality|work authori[sz]ation|"
+    r"authori[sz]ation to work|work eligibility|visa status|visa sponsorship|sponsorship|"
+    r"(?:sat|act|gre|gmat|lsat|mcat|toefl|ielts)(?: composite| total| math| verbal)? scores?)"
+)
+_HEADING_WORDS = frozenset(
+    "citizenship citizen nationality country of work authorization authorisation sponsorship visa "
+    "us u s the status employment eligibility legal sat act gre gmat lsat mcat toefl ielts score "
+    "scores result results composite total percentile test math verbal".split()
+)
+_OWN_STARTS = re.compile(r"(?:are|do|will|have|can) you\b|what is your " + _LEGAL_NOUN + r"$")
+# Words that may follow "your" in a question about the student himself.
+_YOUR_OK = frozenset(
+    "citizenship nationality work authorization authorisation sponsorship visa status current "
+    "legal country employment eligibility sat act gre gmat lsat mcat toefl ielts composite total "
+    "math verbal score scores residence application employer company job position office "
+    "location".split()
+)
+_ANOTHER_ONE = re.compile(
+    r"\b(?:he|she|him|her|his|hers|they|them|their|theirs|someone|somebody|person|people|"
+    r"employee|candidate|referr\w*|referral|friend|colleague|coworker|spouse|partner|"
+    r"family|member|relative|contact)\b"
+)
+
+
+def own_legal_form(label: str) -> bool:
+    """Whether a legal or test-score label is in a form that asks about the applicant:
+    (a) a bare heading of only legal or test words (plus optional, required, status, ?);
+    (b) "your" directly followed by a legal noun; (c) a question whose subject is the student
+    ("Are you", "Do you", "Will you", "Have you", "Can you", "What is your <legal noun>"), with
+    no possessive and no other person in it."""
+    raw = clean_label(label)
+    low = re.sub(r"\((?:optional|required)\)|\brequired\b|\boptional\b|\*|\?", " ", raw.casefold())
+    plain = " ".join(re.sub(r"[^a-z0-9']+", " ", low).split())
+    words = plain.replace("'", "").split()
+    if words and set(words) <= _HEADING_WORDS:  # (a)
+        return True
+    if re.fullmatch(r"your " + _LEGAL_NOUN, plain):  # (b)
+        return True
+    if "'" in plain or "\u2019" in raw or not _OWN_STARTS.match(plain):  # (c)
+        return False
+    if re.search(r"\b(?:of|for|about)\s+(?!you\b|your\b|the (?:us|united states|u s)\b|a\b|an\b|work|employment)", plain):
+        return False
+    if _ANOTHER_ONE.search(plain):
+        return False
+    return all(m.group(1) in _YOUR_OK for m in re.finditer(r"\byour (\w+)", plain))
+
+
+_OTHER_SECTION_RE = re.compile(
+    r"emergency|reference|referee|dependent|family|spouse|parent|guardian|next of kin|relative|"
+    r"household|sibling|child|beneficiar|co-?sign|guarantor|sponsor(?!ship)",
+    re.I,
+)
+
+
+def section_is_other_person(section: str) -> bool:
+    """Whether a group heading names someone other than the applicant."""
+    return bool(_OTHER_SECTION_RE.search(str(section or "")))
 
 
 # Citizenship and export-control wordings (also provenance._ATTESTATION_RE): the student's own
@@ -426,6 +455,7 @@ def job_questions_of(item: dict) -> list[dict]:
     recorded = item.get("options") if isinstance(item.get("options"), dict) else {}
     multi = {str(m) for m in item.get("multi") or []} if isinstance(item.get("multi"), list) else set()
     menus = {str(m) for m in item.get("menus") or []} if isinstance(item.get("menus"), list) else set()
+    sections = item.get("sections") if isinstance(item.get("sections"), dict) else {}
     found: dict[str, dict] = {}
     for blocker in blockers_of(item):
         q = job_question_from_blocker(blocker)
@@ -437,8 +467,12 @@ def job_questions_of(item: dict) -> list[dict]:
             if not norm_label(label) or is_clipped(label) or job_refusal(label):
                 continue
             q = {"id": custom_key(label), "label": label, "norm": norm_label(label), "kind": "text"}
-        if q["norm"] in found:
+        section = " ".join(str(sections.get(q["norm"]) or "").split())
+        if q["norm"] in found or (
+            section_is_other_person(section) and (is_legal_label(q["label"]) or is_test_score_label(q["label"]))
+        ):
             continue
+        q["section"] = section
         opts = recorded.get(q["norm"])
         q["options"] = [str(o) for o in opts][:_MAX_OPTIONS] if isinstance(opts, list) else []
         q["multi"] = q["norm"] in multi and bool(q["options"])

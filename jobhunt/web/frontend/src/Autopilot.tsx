@@ -17,6 +17,7 @@ export interface JobQuestion {
   posting_id: number; company: string; title: string; id: string; label: string;
   kind: "text" | "choice" | "yesno"; options: string[];
   multi?: boolean; // a menu that takes several options: shown as checkboxes, saved as a list
+  section?: string; // the group heading above the question on the form ("Emergency contact")
   menu?: boolean; // a menu the scan read from the form: one option, shown as radio buttons
 }
 export interface AutopilotState {
@@ -195,6 +196,7 @@ function RadioJobQuestionRow({ q, onState }: { q: JobQuestion; onState: (s: Auto
     if (r.ok) onState(r.state); else setError(r.message || Object.values(r.errors).join(" "));
   }
   return <form onSubmit={save} noValidate className="ap-question">
+    {q.section && <small className="ap-section">{q.section}</small>}
     <fieldset>
       <legend>{q.label}</legend>
       <small>Answer for this job only</small>
@@ -224,6 +226,7 @@ function SingleJobQuestionRow({ q, onState }: { q: JobQuestion; onState: (s: Aut
   }
   return <form onSubmit={save} noValidate className="ap-question">
     <div>
+      {q.section && <small className="ap-section">{q.section}</small>}
       <label htmlFor={inputId}>{q.label}</label>
       <small>Answer for this job only</small>
     </div>
@@ -256,6 +259,7 @@ function MultiJobQuestionRow({ q, onState }: { q: JobQuestion; onState: (s: Auto
     if (r.ok) onState(r.state); else setError(r.message || Object.values(r.errors).join(" "));
   }
   return <form onSubmit={save} noValidate className="ap-question">
+    {q.section && <small className="ap-section">{q.section}</small>}
     <fieldset>
       <legend>{q.label}</legend>
       <small>Answer for this job only. Tick every option that applies.</small>

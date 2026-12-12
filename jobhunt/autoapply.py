@@ -1351,6 +1351,7 @@ class _Run:
             self._job_options = {**getattr(self, "_job_options", {}), cand.posting_id: job_answers.options_of(digest)}
             self._job_multi = {**getattr(self, "_job_multi", {}), cand.posting_id: job_answers.multi_of(digest)}
             self._job_menus = {**getattr(self, "_job_menus", {}), cand.posting_id: job_answers.menus_of(digest)}
+            self._job_sections = {**getattr(self, "_job_sections", {}), cand.posting_id: job_answers.sections_of(digest)}
             drafted = _record_drafts(self.root, digest, cand.company) if self.cfg.handoff else []
             filled = any(not o.error for o in getattr(digest, "filled", None) or [])
             extra: dict[str, Any] = {}
@@ -1671,6 +1672,7 @@ class _Run:
                 "options": getattr(self, "_job_options", {}).get(cand.posting_id, {}),
                 "multi": getattr(self, "_job_multi", {}).get(cand.posting_id, []),
                 "menus": getattr(self, "_job_menus", {}).get(cand.posting_id, []),
+                "sections": getattr(self, "_job_sections", {}).get(cand.posting_id, {}),
                 "at": _stamp(_now()),
             }) + "\n",
         )
@@ -1893,7 +1895,8 @@ def needs_you(
             entry |= {"status": row.get("status") or "", "blockers": list(row.get("blockers") or []),
                       "options": row.get("options") if isinstance(row.get("options"), dict) else {},
                       "multi": row.get("multi") if isinstance(row.get("multi"), list) else [],
-                      "menus": row.get("menus") if isinstance(row.get("menus"), list) else []}
+                      "menus": row.get("menus") if isinstance(row.get("menus"), list) else [],
+                      "sections": row.get("sections") if isinstance(row.get("sections"), dict) else {}}
         out.append(entry)
     return out
 

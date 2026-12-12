@@ -179,6 +179,33 @@ _SCAN_JS = """
 
   function labelFor(el) { return ownLabel(el) || questionLabel(el); }
 
+  // The nearest group heading above a field: the legend of its fieldset, the name of a
+  // labelled group around it, else the closest h2-h4 or section label before it in its form.
+  // Never the field's own label. "" when there is none.
+  const SECTION_HEADINGS = 'h2, h3, h4, [class*="section-header"], [class*="section__title"], ' +
+    '[class*="SectionTitle"], [class*="section-title"], [class*="section-label"]';
+  function sectionOf(el) {
+    for (let node = el.parentElement; node; node = node.parentElement) {
+      if (node.tagName === 'FIELDSET') {
+        const legend = textOf(node.querySelector(':scope > legend'));
+        if (legend) return legend;
+      }
+      if (node.matches('[role=group], [role=radiogroup]')) {
+        const named = labelledByText(node) || squash(node.getAttribute('aria-label'));
+        if (named) return named;
+      }
+    }
+    const scope = el.closest('form') || document;
+    let found = '';
+    for (const node of scope.querySelectorAll(SECTION_HEADINGS)) {
+      if (node.contains(el)) continue;
+      if (!(node.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
+      const text = textOf(node);
+      if (text) found = text;
+    }
+    return found;
+  }
+
 __IS_VISIBLE__
 
   function isRequired(el) {
@@ -213,6 +240,7 @@ __IS_VISIBLE__
           autocomplete: el.getAttribute('autocomplete') || '',
           placeholder: '', required: isRequired(el),
           label: questionLabel(el), options: [], selector: `[name="${CSS.escape(key)}"]`,
+          section: sectionOf(el),
         };
         out.push(radioGroups[key]);
       } else if (isRequired(el)) {
@@ -239,6 +267,7 @@ __IS_VISIBLE__
       label: isCheckbox ? ownLabel(el) : labelFor(el),
       options: [],
       selector: sel,
+      section: sectionOf(el),
     };
 
     if (tag === 'select') {
@@ -575,6 +604,7 @@ def _field_from_raw(entry: dict) -> FieldSpec:
         placeholder=entry.get("placeholder", ""),
         required=bool(entry.get("required", False)),
         options=list(entry.get("options") or []),
+        section=" ".join(str(entry.get("section") or "").split())[:200],
     )
 
 
@@ -1129,6 +1159,9 @@ def _apply_one(
             picked=picks[0] if picks else "",
             source=res.source,
         )
+
+    if field.disturbed:  # the scan could not read this menu safely: nothing is typed or picked
+        return outcome("", False, "menu could not be read safely: answer by hand")
 
     try:
         if res.action == "check":
