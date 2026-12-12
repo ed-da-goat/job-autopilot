@@ -1376,7 +1376,8 @@ def _job_answer(field: FieldSpec, answers: dict[str, str]) -> Resolution | None:
     label = field.label or ""
     key = custom_questions.job_key(pid, label)
     stored = str(answers.get(key) or "").strip()
-    if not stored or custom_questions.job_refusal(label, field.section_text()):
+    has_options = bool(field.menu_options or (field.kind in _CHOICE_KINDS and field.options))
+    if not stored or custom_questions.job_refusal(label, field.section_text(), has_options):
         return None
     # An Ashby widget the scan placed under no heading: the student's own answer is not sent to a
     # legal or test-score question there, since it may sit in a group about someone else.

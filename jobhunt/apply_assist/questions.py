@@ -296,7 +296,7 @@ def job_key(posting_id: int, label: str) -> str:
     return f"{JOB_PREFIX}{int(posting_id)}:{norm_label(label)}"
 
 
-def job_refusal(label: str, section: str = "") -> str:
+def job_refusal(label: str, section: str = "", has_options: bool = False) -> str:
     """Why a question may not be answered even for one posting ("" when it may be): consent,
     legal and signature statements, essays, a label cut short, one too short to tell what it asks.
     A legal or test-score question is answerable only in the forms `own_legal_form` allows, and
@@ -310,7 +310,7 @@ def job_refusal(label: str, section: str = "") -> str:
     ):
         return "answer this one on the form yourself: it asks about you and someone else."
     if is_legal_label(text) or is_test_score_label(text):
-        if section_is_other_person(section) or not own_legal_form(text):
+        if section_is_other_person(section) or not own_legal_form(text, has_options):
             return "answer this one on the form yourself: it may ask about someone else."
         # "Citizenship Status" and "SAT Score" are two words, but they say exactly what they ask.
         if why and "too short" in why:
@@ -363,12 +363,61 @@ _JOINT_RE = re.compile(
 )
 
 
-def own_legal_form(label: str) -> bool:
+_CLAUSE_RE = re.compile(r"\b(?:(?:are|do|will|would|have|can) you|which of the following applies to you)\b")
+# A first-person or certifying word: a statement the student would be swearing to, never his to pick.
+_FIRST_PERSON_RE = re.compile(
+    r"\b(?:i|me|my|mine|myself|certify|certifies|attest|attests|swear|acknowledge\w*|consent\w*|agree\w*)\b"
+)
+# What a leading statement may be about: the role, the company, or the law.
+_STATEMENT_ANCHOR_RE = re.compile(
+    r"\b(?:role|position|job|internship|opportunity|company|office|hq|headquarters|location|"
+    r"we|our|complies|comply|compliance|export|law|laws|government|regulations?|responses|"
+    r"information|technology|materials|eligibility|collaboration|requires?|on ?site|in person)\b"
+)
+_STATEMENT_SPLIT_RE = re.compile(r"(?<=[.?!:;])\s+")
+_OF_FOR_ALLOWED = (
+    r"you\b|your\b|the |this\b|that\b|a\b|an\b|our\b|work|employment|\d|"
+    r"(?:us|u s|united states)\b"
+)
+
+
+def _sentences(raw: str) -> list[str]:
+    """The label's sentences, each as plain lowercase words (apostrophes kept)."""
+    text = re.sub(r"\b(?:u\.\s?s\.?|U\.\s?S\.?)(?=[\s,)]|$)", "us", raw)
+    out = []
+    for part in _STATEMENT_SPLIT_RE.split(text):
+        plain = " ".join(re.sub(r"[^a-z0-9']+", " ", part.casefold()).split())
+        if plain:
+            out.append(plain)
+    return out
+
+
+def _about_someone_else(plain: str) -> bool:
+    return bool(
+        "'" in plain or _JOINT_RE.search(plain) or _ANOTHER_ONE.search(plain)
+        or re.search(r"\b(?:my|me|myself)\b", plain)
+    )
+
+
+def _own_statement(plain: str) -> bool:
+    """A leading statement that is about the role, the company or the law, and about no one else."""
+    if _about_someone_else(plain) or _FIRST_PERSON_RE.search(plain):
+        return False
+    if not _STATEMENT_ANCHOR_RE.search(plain):
+        return False
+    return all(m.group(1) in _YOUR_OK or m.group(1) in {"responses", "response", "answers"}
+               for m in re.finditer(r"\byour (\w+)", plain))
+
+
+def own_legal_form(label: str, has_options: bool = False) -> bool:
     """Whether a legal or test-score label is in a form that asks about the applicant:
     (a) a bare heading of only legal or test words (plus optional, required, status, ?);
     (b) "your" directly followed by a legal noun; (c) a question whose subject is the student
-    ("Are you", "Do you", "Will you", "Have you", "Can you", "What is your <legal noun>"), with
-    no possessive and no other person in it."""
+    (Are/Do/Will/Would/Have/Can you, "which of the following applies to you", "What is your
+    <legal noun>"), with context about the role, place, company or time allowed, and no other
+    person or joint pairing in it; (d) leading statements before a (c) question, every one about
+    the role, company or law; (e) a label made only of (d) statements, answerable only when the
+    field has options to pick from (`has_options`)."""
     raw = clean_label(label)
     low = re.sub(r"\((?:optional|required)\)|\brequired\b|\boptional\b|\*|\?", " ", raw.casefold())
     plain = " ".join(re.sub(r"[^a-z0-9']+", " ", low).split())
@@ -377,14 +426,36 @@ def own_legal_form(label: str) -> bool:
         return True
     if re.fullmatch(r"your " + _LEGAL_NOUN, plain):  # (b)
         return True
-    if "'" in plain or "\u2019" in raw or not _OWN_STARTS.match(plain):  # (c)
+    if "\u2019" in raw or _JOINT_RE.search(raw.casefold()):
         return False
-    if _JOINT_RE.search(raw.casefold()):  # "you or a dependent", "you and your spouse"
+    sentences = _sentences(raw)
+    if not sentences:
         return False
-    if re.search(r"\b(?:of|for|about)\s+(?!you\b|your\b|the (?:us|united states|u s)\b|a\b|an\b|work|employment)", plain):
+    for index, sentence in enumerate(sentences):
+        clause = _CLAUSE_RE.search(sentence)
+        if clause is None:
+            continue
+        # (c) with (d): every sentence before this one, and the words before the clause, are statements.
+        leading = sentences[:index] + ([sentence[: clause.start()].strip(" ,")] if sentence[: clause.start()].strip(" ,") else [])
+        leading = [re.sub(r"\b(?:therefore|so|thus|and)$", "", x).strip(" ,") for x in leading]
+        if not all(_own_statement(x) for x in leading if x):
+            return False
+        rest = " ".join([sentence[clause.start():], *sentences[index + 1:]])
+        return _own_question(rest, raw)
+    # (e) statements only: a menu or radio the student picks one exact option of
+    return has_options and all(_own_statement(x) for x in sentences)
+
+
+def _own_question(plain: str, raw: str) -> bool:
+    """The (c) clause and what follows it: no possessive, other person or joint pairing."""
+    if _about_someone_else(plain) or _FIRST_PERSON_RE.search(plain):
         return False
-    if _ANOTHER_ONE.search(plain):
-        return False
+    if re.search(r"\b(?:of|for|about)\s+(?!" + _OF_FOR_ALLOWED + r")", plain):
+        # "for Formlabs": a company name after "for", straight before the end or a place or time
+        if not re.search(
+            r"\bfor [A-Z][\w&.-]*(?: [A-Z][\w&.-]*)?\s*(?:[?.:,]|$| in\b| as\b| at\b| during\b)", raw
+        ) or re.search(r"\b(?:of|about)\s+(?!" + _OF_FOR_ALLOWED + r")", plain):
+            return False
     return all(m.group(1) in _YOUR_OK for m in re.finditer(r"\byour (\w+)", plain))
 
 
@@ -451,7 +522,7 @@ def _job_blocker(blocker: str) -> tuple[str, str] | None:
     return None
 
 
-def job_question_from_blocker(blocker: str) -> dict | None:
+def job_question_from_blocker(blocker: str, has_options: bool = False) -> dict | None:
     """{id, label, norm, kind} when the student may answer this gate blocker for one posting:
     a question about the company or the posting that the classifier names nothing for, or a
     legal question (sponsorship, work authorization, on site, citizenship, export control),
@@ -460,7 +531,7 @@ def job_question_from_blocker(blocker: str) -> dict | None:
     if parsed is None:
         return None
     label, key = parsed
-    if not norm_label(label) or is_clipped(label) or job_refusal(label):
+    if not norm_label(label) or is_clipped(label) or job_refusal(label, "", has_options):
         return None
     legal = key in LEGAL_JOB_KEYS or (not key and is_legal_label(label))
     if (key and not legal) or not (legal or is_company_dependent(label) or is_test_score_label(label)):
@@ -481,13 +552,16 @@ def job_questions_of(item: dict) -> list[dict]:
     chains = item.get("section_chains") if isinstance(item.get("section_chains"), dict) else {}
     found: dict[str, dict] = {}
     for blocker in blockers_of(item):
-        q = job_question_from_blocker(blocker)
+        listed = _job_blocker(blocker)
+        q = job_question_from_blocker(
+            blocker, bool(listed and recorded.get(norm_label(listed[0])))
+        )
         if q is None:
-            parsed = _job_blocker(blocker)
+            parsed = listed
             if parsed is None or norm_label(parsed[0]) not in multi:
                 continue
             label = parsed[0]
-            if not norm_label(label) or is_clipped(label) or job_refusal(label):
+            if not norm_label(label) or is_clipped(label) or job_refusal(label, "", True):
                 continue
             q = {"id": custom_key(label), "label": label, "norm": norm_label(label), "kind": "text"}
         section = " ".join(str(sections.get(q["norm"]) or "").split())
