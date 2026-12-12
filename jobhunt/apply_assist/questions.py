@@ -363,7 +363,10 @@ _JOINT_RE = re.compile(
 )
 
 
-_CLAUSE_RE = re.compile(r"\b(?:(?:are|do|will|would|have|can) you|which of the following applies to you)\b")
+_CLAUSE_RE = re.compile(
+    r"\b(?:(?:are|do|will|would|have|can) you|which of the following applies to you|what is your "
+    + _LEGAL_NOUN + r")\b"
+)
 # A first-person or certifying word: a statement the student would be swearing to, never his to pick.
 _FIRST_PERSON_RE = re.compile(
     r"\b(?:i|me|my|mine|myself|certify|certifies|attest|attests|swear|acknowledge\w*|consent\w*|agree\w*)\b"
