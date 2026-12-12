@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
-from jobhunt.apply_assist import questions
+from jobhunt.apply_assist import questions, submit_guard
 from jobhunt.apply_assist.schema import FieldSpec
 
 _POLLS = 10  # x fill._OPTION_POLL_S = 1 s to see a menu open on its first option
@@ -23,7 +23,10 @@ _POLLS = 10  # x fill._OPTION_POLL_S = 1 s to see a menu open on its first optio
 
 def capture_menu_options(page: Any, fields: list[FieldSpec]) -> list[FieldSpec]:
     """The same fields, each react-select carrying `menu_options` (the option texts, [] when they
-    could not be read) and `multi` (it takes several options)."""
+    could not be read) and `multi` (it takes several options). Only on a page that has the
+    dry-run submit guard: without it nothing is opened."""
+    if not submit_guard.installed(page):
+        return list(fields)
     out: list[FieldSpec] = []
     for spec in fields:
         try:
@@ -43,7 +46,9 @@ def _with_menu_options(page: Any, spec: FieldSpec) -> FieldSpec:
     if combobox is None:
         return spec
     spec = replace(spec, multi=bool(combobox.get("multi")))
+    before = _committed(loc, fill)
     options: list[str] | None = None
+    opened = False
     try:
         loc.focus(timeout=fill._ACTION_TIMEOUT_MS)
         loc.press("ArrowDown", timeout=fill._ACTION_TIMEOUT_MS)  # opens the menu
@@ -53,19 +58,29 @@ def _with_menu_options(page: Any, spec: FieldSpec) -> FieldSpec:
             if focused:
                 break
             fill._pause(fill._OPTION_POLL_S)
+        state = fill._detect_react_select(loc) or {}
+        opened = bool(focused) or state.get("expanded") is True
         if focused and not fill._menu_is_partial(loc):
             options = fill._menu_options(loc)
     finally:
         try:
-            loc.press("Escape", timeout=fill._ACTION_TIMEOUT_MS)  # closes the menu it opened
+            if opened:  # Escape only closes a menu that is open
+                loc.press("Escape", timeout=fill._ACTION_TIMEOUT_MS)
             loc.blur(timeout=fill._ACTION_TIMEOUT_MS)
         except Exception:  # noqa: BLE001 — a blur from the next field closes it anyway
             pass
-    seen: list[str] = []
-    for text in options or []:
-        text = " ".join(str(text).split())
-        if text and text not in seen:
-            seen.append(text)
-    if not seen or len(seen) > questions._MAX_OPTIONS:
-        return spec
-    return replace(spec, menu_options=seen)
+    if _committed(loc, fill) != before:
+        return replace(spec, disturbed=True)  # reading the menu changed the value: trust nothing
+    shown = [" ".join(str(t).split()) for t in options or []]
+    shown = [t for t in shown if t]
+    keys = [t.casefold() for t in shown]
+    if not shown or len(shown) > questions._MAX_OPTIONS or len(set(keys)) != len(keys):
+        return spec  # unreadable, too long, or a text the menu repeats: no option is a safe pick
+    return replace(spec, menu_options=shown)
+
+
+def _committed(loc: Any, fill: Any) -> tuple:
+    """The field's committed value: the single value text, or the chips of a multi-select."""
+    state = fill._detect_react_select(loc) or {}
+    chips = loc.evaluate(fill._MULTI_CHIPS_JS, timeout=fill._READBACK_TIMEOUT_MS)
+    return (str(state.get("value") or ""), tuple(str(c) for c in chips or []))

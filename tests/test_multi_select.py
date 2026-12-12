@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from jobhunt import autopilot_state, db
-from jobhunt.apply_assist import fill, job_answers, menu_capture, provenance, solve, submit
+from jobhunt.apply_assist import fill, job_answers, menu_capture, provenance, solve, submit, submit_guard
 from jobhunt.apply_assist import questions as qa
 from jobhunt.apply_assist.schema import FieldSpec, Resolution, TriageDigest
 from tests.test_autopilot_api import http  # noqa: F401  # the fixture
@@ -108,15 +108,19 @@ _SIM = r"""
     draw();
     window.__pick = window.__pick || {};
     window.__pick[id] = (text) => { chosen.push(text); draw(); };
+    window.__clear = window.__clear || {};
+    window.__clear[id] = () => { chosen.length = 0; draw(); };
   }
 }
 """
 
 
-def _load(page, **chosen):
+def _load(page, city_options=None, guard=True, **chosen):
+    if guard:
+        submit_guard.install(page)  # every run page has the dry-run guard before its first load
     page.set_content(FORM.read_text())
     cfg = {
-        IDS[CITIES]: {"options": CITY_OPTIONS, "chosen": chosen.get("cities", [])},
+        IDS[CITIES]: {"options": city_options or CITY_OPTIONS, "chosen": chosen.get("cities", [])},
         IDS[LANGS]: {"options": LANG_OPTIONS},
         IDS[AUTH]: {"options": AUTH_OPTIONS},
     }
@@ -262,6 +266,7 @@ def test_the_scan_reads_every_menu_on_a_real_form_without_changing_a_value(page,
 
 def test_a_menu_that_does_not_open_records_no_options(page, fast_waits, monkeypatch):
     monkeypatch.setattr(menu_capture, "_POLLS", 2)
+    submit_guard.install(page)
     page.set_content(FORM.read_text())
     page.evaluate(_SIM, {IDS[CITIES]: {"options": []}})
     spec = _spec(fill.scan_fields(page, autoapply=True), CITIES)

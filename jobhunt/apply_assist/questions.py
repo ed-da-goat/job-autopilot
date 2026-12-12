@@ -302,10 +302,49 @@ def job_refusal(label: str) -> str:
     if not norm_label(text):
         return "answer this one on the form yourself."
     why = refusal(custom_key(text), text)
+    if (is_legal_label(text) or is_test_score_label(text)) and _names_another_person(text):
+        return "answer this one on the form yourself: it asks about someone else."
     # "Citizenship Status" and "SAT Score" are two words, but they say exactly what they ask.
-    if why and "too short" in why and (is_legal_label(text) or is_test_score_label(text)):
+    if why and "too short" in why and _own_short_subject(text):
         return ""
     return why
+
+
+# The only words a short label may hold to be exempt from "too short": the subject itself, never
+# a person ("Spouse citizenship"), a qualifier ("Citizenship (dependent)") or another noun
+# ("Sponsor name"). Whole-label match, so no other word rides along.
+_SHORT_SUBJECT_RE = re.compile(
+    r"(?:your |current |country of |country |of |work |us |u s |"
+    r"citizenship|citizen|nationality|status|authorization|authorisation|sponsorship|visa|"
+    r"sat|act|gre|gmat|lsat|mcat|toefl|ielts|score|scores|result|results|composite|total|percentile|\s)+"
+)
+
+
+_OTHER_PERSON_RE = re.compile(
+    r"\b(?:mother|father|parent|sibling|brother|sister|spouse|wife|husband|partner|dependent|"
+    r"child|children|reference|emergency|family|guardian|relative)\w*"
+)
+
+
+def _names_another_person(text: str) -> bool:
+    """Whether the label is about someone other than the applicant (keys.asks_about_someone_else,
+    or a family or reference word): a stored or typed answer of his never describes them."""
+    from jobhunt.apply_assist.keys import asks_about_someone_else
+    from jobhunt.apply_assist.schema import FieldSpec
+
+    plain = " ".join(re.sub(r"[^a-z0-9]+", " ", text.casefold()).split())
+    return bool(_OTHER_PERSON_RE.search(plain)) or asks_about_someone_else(
+        FieldSpec(selector="", kind="text", label=text)
+    )
+
+
+def _own_short_subject(text: str) -> bool:
+    """A short legal or test-score label that asks about the applicant's own: the legal or
+    test-score words are the whole subject."""
+    if not (is_legal_label(text) or is_test_score_label(text)) or _names_another_person(text):
+        return False
+    plain = " ".join(re.sub(r"[^a-z0-9]+", " ", text.casefold()).split())
+    return bool(_SHORT_SUBJECT_RE.fullmatch(plain))
 
 
 # A standardized-test score box ("SAT Score", "ACT Composite Score"): the student's own number.

@@ -25,6 +25,9 @@ class FieldSpec:
     # answer (solve._job_answer, provenance.job_source) reads it.
     menu_options: list[str] = field(default_factory=list)
     multi: bool = False  # a react-select that takes several options
+    # Reading the menu changed (or could not confirm) the field's committed value: nothing about
+    # it is trusted, so no answer is filled and it is left to the student.
+    disturbed: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)

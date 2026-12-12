@@ -1064,6 +1064,8 @@ def _resolve_one(
     # The student's own answer for THIS posting and this exact label beats every rule answer,
     # the legal questions included (v0.1.10). It never reaches a self-ID question (returned
     # above) or a box; provenance.job_source decides whether the click gate lets it out.
+    if autoapply and field.disturbed:
+        return Resolution(field, key or "", "ask", reason="unrecognized field")
     if autoapply and not overridden:
         own = _job_answer(field, answers)
         if own is not None:
