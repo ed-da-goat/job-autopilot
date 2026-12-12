@@ -31,6 +31,15 @@ class FieldSpec:
     # The nearest group heading above the field (a fieldset legend, a labelled group, or the
     # closest h2-h4 or section label in the form): "" when there is none.
     section: str = ""
+    # Every group heading around it, innermost to outermost (`section` is the first). A heading
+    # that names someone else anywhere in the chain counts.
+    sections: list[str] = field(default_factory=list)
+    # An Ashby widget the scan could place under no heading: where it sits is not known.
+    section_unknown: bool = False
+
+    def section_text(self) -> str:
+        """All its headings in one string, for the check on who a group is about."""
+        return " | ".join([*self.sections, self.section])
 
     def to_dict(self) -> dict:
         return asdict(self)

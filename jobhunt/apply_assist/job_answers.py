@@ -162,15 +162,36 @@ def multi_of(digest: Any) -> list[str]:
     return out
 
 
+def _chain_of(spec: Any) -> list[str]:
+    chain = [" ".join(str(h).split()) for h in (getattr(spec, "sections", None) or [])]
+    chain = [h for h in chain if h]
+    own = " ".join(str(getattr(spec, "section", "") or "").split())
+    return chain or ([own] if own else [])
+
+
 def sections_of(digest: Any) -> dict[str, str]:
-    """{normalised label: the group heading above it} for the questions a run left unanswered."""
+    """{normalised label: the heading to show above it} for the questions a run left
+    unanswered: the outermost heading that is not the label, then the inner one if different."""
     out: dict[str, str] = {}
     for res in getattr(digest, "residual", None) or []:
         spec = getattr(res, "field", None)
         key = qa.norm_label(getattr(spec, "label", "") or "") if spec is not None else ""
-        section = " ".join(str(getattr(spec, "section", "") or "").split())
-        if key and section:
-            out[key] = section[:200]
+        chain = _chain_of(spec) if spec is not None else []
+        if key and chain:
+            inner, outer = chain[0], chain[-1]
+            out[key] = (outer if outer == inner else f"{outer} > {inner}")[:200]
+    return out
+
+
+def section_chains_of(digest: Any) -> dict[str, list[str]]:
+    """{normalised label: every heading around it, innermost first}, for the other-person check."""
+    out: dict[str, list[str]] = {}
+    for res in getattr(digest, "residual", None) or []:
+        spec = getattr(res, "field", None)
+        key = qa.norm_label(getattr(spec, "label", "") or "") if spec is not None else ""
+        chain = _chain_of(spec) if spec is not None else []
+        if key and chain:
+            out[key] = chain
     return out
 
 

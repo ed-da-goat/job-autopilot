@@ -304,6 +304,10 @@ def job_refusal(label: str, section: str = "") -> str:
     if not norm_label(text):
         return "answer this one on the form yourself."
     why = refusal(custom_key(text), text)
+    if _JOINT_RE.search(text.casefold()) and re.search(
+        r"sponsor|citizen|visa|authori[sz]|nationalit|green ?card|clearance|export", text, re.I
+    ):
+        return "answer this one on the form yourself: it asks about you and someone else."
     if is_legal_label(text) or is_test_score_label(text):
         if section_is_other_person(section) or not own_legal_form(text):
             return "answer this one on the form yourself: it may ask about someone else."
@@ -350,6 +354,13 @@ _ANOTHER_ONE = re.compile(
 )
 
 
+# "you" paired with anyone else in one question.
+_JOINT_RE = re.compile(
+    r"\byou\s*(?:or|and|&|/|,\s*(?:or|and))\b|\byou\s*/\s*your\b|\byou\s*&|\bor\s+(?:anyone|any|your)\b|"
+    r"\band\s+your\b|\byou\s+or\b"
+)
+
+
 def own_legal_form(label: str) -> bool:
     """Whether a legal or test-score label is in a form that asks about the applicant:
     (a) a bare heading of only legal or test words (plus optional, required, status, ?);
@@ -366,6 +377,8 @@ def own_legal_form(label: str) -> bool:
         return True
     if "'" in plain or "\u2019" in raw or not _OWN_STARTS.match(plain):  # (c)
         return False
+    if _JOINT_RE.search(raw.casefold()):  # "you or a dependent", "you and your spouse"
+        return False
     if re.search(r"\b(?:of|for|about)\s+(?!you\b|your\b|the (?:us|united states|u s)\b|a\b|an\b|work|employment)", plain):
         return False
     if _ANOTHER_ONE.search(plain):
@@ -374,8 +387,10 @@ def own_legal_form(label: str) -> bool:
 
 
 _OTHER_SECTION_RE = re.compile(
-    r"emergency|reference|referee|dependent|family|spouse|parent|guardian|next of kin|relative|"
-    r"household|sibling|child|beneficiar|co-?sign|guarantor|sponsor(?!ship)",
+    r"\b(?:emergency|contact person|roommates?|guardians?|beneficiar(?:y|ies)|co-?signers?|"
+    r"cosigners?|guarantors?|households?|next of kin|dependents?|child|children|sons?|daughters?|"
+    r"siblings?|partners?|spouses?|parents?|relatives?|referrers?|referees?|references?|"
+    r"family|families|sponsors?)\b",
     re.I,
 )
 
@@ -456,6 +471,7 @@ def job_questions_of(item: dict) -> list[dict]:
     multi = {str(m) for m in item.get("multi") or []} if isinstance(item.get("multi"), list) else set()
     menus = {str(m) for m in item.get("menus") or []} if isinstance(item.get("menus"), list) else set()
     sections = item.get("sections") if isinstance(item.get("sections"), dict) else {}
+    chains = item.get("section_chains") if isinstance(item.get("section_chains"), dict) else {}
     found: dict[str, dict] = {}
     for blocker in blockers_of(item):
         q = job_question_from_blocker(blocker)
@@ -468,8 +484,9 @@ def job_questions_of(item: dict) -> list[dict]:
                 continue
             q = {"id": custom_key(label), "label": label, "norm": norm_label(label), "kind": "text"}
         section = " ".join(str(sections.get(q["norm"]) or "").split())
+        chain = " | ".join([section, *[str(h) for h in chains.get(q["norm"]) or []]])
         if q["norm"] in found or (
-            section_is_other_person(section) and (is_legal_label(q["label"]) or is_test_score_label(q["label"]))
+            section_is_other_person(chain) and (is_legal_label(q["label"]) or is_test_score_label(q["label"]))
         ):
             continue
         q["section"] = section

@@ -108,6 +108,47 @@ _IS_VISIBLE_JS = """
   }
 """
 
+# The chain of group headings around a field, innermost to outermost: fieldset legends and
+# labelled groups it sits in, then the h2-h4 (nested by level) or section labels before it in its
+# form. A heading equal to the field's own label is dropped. Shared by both scans.
+_SECTIONS_JS = r"""
+  const SECTION_HEADINGS = 'h2, h3, h4, [class*="section-header"], [class*="section__title"], ' +
+    '[class*="SectionTitle"], [class*="section-title"], [class*="section-label"]';
+  function sectionChain(el, own) {
+    const sq = (t) => (t || '').replace(/\s+/g, ' ').trim();
+    const tx = (n) => (n ? sq(n.innerText || n.textContent) : '');
+    const nk = (t) => sq(t).toLowerCase().replace(/[\s*\u2731:?]+$/g, '');
+    const ownKey = nk(own);
+    const chain = [];
+    const add = (text) => {
+      const t = sq(text).slice(0, 200);
+      if (!t || nk(t) === ownKey || chain.some((c) => nk(c) === nk(t))) return;
+      chain.push(t);
+    };
+    for (let node = el.parentElement; node; node = node.parentElement) {
+      if (node.tagName === 'FIELDSET') add(tx(node.querySelector(':scope > legend')));
+      if (node.matches('[role=group], [role=radiogroup]')) {
+        const ids = (node.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+        add(ids.map((id) => tx(document.getElementById(id))).join(' ') || node.getAttribute('aria-label'));
+      }
+    }
+    const scope = el.closest('form') || document;
+    const stack = [];
+    for (const node of scope.querySelectorAll(SECTION_HEADINGS)) {
+      if (node.contains(el)) continue;
+      if (!(node.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
+      const text = tx(node);
+      if (!text) continue;
+      const m = /^H([2-4])$/.exec(node.tagName);
+      const level = m ? Number(m[1]) : 5;
+      while (stack.length && stack[stack.length - 1].level >= level) stack.pop();
+      stack.push({ level, text });
+    }
+    for (let i = stack.length - 1; i >= 0; i--) add(stack[i].text);
+    return chain.slice(0, 8);
+  }
+"""
+
 _SCAN_JS = """
 () => {
   const out = [];
@@ -179,32 +220,7 @@ _SCAN_JS = """
 
   function labelFor(el) { return ownLabel(el) || questionLabel(el); }
 
-  // The nearest group heading above a field: the legend of its fieldset, the name of a
-  // labelled group around it, else the closest h2-h4 or section label before it in its form.
-  // Never the field's own label. "" when there is none.
-  const SECTION_HEADINGS = 'h2, h3, h4, [class*="section-header"], [class*="section__title"], ' +
-    '[class*="SectionTitle"], [class*="section-title"], [class*="section-label"]';
-  function sectionOf(el) {
-    for (let node = el.parentElement; node; node = node.parentElement) {
-      if (node.tagName === 'FIELDSET') {
-        const legend = textOf(node.querySelector(':scope > legend'));
-        if (legend) return legend;
-      }
-      if (node.matches('[role=group], [role=radiogroup]')) {
-        const named = labelledByText(node) || squash(node.getAttribute('aria-label'));
-        if (named) return named;
-      }
-    }
-    const scope = el.closest('form') || document;
-    let found = '';
-    for (const node of scope.querySelectorAll(SECTION_HEADINGS)) {
-      if (node.contains(el)) continue;
-      if (!(node.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
-      const text = textOf(node);
-      if (text) found = text;
-    }
-    return found;
-  }
+__SECTIONS__
 
 __IS_VISIBLE__
 
@@ -240,7 +256,7 @@ __IS_VISIBLE__
           autocomplete: el.getAttribute('autocomplete') || '',
           placeholder: '', required: isRequired(el),
           label: questionLabel(el), options: [], selector: `[name="${CSS.escape(key)}"]`,
-          section: sectionOf(el),
+          sections: sectionChain(el, questionLabel(el)),
         };
         out.push(radioGroups[key]);
       } else if (isRequired(el)) {
@@ -267,7 +283,7 @@ __IS_VISIBLE__
       label: isCheckbox ? ownLabel(el) : labelFor(el),
       options: [],
       selector: sel,
-      section: sectionOf(el),
+      sections: sectionChain(el, isCheckbox ? ownLabel(el) : labelFor(el)),
     };
 
     if (tag === 'select') {
@@ -279,7 +295,7 @@ __IS_VISIBLE__
 
   return out;
 }
-""".replace("__IS_VISIBLE__", _IS_VISIBLE_JS)
+""".replace("__IS_VISIBLE__", _IS_VISIBLE_JS).replace("__SECTIONS__", _SECTIONS_JS)
 
 
 # Ashby's own widgets, for the armed lane's second scan pass (`scan_fields(autoapply=True)`).
@@ -315,6 +331,8 @@ _ASHBY_SCAN_JS = r"""
   function squash(text) { return (text || '').replace(/\s+/g, ' ').trim(); }
 
   function textOf(node) { return node ? squash(node.innerText || node.textContent) : ''; }
+
+__SECTIONS__
 
 __IS_VISIBLE__
 
@@ -399,6 +417,7 @@ __IS_VISIBLE__
       required: titleRequired(title), label: textOf(title), options: ['Yes', 'No'],
       selector: `${css.yesno} >> nth=${index}`,
       replaces: paired ? selectorFor(paired) : null,
+      sections: sectionChain(group, textOf(title)),
     });
   });
 
@@ -417,6 +436,7 @@ __IS_VISIBLE__
       required: titleRequired(title) || inputs.some(isRequired), label: textOf(title),
       options: inputs.map((el) => ownLabel(el) || el.value || '').filter(Boolean),
       selector: `[name="${CSS.escape(name)}"]`, replaces: null,
+      sections: sectionChain(group, textOf(title)),
     });
   }
 
@@ -441,6 +461,7 @@ __IS_VISIBLE__
         required: starred || isRequired(el),
         label: titleText && own && !own.includes(titleText) ? own + sep + titleText : (own || titleText),
         options: [], selector, replaces: null,
+        sections: sectionChain(el, titleText),
       });
     }
   }
@@ -456,13 +477,14 @@ __IS_VISIBLE__
         placeholder: el.getAttribute('placeholder') || '',
         required: titleRequired(title) || isRequired(el), label: textOf(title), options: [],
         selector: `${selector} >> nth=${index}`, replaces: selectorFor(el),
+        sections: sectionChain(el, textOf(title)),
       });
     });
   }
 
   return out;
 }
-""".replace("__IS_VISIBLE__", _IS_VISIBLE_JS)
+""".replace("__IS_VISIBLE__", _IS_VISIBLE_JS).replace("__SECTIONS__", _SECTIONS_JS)
 
 
 _FIELD_COUNT_JS = (
@@ -594,6 +616,12 @@ def _field_from_raw(entry: dict) -> FieldSpec:
     else:
         kind = _KIND_MAP.get(el_type, "text")
 
+    raw_chain = entry.get("sections")
+    chain = [
+        " ".join(str(h).split())[:200]
+        for h in (raw_chain if isinstance(raw_chain, list) else [entry.get("section")])
+        if str(h or "").strip()
+    ]
     return FieldSpec(
         selector=entry.get("selector") or "",
         kind=kind,
@@ -604,7 +632,10 @@ def _field_from_raw(entry: dict) -> FieldSpec:
         placeholder=entry.get("placeholder", ""),
         required=bool(entry.get("required", False)),
         options=list(entry.get("options") or []),
-        section=" ".join(str(entry.get("section") or "").split())[:200],
+        sections=chain,
+        section=chain[0] if chain else "",
+        # An Ashby widget whose scan found no heading at all: where it sits is unknown.
+        section_unknown=("replaces" in entry and "sections" in entry and not chain),
     )
 
 
