@@ -1082,7 +1082,7 @@ def _verify_one(
         readback, react_select = _read_back_state(page, outcome.field)
     except Exception as exc:  # noqa: BLE001 — a field that cannot be re-read is not verified
         return replace(outcome, committed=False, error=f"verify read failed: {exc}")
-    place = solve.is_place_key(res.semantic_key)
+    place = solve.is_place_key(res.semantic_key) or is_term_text(outcome.value)
     if not _matches(outcome.value, readback, react_select, outcome.picked, place=place):
         lane = {"autoapply": True} if autoapply else {}
         return _apply_one(page, res, settle_ms, **lane)  # the one and only retry
@@ -1105,7 +1105,7 @@ def _apply_one(
 ) -> FillOutcome:
     field = res.field
     expected = res.value or ""
-    place = solve.is_place_key(res.semantic_key)  # location / country / the posting's city: see solve.same_place
+    place = solve.is_place_key(res.semantic_key) or is_term_text(expected)  # location / country / the posting's city: see solve.same_place
     picks: list[str] = []  # the option text a Tab committed in this call, if one did
     widget = _widget(field)  # "" unless the autoapply scan found it in an Ashby widget
 
@@ -1224,7 +1224,55 @@ def _option_matches(want_norm: str, option_text: Any, *, place: bool = False) ->
     if not want_norm:
         return False
     bare = _DIAL_CODE.sub("", option, count=1)
-    return bare == want_norm or (place and solve.same_place(want_norm, bare))
+    return bare == want_norm or (
+        place
+        and (
+            solve.same_place(want_norm, bare)
+            or _same_term(want_norm, bare)
+            or _same_city(want_norm, bare)
+        )
+    )
+
+
+# A stored term, graduation month or year ("Summer 2027", "May 2029", "05/2029", "2029"):
+# a menu may spell it with a clarifying date range ("Summer 2027 (May - August)"), and
+# that is still the answer.
+_TERM_WORDS = r"(?:spring|summer|fall|autumn|winter)"
+_MONTH_WORDS = (
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+    r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+)
+_TERM_TEXT_RE = re.compile(
+    rf"(?:{_TERM_WORDS}|{_MONTH_WORDS}\.?,?)\s+\d{{4}}|\d{{1,2}}\s*/\s*\d{{4}}|\d{{4}}"
+)
+_TRAILING_NOTE_RE = re.compile(r"\s*\(([^()]*)\)\s*$")
+_NEGATING_NOTE_RE = re.compile(
+    r"\b(?:not|no|never|unavailable|closed|full|waitlist\w*|cancel\w*|except|only)\b"
+)
+
+
+def is_term_text(text: Any) -> bool:
+    """Whether `text` is nothing but a season, month or year with its year."""
+    return _TERM_TEXT_RE.fullmatch(_norm(text)) is not None
+
+
+def _same_term(want_norm: str, option_bare: str) -> bool:
+    """The option is the stored term, graduation month or year: equal once ONE trailing
+    parenthetical note is removed (never one that negates). Never another year or season."""
+    if not is_term_text(want_norm):
+        return False
+    stripped = option_bare
+    note = _TRAILING_NOTE_RE.search(option_bare)
+    if note and not _NEGATING_NOTE_RE.search(note.group(1)):
+        stripped = option_bare[: note.start()].strip()
+    return stripped == want_norm
+
+
+def _same_city(want_norm: str, option_bare: str) -> bool:
+    """A "Atlanta, GA" answer against an option that is the bare city "Atlanta" (the menu
+    shows no state): equal to the city part only, and only for a "city, state" answer."""
+    parts = [part.strip() for part in want_norm.split(",")]
+    return len(parts) == 2 and bool(parts[0]) and bool(parts[1]) and option_bare == parts[0]
 
 
 def _matches(
@@ -1587,6 +1635,25 @@ def _commit_react_select(
         focused = _arrow_down(loc, focused)
         if _norm(focused) == first:  # wrapped around: every option has been seen
             break
+    if place and searchable and not first and "," in expected and not crowded:
+        # A typeahead that filters on text finds no "Atlanta, GA" (its options spell the
+        # state out): look again with the city alone. The same rules decide what Tab may take.
+        city = expected.split(",")[0].strip()
+        if city:
+            loc.fill(city, timeout=_ACTION_TIMEOUT_MS)
+            focused = _wait_for_focused_option(loc)
+            first = _norm(focused)
+            for presses in range(_MAX_ARROW_PRESSES + 1):
+                if focused and acceptable(focused):
+                    loc.press("Tab", timeout=_ACTION_TIMEOUT_MS)
+                    if picked is not None:
+                        picked.append(focused)
+                    return ""
+                if not focused or presses == _MAX_ARROW_PRESSES:
+                    break
+                focused = _arrow_down(loc, focused)
+                if _norm(focused) == first:
+                    break
     if searchable:
         loc.fill("", timeout=_ACTION_TIMEOUT_MS)  # clear the filter; blur selects nothing
     # Two options spelling the place is not "no option": the place is in the

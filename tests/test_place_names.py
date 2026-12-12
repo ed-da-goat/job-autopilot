@@ -739,15 +739,16 @@ def test_the_one_option_that_spells_the_place_is_tabbed():
     assert box.keys == ["ArrowDown", "Tab"]  # past Atlanta, TX; never Enter
 
 
-def test_a_static_list_that_filters_by_the_full_text_shows_nothing_to_pick():
-    # The residual: fill() puts "Atlanta, Georgia" in the box, a contains-filter
-    # finds no option with that text, so there is nothing focused to accept.
+def test_a_static_list_that_filters_by_the_full_text_is_asked_again_with_the_city_alone():
+    # fill() puts "Atlanta, Georgia" in the box, a contains-filter finds no option with that
+    # text; since 2026-12-12 the city alone is typed next and the one option that spells the
+    # place is taken.
     box = _PlaceBox(["Athens, GA, USA", "Atlanta, GA, USA"])
     problem, picks = _place_commit(box, "Atlanta, Georgia")
-    assert problem == "no option exactly matching 'Atlanta, Georgia'"
-    assert picks == []
-    assert box.selected == ""
-    assert "Tab" not in box.keys
+    assert problem == ""
+    assert picks == ["Atlanta, GA, USA"]
+    assert box.selected == "Atlanta, GA, USA"
+    assert box.typed[:2] == ["Atlanta, Georgia", "Atlanta"]
 
 
 def test_two_options_that_spell_the_place_commit_nothing():
@@ -1098,7 +1099,8 @@ def test_the_country_is_committed_when_the_menu_has_no_option_for_the_city():
     assert (outcome.readback, outcome.picked) == ("United States of America",) * 2
     assert box.selected == "United States of America"
     assert box.keys == ["ArrowDown", "Tab"]  # past the islands to the country; never Enter
-    assert box.typed == ["Atlanta, Georgia", "", "United States"]  # city, its cleanup, country
+    # city, the city alone (2026-12-12), its cleanup, country
+    assert box.typed == ["Atlanta, Georgia", "Atlanta", "", "United States"]
 
 
 def test_the_verify_pass_keeps_the_country_that_held():
@@ -1143,7 +1145,8 @@ def test_a_menu_with_neither_the_city_nor_the_country_commits_nothing(options):
     assert outcome.value == "Atlanta, Georgia"
     assert (outcome.picked, box.selected) == ("", "")
     assert "Tab" not in box.keys
-    assert box.typed == ["Atlanta, Georgia", "", "United States", ""]  # tried, cleaned up twice
+    # the city, the city alone, cleaned up, the country, cleaned up
+    assert box.typed == ["Atlanta, Georgia", "Atlanta", "", "United States", ""]
 
 
 def test_two_options_that_spell_the_city_never_try_the_country():

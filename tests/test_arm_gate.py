@@ -180,7 +180,7 @@ def test_ten_reviewable_runs_with_one_complete_arm_and_are_honored(conn, root):
         (good_runs("blocked", reviewable=False), 0),  # sign-in walls, CAPTCHAs
         (good_runs("blocked"), 9),  # nothing complete: the last place stays open
         ([run_entry(i) for i in range(10)], 4),  # one job site
-        (good_runs(company="acme"), 1),  # one company
+        (good_runs(company="acme"), 3),  # one company: its live cap of 3, not the ten
         ([run_entry(1)] * 10, 1),  # one posting
     ],
 )

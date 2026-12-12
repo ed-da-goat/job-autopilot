@@ -520,6 +520,23 @@ def dry_progress(state: dict[str, Any], cfg: AutoApplyConfig) -> DryProgress:
         per_company[company] += 1
         complete = complete or entry["status"] == "dry_run_ok"
     quota = cfg.dry_run_quota
+    # Places still open after one run per company: another posting at an already practised
+    # company fills one (a run records one only after every matched company was practised,
+    # see _Run._loop). Same rules otherwise (a filled form, one posting once, the per-site
+    # limit), and no company past its live cap.
+    for entry in runs:
+        if len(seen) >= quota:
+            break
+        pid = str(entry.get("posting_id"))
+        company = normalize_company(str(entry.get("company") or ""))
+        if pid in seen or per_ats[entry["ats"]] >= cfg.dry_run_per_ats:
+            continue
+        if company and per_company[company] >= max(cfg.dry_company_cap, cfg.company_cap):
+            continue
+        seen.add(pid)
+        per_ats[entry["ats"]] += 1
+        per_company[company] += 1
+        complete = complete or entry["status"] == "dry_run_ok"
     # With none complete the last place stays open, so the count never reads as ready.
     done = len(seen) if complete else min(len(seen), max(quota - 1, 0))
     missing = ""
@@ -933,6 +950,8 @@ class _Run:
         self.outcomes: list[dict[str, Any]] = []
         self.company_counts: Counter[str] = Counter()
         self.dry_company_counts: Counter[str] = Counter()  # dry mode: attempts, state.json + run
+        self.dry_revisit = False  # practice's one extra pass over already practised companies
+        self.dry_cap_skipped: list[_Candidate] = []  # what that pass looks at again
         # Run-local, never persisted: browser attempts per company this run (any outcome), and
         # companies whose form blocked on a question only a human can answer.
         self.company_attempts: Counter[str] = Counter()
@@ -1026,12 +1045,17 @@ class _Run:
                 self.stop, self.aborted = halt
                 return
             if not queue:
+                if self._practice_may_revisit_companies():
+                    queue = deque(self.dry_cap_skipped)
+                    continue
                 self.stop = self._exhausted_reason()
                 return
             cand = queue.popleft()
             reason = self._skip_reason(cand)
             if reason is not None:
                 self.skips[reason] += 1
+                if reason == "dry_company_cap" and not self.dry_revisit:
+                    self.dry_cap_skipped.append(cand)
                 continue
             own_only = self._own_resume_only()
             if not own_only and self._needs_tailor(cand) and self.tailor_calls >= self.tailor_cap:
@@ -1085,6 +1109,18 @@ class _Run:
         if self.blocked_streak >= self.cfg.max_consecutive_blocked:
             return f"{self.blocked_streak} blocked in a row, last: {self.last_blocker}", True
         return None
+
+    def _practice_may_revisit_companies(self) -> bool:
+        """Practice only: every posting left in the pool was passed over because its company was
+        already practised, and practice still needs runs (the caller halts before this when it
+        does not). Then one more pass may take another posting at a practised company. It still
+        counts only once it reached a filled form, and every other skip and cap stands. The
+        practice limit, the per-site limit and the live caps are not touched. Once per run."""
+        if self.armed or self.dry_revisit or not self.skips.get("dry_company_cap"):
+            return False
+        self.dry_revisit = True
+        del self.skips["dry_company_cap"]  # counted again, one by one, in the extra pass
+        return True
 
     def _exhausted_reason(self) -> str:
         reason = "pool exhausted"
@@ -1149,7 +1185,11 @@ class _Run:
                 for e in state["dry_runs"]
             ):
                 return "already_dry_run"
-            if name and self.dry_company_counts[name] >= self.cfg.dry_company_cap:
+            if (
+                name
+                and self.dry_company_counts[name] >= self.cfg.dry_company_cap
+                and not (self.dry_revisit and self.dry_company_counts[name] < self.cfg.company_cap)
+            ):
                 return "dry_company_cap"
             progress = dry_progress(state, self.cfg)
             # Until one run is complete, a full site is still tried: a complete form there

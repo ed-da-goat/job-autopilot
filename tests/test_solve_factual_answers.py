@@ -777,7 +777,9 @@ def test_the_company_site_or_other_rule_takes_other_only_when_no_site_is_named()
     assert pick("company_site_or_other", args, ["Company website", "LinkedIn", "Other"]) == "Company website"
     assert pick("company_site_or_other", args, ["Friend", "Other"]) == "Other"
     assert pick("company_site_or_other", args, ["LinkedIn", "Indeed", "Other"]) == "Other"
-    assert pick("company_site_or_other", args, ["DV Website", "Other"]) is None
+    # 2026-12-12: the posting's own company named before "Website" is its own site.
+    assert pick("company_site_or_other", args, ["DV Website", "Other"]) == "DV Website"
+    assert pick("company_site_or_other", args, ["Veeva Website", "Other"]) is None
     assert pick("company_site_or_other", args, ["Careers page", "Other"]) == "Careers page"
     assert pick("company_site_or_other", args, ["Friend", "Referral"]) is None
     assert pick("company_site_or_other", args, ["Other", "Other (please specify)"]) is None

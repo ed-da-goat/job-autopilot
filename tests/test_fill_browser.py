@@ -1097,19 +1097,18 @@ def test_a_menu_that_takes_fill_commits_the_one_option_that_holds_the_stored_cit
     _assert_inert(page)
 
 
-def test_a_menu_that_filters_by_the_whole_answer_does_not_list_a_city_spelled_otherwise(
+def test_a_menu_that_filters_by_the_whole_answer_is_asked_again_with_the_city_alone(
     page, fast_waits, quick_polls
 ):
     """fill() types the answer as stored and the menu lists only the options that
-    contain it: 'Atlanta, GA, USA' is not among them, so nothing is committed. The
-    typed fallback is for a menu that stayed closed, and this one is open."""
+    contain it: 'Atlanta, GA, USA' is not among them. Since 2026-12-12 the city alone is
+    typed next, and the one option that spells the place is taken (the typed key-by-key
+    fallback is still only for a menu that stayed closed)."""
     page.set_content(_select_page(_ATLANTAS))
     [outcome] = fill.apply_resolutions(page, [_place("Atlanta, Georgia")])
-    assert outcome.committed is False
-    assert outcome.error == "no option exactly matching 'Atlanta, Georgia'"
-    assert outcome.picked == ""
-    assert page.evaluate("window.__selected") is None
-    assert _keys(page) == ["Delete"]  # only the cleanup fill(""): no ArrowDown, no Tab
+    assert (outcome.error, outcome.committed) == ("", True)
+    assert outcome.picked == "Atlanta, GA, USA"
+    assert page.evaluate("window.__selected") == "Atlanta, GA, USA"
     _assert_inert(page)
 
 
@@ -1221,8 +1220,8 @@ def test_two_options_that_hold_the_stored_city_commit_nothing_on_a_menu_that_tak
             id="athens-and-atlanta-texas-for-atlanta-georgia",
         ),
         pytest.param(
-            ["Atlanta, GA, USA", "Atlanta, TX, USA"],
-            "Atlanta, Texas",
+            ["Atlanta, TX, USA", "Atlanta, IL, USA"],
+            "Atlanta, Georgia",
             "location",
             id="atlanta-georgia-is-not-atlanta-texas",
         ),
@@ -2684,3 +2683,71 @@ def test_a_decline_rule_never_types_into_a_plain_text_input(page, fast_waits):
     assert outcome.committed is False
     assert outcome.error == "not a menu: answer by hand"
     assert page.input_value("#country") == ""
+
+
+# --- menu picks (2026-12-12): city typeahead, term and graduation menus ----------------
+
+_GA_CITIES = [
+    "Atlanta, Georgia, United States",
+    "North Atlanta, Georgia, United States",
+    "Atlanta, Texas, United States",
+]
+
+
+def _custom(value: str, label: str = "What intern season are you interested in?*") -> Resolution:
+    spec = FieldSpec(selector="#country", kind="text", label=label, elem_id="country", required=True)
+    return Resolution(field=spec, semantic_key=f"custom:{label}", action="fill", value=value)
+
+
+def test_a_city_the_typeahead_only_finds_by_its_name_alone_is_picked(page, fast_waits, quick_polls):
+    # Typing "Atlanta, GA" lists nothing (the menu spells the state out); "Atlanta" does.
+    page.set_content(_select_page(_GA_CITIES))
+    [outcome] = fill.apply_resolutions(page, [_place("Atlanta, GA")])
+    assert (outcome.error, outcome.committed) == ("", True)
+    assert outcome.readback == "Atlanta, Georgia, United States"
+    _assert_inert(page)
+
+
+@pytest.mark.parametrize(
+    "menu",
+    [
+        ["Atlanta, Texas, United States", "Athens, Georgia, United States"],
+        ["Atlanta, Georgia, United States", "Atlanta, Georgia, USA"],  # two spell the place
+    ],
+)
+def test_a_city_with_no_single_matching_option_is_not_picked(page, fast_waits, quick_polls, menu):
+    page.set_content(_select_page(menu))
+    [outcome] = fill.apply_resolutions(page, [_place("Atlanta, GA")])
+    assert outcome.committed is False
+    assert _single_value(page) is None
+
+
+def test_a_bare_city_option_is_the_stored_city(page, fast_waits, quick_polls):
+    page.set_content(_select_page(["Athens", "Atlanta", "Boston"]))
+    [outcome] = fill.apply_resolutions(page, [_place("Atlanta, GA")])
+    assert (outcome.error, outcome.committed, outcome.readback) == ("", True, "Atlanta")
+
+
+def test_a_term_menu_option_with_a_date_range_is_the_stored_term(page, fast_waits, quick_polls):
+    menu = ["Fall 2026 (September - December)", "Winter 2027 (January - April)",
+            "Summer 2027 (May - August)"]  # fmt: skip
+    page.set_content(_select_page(menu))
+    [outcome] = fill.apply_resolutions(page, [_custom("Summer 2027")])
+    assert (outcome.error, outcome.committed) == ("", True)
+    assert outcome.readback == "Summer 2027 (May - August)"
+
+
+@pytest.mark.parametrize(
+    "menu",
+    [
+        ["Summer 2026 (May - August)", "Winter 2027 (January - April)"],  # another year
+        ["Winter 2027 (January - April)", "Fall 2027 (September - December)"],  # another season
+        ["Summer 2027 (May - June)", "Summer 2027 (July - August)"],  # two options
+        ["Summer 2027 (not offered)"],  # the note says no
+    ],
+)
+def test_a_term_menu_without_one_matching_option_is_not_picked(page, fast_waits, quick_polls, menu):
+    page.set_content(_select_page(menu))
+    [outcome] = fill.apply_resolutions(page, [_custom("Summer 2027")])
+    assert outcome.committed is False
+    assert _single_value(page) is None

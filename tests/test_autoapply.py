@@ -771,17 +771,55 @@ def test_a_second_dry_run_skips_what_the_first_one_did(conn, root):
 
 
 @pytest.mark.usefixtures("tailoring_loop")
-def test_dry_run_takes_one_posting_per_company(conn, root):
+def test_dry_run_takes_one_posting_per_company_while_the_quota_is_met_by_companies(conn, root):
     h1 = add(conn, company="Harvey")
     add(conn, company="Harvey, Inc.")
     add(conn, company="HARVEY INC")
     o1 = add(conn, company="Other One")
     o2 = add(conn, company="Other Two")
-    rig = Rig(conn, root)
+    rig = Rig(conn, root, AutoApplyConfig(dry_run_quota=3))
     summary = rig.run()
     assert summary["processed"] == [h1, o1, o2]
     assert summary["skipped"] == {"dry_company_cap": 2}
     assert rig.tailor.calls == [h1, o1, o2]
+
+
+@pytest.mark.usefixtures("tailoring_loop")
+def test_dry_run_with_every_company_practised_and_runs_missing_takes_another_posting(conn, root):
+    # Three companies cannot make ten practice runs: once each has one, another posting at a
+    # practised company is tried (2026-12-12). The per-site limit of 4 still stops it.
+    h1 = add(conn, company="Harvey")
+    h2 = add(conn, company="Harvey, Inc.")
+    add(conn, company="HARVEY INC")
+    o1 = add(conn, company="Other One")
+    o2 = add(conn, company="Other Two")
+    rig = Rig(conn, root)
+    summary = rig.run()
+    assert summary["processed"] == [h1, o1, o2, h2]
+    assert summary["skipped"] == {"dry_ats_limit": 1}
+    state = autoapply_module.load_state(root)
+    assert autoapply_module.dry_progress(state, AutoApplyConfig()).per_ats["greenhouse"] == 4
+
+
+@pytest.mark.usefixtures("tailoring_loop")
+def test_dry_run_revisit_never_passes_the_live_company_cap(conn, root):
+    ids = add_many(conn, 6, company="Harvey")
+    rig = Rig(conn, root, AutoApplyConfig(dry_run_per_ats=9))
+    summary = rig.run()
+    assert summary["processed"] == ids[:3]  # company_cap 3, not the whole pool
+    assert summary["skipped"] == {"company_attempts_this_run": 3}
+
+
+def test_an_unreviewable_practice_run_never_fills_a_place_beyond_the_company_limit(root):
+    entries = [
+        {**dry_entry(i, "dry_run_ok"), "company": "harvey", "reviewable": i != 4}
+        for i in range(1, 6)
+    ]
+    write_state(root, entries)
+    state = autoapply_module.load_state(root)
+    assert autoapply_module.dry_progress(state, AutoApplyConfig(dry_run_per_ats=9)).per_ats[
+        "greenhouse"
+    ] == 3  # four reviewable runs, one company: the live cap of 3 holds
 
 
 @pytest.mark.parametrize("status", ["dry_run_ok", "blocked"])
@@ -792,9 +830,8 @@ def test_an_earlier_dry_attempt_counts_toward_the_dry_company_cap(conn, root, st
     write_state(root, [dry_entry(earlier, status)])
     rig = Rig(conn, root)
     summary = rig.run()
-    assert summary["skipped"] == {"already_dry_run": 1, "dry_company_cap": 1}
-    assert summary["processed"] == [other]
-    assert later not in rig.tailor.calls
+    assert summary["skipped"] == {"already_dry_run": 1}
+    assert summary["processed"] == [other, later]  # the practised company waits its turn
 
 
 def test_an_earlier_dry_error_does_not_count_toward_the_company_cap(conn, root):
@@ -802,9 +839,9 @@ def test_an_earlier_dry_error_does_not_count_toward_the_company_cap(conn, root):
     first = add(conn, company="Harvey")
     second = add(conn, company="Harvey")
     write_state(root, [dry_entry(earlier, "error")])
-    summary = Rig(conn, root).run()
+    summary = Rig(conn, root, AutoApplyConfig(dry_run_quota=1)).run()
     assert summary["processed"] == [first]
-    assert summary["skipped"] == {"dry_company_cap": 1}
+    assert summary["skipped"] == {}
     assert second not in summary["processed"]
 
 

@@ -2233,7 +2233,8 @@ _SITE_NOUN = r"(?:web\s*site|careers?\s+(?:page|site|web\s*site|portal))"
 def _how_heard_synonym_option(options: list[str], company: str | None) -> str | None:
     """The ONE option that means the company's own site or careers page: "Company Website",
     "Career Page", "Careers Page", "Company career site", "Website", "Our website", and
-    "<Company> Careers Page" when `company` is known (its first word or whole name). Never
+    "<Company> Careers Page", "<Company> Website" and "<company>.com" when `company` is known
+    (its first word or whole name). Never
     Google, a job board, social media, a referral, an event or "Other". None when no option,
     or two, does."""
     owner = "|".join(re.escape(w) for w in _SITE_OWNER_WORDS)
@@ -2241,9 +2242,14 @@ def _how_heard_synonym_option(options: list[str], company: str | None) -> str | 
     named = None
     name = _alnum(company or "")
     if name:
-        # A company-named "website" ("DV Website") stays a needs-you case: only its careers page.
+        # The company's own name before "website" or "careers page" ("Anduril Website",
+        # "Anduril Careers Page"), or its bare domain ("anduril.com"): the posting's own company,
+        # so it is the company's own site. Another name ("DV" for another firm) never is.
         who = "|".join(re.escape(w) for w in {name, name.split()[0]})
-        named = re.compile(rf"(?:{who})\s+careers?\s+(?:page|site)")
+        joined = "|".join(re.escape(w) for w in {name.replace(" ", ""), name.split()[0]})
+        named = re.compile(
+            rf"(?:{who})\s+(?:web\s*site|careers?\s+(?:page|site))|(?:www\s*)?(?:{joined})\s*com"
+        )
     hits = [
         o
         for o in options

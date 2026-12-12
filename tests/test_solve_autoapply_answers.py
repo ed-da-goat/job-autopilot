@@ -682,14 +682,31 @@ def test_how_heard_list_picks_the_company_site_option(site):
     assert (res.semantic_key, res.value) == ("how_heard", site)
 
 
-@pytest.mark.parametrize("site", ["Acme website", "Acme careers", "Acme.com"])
-def test_how_heard_list_with_only_a_company_named_option_is_asked(site):
-    # Owner note 2026-10-24: only the generic wordings are picked; "<Company> website"
-    # is the needs-you case.
+@pytest.mark.parametrize("site", ["Acme careers"])
+def test_how_heard_list_with_only_a_bare_company_named_option_is_asked(site):
+    # "Acme careers" alone is no site wording the rule trusts: still the needs-you case.
     options = ["LinkedIn", site, "Other"]
     res = _one(_field("How did you hear about us?", "select", options), company="Acme")
     assert res.action == "ask"
     assert res.reason == "stored value matches 0 or >1 options"
+
+
+@pytest.mark.parametrize(
+    "site", ["Acme website", "Acme Website", "Acme.com", "Acme Careers Page", "www.acme.com"]
+)
+def test_how_heard_list_picks_the_postings_own_company_named_site_option(site):
+    # 2026-12-12 (Anduril: "Anduril Website"): the posting's own company named before
+    # website, careers page or .com is the company's own site.
+    options = ["LinkedIn", "Indeed", site, "Other"]
+    res = _one(_field("How did you hear about us?", "select", options), company="Acme")
+    assert (res.action, res.value) == ("fill", site)
+
+
+@pytest.mark.parametrize("site", ["Acme website", "Acme.com"])
+def test_how_heard_list_never_takes_another_companys_named_site_option(site):
+    options = ["LinkedIn", "Indeed", site, "Other"]
+    res = _one(_field("How did you hear about us?", "select", options), company="Zenith")
+    assert res.action == "ask"
 
 
 @pytest.mark.parametrize(
@@ -2737,3 +2754,32 @@ def test_the_na_is_derived_from_the_stored_sponsorship_not_a_rule_constant():
 def test_the_sponsorship_yes_no_still_gets_the_stored_no_not_na(label):
     res = _one(_field(label, "radio", ["Yes", "No"]), NO_SPONSORSHIP)
     assert (res.action, res.value, res.semantic_key) == ("fill", "No", "sponsorship")
+
+
+# --- the how-heard menu with the posting company's own site (Anduril, 2026-12-12) ------
+
+_ANDURIL_HEARD = [
+    "Google job search", "News coverage of Anduril", "Friend/know someone at the company",
+    "Outreach from an Anduril recruiter", "Indeed", "Anduril social media", "LinkedIn",
+    "Handshake", "Anduril Website", "University Career Fair", "Networking Event", "Other",
+]  # fmt: skip
+
+
+def test_a_react_select_how_heard_takes_the_postings_own_company_website_option():
+    pick = solve.pick_option
+    args = ["Company Website", "Anduril"]
+    assert pick("company_site_or_other", args, _ANDURIL_HEARD) == "Anduril Website"
+    assert pick("how_heard_synonym", args, _ANDURIL_HEARD) == "Anduril Website"
+
+
+@pytest.mark.parametrize(
+    ("options", "company"),
+    [
+        (_ANDURIL_HEARD, "Zenith"),  # another company's own site
+        ([o for o in _ANDURIL_HEARD if o != "Anduril Website"], "Anduril"),  # no site option
+        ([*_ANDURIL_HEARD, "Anduril Careers Page"], "Anduril"),  # two options mean it
+        (["LinkedIn", "Indeed", "Anduril social media", "Other"], "Anduril"),
+    ],
+)
+def test_a_react_select_how_heard_holds_when_no_single_own_site_option_exists(options, company):
+    assert solve.pick_option("company_site_or_other", ["Company Website", company], options) is None
