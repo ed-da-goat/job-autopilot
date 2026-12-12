@@ -480,7 +480,7 @@ def answer_for_job(conn: sqlite3.Connection, posting_id: object, qid: object, va
         raise SetupError(str(exc), 400) from exc
     if _refresh_run(conn).get("state") == "running":
         raise SetupError("A run is going. Save your answer when it finishes.", 409)
-    job_answers.set_answer(conn, posting_id, row["label"], text)
+    job_answers.set_answer(conn, posting_id, row["label"], text, row.get("options") or [])
     sent = conn.execute(
         "SELECT 1 FROM applications WHERE posting_id = ? AND submitted_at IS NOT NULL", (posting_id,)
     ).fetchone()

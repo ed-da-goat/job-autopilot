@@ -289,15 +289,63 @@ def job_refusal(label: str) -> str:
     return refusal(custom_key(text), text)
 
 
+# Citizenship and export-control wordings (also provenance._ATTESTATION_RE): the student's own
+# answer for ONE posting may settle these; no rule or other posting's answer ever does.
+LEGAL_WORDING_RE = re.compile(
+    r"citizen|nationalit|foreign national|\bnational of\b|permanent[ -]resident|green[ -]?card|"
+    r"(?:u\.?\s?s\.?|united states)\s*-?\s*person|\bitar\b|\bear99\b|controlled technology|"
+    r"export[ -](?:control|licen[cs]e|regulation|compliance|administration)",
+    re.I,
+)
+# Keys the classifier names for the legal questions a per-job answer may settle.
+LEGAL_JOB_KEYS = frozenset({"sponsorship", "work_authorization", "onsite_ok", "citizenship"})
+_HELD_BACK_REASON = re.compile(r"held back\b.*|no answer from you stands behind it")
+
+
+def is_legal_label(label: str) -> bool:
+    """Whether the classifier names a legal key for this label, or it is a citizenship or
+    export-control wording."""
+    from jobhunt.apply_assist.keys import classify
+    from jobhunt.apply_assist.schema import FieldSpec
+
+    text = clean_label(label)
+    if LEGAL_WORDING_RE.search(text):
+        return True
+    return classify(FieldSpec(selector="", kind="text", label=text)) in LEGAL_JOB_KEYS
+
+
+def _job_blocker(blocker: str) -> tuple[str, str] | None:
+    """(label, key or "") for a blocker a per-job answer may settle: the ones
+    question_from_blocker reads, plus a field held back or left with no answer from the student."""
+    parsed = question_from_blocker(blocker)
+    if parsed is not None:
+        return parsed
+    text = " ".join(str(blocker).split())
+    if text.lower().startswith("required field needs a human:"):
+        body = text.split(":", 1)[1].strip()
+        if body.endswith(")") and " (" in body:
+            label, why = body[:-1].rsplit(" (", 1)
+            if _HELD_BACK_REASON.fullmatch(why.strip()):
+                return clean_label(label), ""
+    found = re.fullmatch(r'honesty gate: no answer from you stands behind "(.+)" \(source: .*\); answer it yourself', text)
+    if found:
+        return clean_label(found.group(1)), ""
+    return None
+
+
 def job_question_from_blocker(blocker: str) -> dict | None:
     """{id, label, norm, kind} when the student may answer this gate blocker for one posting:
-    a question the classifier names nothing for, about the company or the posting, that is not a
-    consent, an essay or a signature. Else None."""
-    parsed = question_from_blocker(blocker)
+    a question about the company or the posting that the classifier names nothing for, or a
+    legal question (sponsorship, work authorization, on site, citizenship, export control),
+    that is not a consent, an essay or a signature. Else None."""
+    parsed = _job_blocker(blocker)
     if parsed is None:
         return None
     label, key = parsed
-    if key or not norm_label(label) or job_refusal(label) or not is_company_dependent(label):
+    if not norm_label(label) or is_clipped(label) or job_refusal(label):
+        return None
+    legal = key in LEGAL_JOB_KEYS or (not key and is_legal_label(label))
+    if (key and not legal) or not (legal or is_company_dependent(label)):
         return None
     return {"id": custom_key(label), "label": label, "norm": norm_label(label),
             "kind": kind_of(custom_key(label), label)}

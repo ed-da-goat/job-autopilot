@@ -1455,11 +1455,23 @@ def asks_about_someone_else(field: FieldSpec) -> bool:
     return bool(_NOT_THE_APPLICANT_RE.search(_label_text(field)))
 
 
+# A question about how long (weeks, months, duration of an internship) is not whether they
+# will work on site, even when it adds "able to work in person" after the number.
+_DURATION_ASK_RE = re.compile(
+    r"\b(?:duration|consecutive\s+(?:weeks?|months?)|number\s+of\s+(?:weeks?|months?)|"
+    r"how\s+many\s+(?:weeks?|months?)|length\s+of\s+(?:the\s+)?(?:internship|co[\s-]?op|term))\b",
+    re.I,
+)
+
+
 def classify(field: FieldSpec, company: str | None = None) -> str | None:
     """`_classify` held back when the label is about someone else or a past job
     (asks_about_someone_else). A key from the browser's own autocomplete
-    attribute, and the posting-decided keys, are left alone."""
+    attribute, and the posting-decided keys, are left alone. A duration or number-of-weeks
+    question is never onsite_ok."""
     key = _classify(field, company)
+    if key == "onsite_ok" and _DURATION_ASK_RE.search(_label_text(field)):
+        return None
     if (
         key is not None
         and key not in _ABOUT_OTHERS_EXEMPT

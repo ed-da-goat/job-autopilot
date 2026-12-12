@@ -1061,6 +1061,14 @@ def _resolve_one(
             )
         return Resolution(field, key, "ask", reason="checkbox — never auto-checked")
 
+    # The student's own answer for THIS posting and this exact label beats every rule answer,
+    # the legal questions included (v0.1.10). It never reaches a self-ID question (returned
+    # above) or a box; provenance.job_source decides whether the click gate lets it out.
+    if autoapply and not overridden:
+        own = _job_answer(field, answers)
+        if own is not None:
+            return own
+
     # The unattended lane sends a stored answer only for a question a whole-question rule
     # recognizes as asking about the applicant (whole_question.py). A keyword hit, or a
     # key the mapper picked for a label no rule recognizes, is left for the student; the
@@ -1345,7 +1353,8 @@ def _job_answer(field: FieldSpec, answers: dict[str, str]) -> Resolution | None:
     if not stored or custom_questions.job_refusal(label):
         return None
     if field.kind in _CHOICE_KINDS:
-        found = [o for o in field.options if o.strip().casefold() == stored.casefold()]
+        same = " ".join(stored.split()).casefold()
+        found = [o for o in field.options if " ".join(o.split()).casefold() == same]
         if len(found) != 1 or custom_questions.is_consent_option(found[0]):
             return None
         return Resolution(field, key, "fill", value=found[0])
@@ -1373,7 +1382,8 @@ def _custom_answer(field: FieldSpec, answers: dict[str, str]) -> Resolution | No
         # "Yes, <the same answer>" only when the words after it equal the stored value; never
         # a consent-shaped option ("Yes, I agree to ...").
         word = _option_words(stored)
-        found = [o for o in field.options if o.strip().casefold() == stored.casefold()]
+        same = " ".join(stored.split()).casefold()
+        found = [o for o in field.options if " ".join(o.split()).casefold() == same]
         if not found:
             found = [
                 o for o in field.options

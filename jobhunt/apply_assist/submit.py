@@ -1031,6 +1031,12 @@ def _honesty_blockers(digest: TriageDigest) -> list[str]:
                     "as written; check it yourself"
                 )
                 continue
+            if provenance.picked_differs(outcome):
+                blockers.append(
+                    f'honesty gate: the menu choice for "{_question_text(outcome.field)}" '
+                    "is not the answer you gave for this job; answer it yourself"
+                )
+                continue
             if outcome.source != "eeo_decline" and provenance.picked_assents(outcome.picked):
                 blockers.append(
                     f'honesty gate: the menu choice for "{_question_text(outcome.field)}" '

@@ -75,11 +75,15 @@ class LaneAnswers(dict):
 
     student: dict[str, str]
     posting_id: int | None = None  # set when job answers are laid over; see job_source
+    # {job key: the option texts the form showed when the student answered} (job_answers
+    # options); [] or absent when none were captured. See job_source.
+    job_options: dict[str, list[str]] | None = None
 
 
 def lane_answers(
     stored: dict[str, str], posting: dict[str, str],
     job: dict[str, str] | None = None, posting_id: int | None = None,
+    job_options: dict[str, list[str]] | None = None,
 ) -> LaneAnswers:
     """`job` are the student's answers for this one posting (job_answers.get_for_posting),
     keyed "job:<posting id>:<label>"; they stand behind a value for that posting only."""
@@ -88,6 +92,7 @@ def lane_answers(
     own = {k: posting[k] for k in _OWN_FILE_KEYS if posting.get(k)}
     merged.student = {**own, **stored, **job}
     merged.posting_id = posting_id if job else None
+    merged.job_options = dict(job_options or {}) if job else {}
     return merged
 
 
@@ -136,23 +141,52 @@ def assents(text: str) -> bool:
     return bool(_ASSENT_OPTION_RE.search(solve._plain(text)))
 
 
+def _plain_option(text: object) -> str:
+    """An option or a stored choice with case and spacing aside, nothing else."""
+    return " ".join(str(text or "").split()).casefold()
+
+
 def job_source(res: Resolution, key: str, value: str, answers: dict[str, str]) -> str:
     """"stored" only for a value the student gave for THIS posting's form: the key is
     job:<this posting's id>:<this field's own label>, the student stored exactly that value
-    under it, and nothing in the label or the value agrees to or certifies anything. Any other
-    posting, label or value is refused."""
+    under it, and nothing in the label or the value agrees to or certifies anything. This is
+    the one path that lets a legal question (sponsorship, work authorization, on site,
+    citizenship, export control) through, so it also needs: on a menu or radio, the value is
+    exactly one current option (case and spacing aside); on a free-text box, the stored text
+    verbatim; and, when the row recorded the options the student saw, the options now are
+    those. Any other posting, label, value or option set is refused."""
     pid = getattr(answers, "posting_id", None)
     label = res.field.label or ""
-    if pid is None or res.option_rule or key != questions.job_key(pid, label):
+    if pid is None or res.option_rule or res.fallback_value or key != questions.job_key(pid, label):
         return ""
     stored = _text(getattr(answers, "student", {}), key)
-    if not stored or _norm(value) != _norm(stored) or assents(value):
+    if not stored or assents(value):
         return ""
     if questions.job_refusal(label) or _CONSENT_LABEL_RE.search(solve._plain(label)):
         return ""
-    if res.field.options and value not in res.field.options:
+    options = res.field.options
+    recorded = (getattr(answers, "job_options", None) or {}).get(key) or []
+    if recorded and sorted(map(_plain_option, recorded)) != sorted(map(_plain_option, options)):
+        return ""
+    if options:
+        matches = [o for o in options if _plain_option(o) == _plain_option(value)]
+        if len(matches) != 1 or value not in options or _plain_option(stored) != _plain_option(value):
+            return ""
+        if assents(matches[0]):
+            return ""
+    elif value.strip() != stored:
         return ""
     return "stored"
+
+
+def picked_differs(outcome: Any) -> bool:
+    """Whether a per-job answer that went into a typeahead menu committed some other option
+    than the student's own words (a menu scanned as text has no options to check beforehand)."""
+    key = str(getattr(outcome, "semantic_key", "") or "")
+    picked = str(getattr(outcome, "picked", "") or "")
+    return key.startswith(questions.JOB_PREFIX) and bool(picked.strip()) and (
+        _plain_option(picked) != _plain_option(getattr(outcome, "value", ""))
+    )
 
 
 def picked_assents(option: str) -> bool:
@@ -484,12 +518,7 @@ def _recomputed(res: Resolution, key: str, answers: dict[str, str], standing: An
 # the question) flips what a Yes means, and a wrong Yes is a false legal statement. A GPA
 # "in your major" is a different number from the overall GPA setup stores. Only an answer the
 # student saved for this exact question counts.
-_ATTESTATION_RE = re.compile(
-    r"citizen|nationalit|foreign national|\bnational of\b|permanent[ -]resident|green[ -]?card|"
-    r"(?:u\.?\s?s\.?|united states)\s*-?\s*person|\bitar\b|\bear99\b|controlled technology|"
-    r"export[ -](?:control|licen[cs]e|regulation|compliance|administration)",
-    re.I,
-)
+_ATTESTATION_RE = questions.LEGAL_WORDING_RE
 # A question that says what its own Yes or No means ("Select No if you require sponsorship")
 # can turn a true stored answer into a false one.
 _INSTRUCTED_RE = re.compile(
@@ -634,7 +663,15 @@ def source_of(res: Resolution, answers: dict[str, str], resume_path: str | None)
         if key != "resume" or not resume_path or res.value != resume_path:
             return ""
         return "resume" if _is_own_resume(resume_path) else ""
-    if res.action not in ("fill", "check") or not key or _needs_the_student(res, key):
+    if res.action not in ("fill", "check") or not key:
+        return ""
+    # The student's own answer for this one posting stands or falls on job_source alone: it is
+    # the only way a legal question is ever sent, and the rule checks below (which refuse a
+    # citizenship wording or a Yes or No for any key a rule did not give) do not apply to it.
+    if key.startswith(questions.JOB_PREFIX):
+        value = str(res.value or "").strip()
+        return job_source(res, key, value, answers) if res.action == "fill" and value else ""
+    if _needs_the_student(res, key):
         return ""
     student = getattr(answers, "student", answers)
     standing = _standing()
@@ -643,8 +680,6 @@ def source_of(res: Resolution, answers: dict[str, str], resume_path: str | None)
     value = str(res.value or "").strip()
     if not value:
         return ""
-    if key.startswith(questions.JOB_PREFIX):
-        return job_source(res, key, value, answers)
     if key in DEMOGRAPHIC_KEYS:
         if res.option_rule == "decline" or (not res.option_rule and _is_decline(value)):
             return "eeo_decline"

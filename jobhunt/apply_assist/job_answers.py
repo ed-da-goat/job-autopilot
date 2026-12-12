@@ -9,6 +9,7 @@ other posting, and nothing here fills or submits.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import UTC, datetime
 from typing import Any
@@ -35,14 +36,41 @@ def answered_labels(conn: sqlite3.Connection, posting_id: int) -> set[str]:
     }
 
 
-def set_answer(conn: sqlite3.Connection, posting_id: int, label: str, value: str) -> None:
+def get_options_for_posting(conn: sqlite3.Connection, posting_id: int) -> dict[str, list[str]]:
+    """{job:<posting id>:<label key>: the option texts the form showed when the student
+    answered} for this posting alone. An answer with none captured maps to []."""
+    if conn is None:
+        return {}
+    rows = conn.execute(
+        "SELECT label_key, options FROM job_answer_options WHERE posting_id = ?", (int(posting_id),)
+    ).fetchall()
+    out: dict[str, list[str]] = {}
+    for r in rows:
+        try:
+            listed = json.loads(r["options"] or "[]")
+        except ValueError:
+            listed = []
+        out[f"{qa.JOB_PREFIX}{int(posting_id)}:{r['label_key']}"] = [str(o) for o in listed] if isinstance(listed, list) else []
+    return out
+
+
+def set_answer(conn: sqlite3.Connection, posting_id: int, label: str, value: str,
+               options: list[str] | None = None) -> None:
+    """Store the answer, with the option texts the blocker showed (empty when none were)."""
     now = datetime.now(UTC).isoformat()
+    key = qa.norm_label(label)
     conn.execute(
         """INSERT INTO job_answers (posting_id, label_key, label, value, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?)
            ON CONFLICT(posting_id, label_key) DO UPDATE SET
                value=excluded.value, label=excluded.label, updated_at=excluded.updated_at""",
-        (int(posting_id), qa.norm_label(label), qa.clean_label(label), value, now, now),
+        (int(posting_id), key, qa.clean_label(label), value, now, now),
+    )
+    shown = [" ".join(str(o).split()) for o in (options or []) if str(o).strip()][: qa._MAX_OPTIONS]
+    conn.execute(
+        """INSERT INTO job_answer_options (posting_id, label_key, options) VALUES (?, ?, ?)
+           ON CONFLICT(posting_id, label_key) DO UPDATE SET options=excluded.options""",
+        (int(posting_id), key, json.dumps(shown)),
     )
     conn.commit()
 

@@ -295,6 +295,16 @@ CREATE TABLE IF NOT EXISTS job_answers (
     PRIMARY KEY (posting_id, label_key)
 );
 
+-- The option texts the form showed when the student answered (JSON list, "[]" when none were
+-- captured). Kept apart from job_answers so no migration is needed. A later run sends the
+-- answer only while the form offers exactly these options.
+CREATE TABLE IF NOT EXISTS job_answer_options (
+    posting_id INTEGER NOT NULL,
+    label_key TEXT NOT NULL,
+    options TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY (posting_id, label_key)
+);
+
 CREATE TABLE IF NOT EXISTS run_log (
     id INTEGER PRIMARY KEY,
     job TEXT NOT NULL,

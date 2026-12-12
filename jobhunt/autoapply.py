@@ -1507,6 +1507,7 @@ class _Run:
             return provenance.lane_answers(
                 stored, self.posting_answers_fn(self.conn, cand.posting_id),
                 job=job_answers.get_for_posting(self.conn, cand.posting_id), posting_id=cand.posting_id,
+                job_options=job_answers.get_options_for_posting(self.conn, cand.posting_id),
             )
         except Exception as exc:
             why = _one_line(f"{type(exc).__name__}: {exc}", 120)
