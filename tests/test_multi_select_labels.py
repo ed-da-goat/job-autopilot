@@ -147,7 +147,7 @@ def test_a_statement_then_more_questions_about_the_student_is_still_the_students
     ("The intern you recommend requires visa sponsorship for this role.", ""),
     ("The sponsored worker requires visa sponsorship for this role.", ""),
     ("The individual requires visa sponsorship for this role.", ""),
-    ("The recipient requires export authorization for this role.", ""),
+    ("The recipient requires visa sponsorship for this role.", ""),
     ("Will you require visa sponsorship for Acme and Maria?", "Acme"),
     ("Will you require visa sponsorship for Acme Maria Lopez?", "Acme"),
     ("Will you require visa sponsorship for Jane?", "Jane Street"),
