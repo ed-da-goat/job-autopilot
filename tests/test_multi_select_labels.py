@@ -137,3 +137,40 @@ def test_in_person_and_a_us_person_question_are_not_other_people():
 def test_a_statement_then_more_questions_about_the_student_is_still_the_students():
     label = "This role requires working on-site. Are you a U.S. citizen? Are you willing to work on-site?"
     assert qa.job_refusal(label) == ""
+
+
+@pytest.mark.parametrize(("label", "company"), [
+    ("Do you know whether the U.S. person you sponsor needs a visa?", ""),
+    ("Are you a U.S. person sponsoring a visa for a U.S. person abroad?", ""),
+    ("Do you recommend a U.S. person who needs a visa?", ""),
+    ("The hire you refer requires visa sponsorship for this role.", ""),
+    ("The intern you recommend requires visa sponsorship for this role.", ""),
+    ("The sponsored worker requires visa sponsorship for this role.", ""),
+    ("The individual requires visa sponsorship for this role.", ""),
+    ("The recipient requires export authorization for this role.", ""),
+    ("Will you require visa sponsorship for Acme and Maria?", "Acme"),
+    ("Will you require visa sponsorship for Acme Maria Lopez?", "Acme"),
+    ("Will you require visa sponsorship for Jane?", "Jane Street"),
+    ("The applicant must be authorized to work in the U.S. Are you authorized to work in the U.S.?", ""),
+])
+def test_the_fifth_review_gaps_stay_refused(label, company):
+    assert qa.job_refusal(label, has_options=True, company=company)
+
+
+@pytest.mark.parametrize(("label", "company"), [
+    ("Applicants must be authorized to work in the U.S. Are you authorized to work in the U.S.?", ""),
+    ("All applicants must be authorized to work in the U.S. Are you authorized to work in the U.S.?", ""),
+    ("Candidates should be eligible to work in the U.S. Are you legally eligible to work in the U.S.?", ""),
+    ("Will you require visa sponsorship for Formlabs Inc?", "Formlabs"),
+    ("Will you require visa sponsorship for Formlabs, Inc. in the future?", "Formlabs LLC"),
+    ("Will you require visa sponsorship for Jane Street?", "Jane Street"),
+])
+def test_a_plural_generic_rule_and_the_exact_company_are_the_students_own(label, company):
+    assert qa.job_refusal(label, has_options=True, company=company) == ""
+
+
+def test_a_plural_generic_rule_counts_only_before_a_question_about_the_student():
+    assert qa.job_refusal("Applicants must be authorized to work in the U.S.", has_options=True)
+    assert qa.job_refusal(
+        "Applicants must be authorized to work in the U.S. Is your spouse a U.S. citizen?", has_options=True
+    )

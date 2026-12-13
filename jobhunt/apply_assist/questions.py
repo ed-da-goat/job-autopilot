@@ -388,7 +388,10 @@ _OF_FOR_ALLOWED = (
 def _sentences(raw: str) -> list[tuple[str, str]]:
     """The label's sentences as (plain lowercase words with apostrophes kept, the sentence as
     written)."""
-    text = re.sub(r"\b(?:u\.\s?s\.?|U\.\s?S\.?)(?=[\s,)]|$)", "us", raw)
+    text = re.sub(r"\b(Inc|Ltd|Corp|Co)\.", r"\1", raw)  # an abbreviation's dot ends no sentence
+    # "...in the U.S. Are you ..." : the dot ends the sentence when a question follows
+    text = re.sub(r"\bU\.\s?S\.(?=\s+(?:Are|Do|Will|Would|Have|Can|Which|Does)\b)", "us.", text)
+    text = re.sub(r"\b(?:u\.\s?s\.?|U\.\s?S\.?)(?=[\s,)]|$)", "us", text)
     out = []
     for part in _STATEMENT_SPLIT_RE.split(text):
         plain = " ".join(re.sub(r"[^a-z0-9']+", " ", part.casefold()).split())
@@ -406,17 +409,46 @@ def _is_question(plain: str, written: str) -> bool:
     return written.rstrip().endswith("?") or bool(_QUESTION_START_RE.match(plain))
 
 
+# "you" acting on another party: the person named is someone else, even beside "U.S. person".
+_ACTS_ON_OTHER_RE = re.compile(
+    r"\byou(?: are| re| will| would| do| did)?\s+(?:currently\s+)?"
+    r"(?:sponsor\w*|refer\w*|recommend\w*|supervis\w*|manag\w*|hir\w*|nominat\w*)\b"
+    r"|\bsponsoring\s+(?:a|an|the)\b"
+)
+# A noun phrase other than the role, the company or the law as the subject of a statement.
+_HIDDEN_PERSON_RE = re.compile(
+    r"\b(?:hires?|interns?|workers?|individuals?|recipients?|nominees?|sponsored|"
+    r"employees?|trainees?|contractors?|staff|personnel)\b"
+)
+
+
 def _about_someone_else(plain: str) -> bool:
     return bool(
         "'" in plain or _JOINT_RE.search(plain) or _ANOTHER_ONE.search(plain)
+        or _ACTS_ON_OTHER_RE.search(plain)
         or re.search(r"\b(?:my|me|myself)\b", plain)
     )
 
 
-def _own_statement(plain: str, written: str = "") -> bool:
+_GENERIC_RULE_RE = re.compile(
+    r"^(?:all (?:of the )?)?(?:applicants|candidates)\s+(?:must|should|are required to|are expected to)\s+"
+)
+
+
+def _own_statement(plain: str, written: str = "", before_question: bool = False) -> bool:
     """A declarative statement about the role, the company or the law, and about no one else:
-    never a question and never one that names another person."""
+    never a question and never one that names another person. A plural generic rule ("Applicants
+    must be authorized to work in the U.S.") also counts when a question about the student
+    follows it (`before_question`)."""
+    if before_question and _GENERIC_RULE_RE.match(plain):
+        rest = _GENERIC_RULE_RE.sub("", plain)
+        return not (
+            _is_question(plain, written) or _about_someone_else(rest) or _FIRST_PERSON_RE.search(rest)
+            or _HIDDEN_PERSON_RE.search(rest)
+        )
     if _is_question(plain, written) or _about_someone_else(plain) or _FIRST_PERSON_RE.search(plain):
+        return False
+    if _HIDDEN_PERSON_RE.search(plain):
         return False
     if not _STATEMENT_ANCHOR_RE.search(plain):
         return False
@@ -455,7 +487,10 @@ def own_legal_form(label: str, has_options: bool = False, company: str = "") -> 
         # (c) with (d): every sentence before this one, and the words before the clause, are statements.
         before = sentence[: clause.start()].strip(" ,")
         before = re.sub(r"\b(?:therefore|so|thus|and)$", "", before).strip(" ,")
-        if not all(_own_statement(p, w) for p, w in sentences[:index]):
+        if not all(
+            _own_statement(p, w, before_question=(i == index - 1 and not before))
+            for i, (p, w) in enumerate(sentences[:index])
+        ):
             return False
         if before and not _own_statement(before):
             return False
@@ -473,17 +508,29 @@ def own_legal_form(label: str, has_options: bool = False, company: str = "") -> 
     return has_options and all(_own_statement(p, w) for p, w in sentences)
 
 
+_COMPANY_SUFFIX_RE = re.compile(r"\s+(?:inc|llc|ltd|corp|corporation|co)$")
+_FOR_SPAN_RE = re.compile(
+    r"\bfor\s+([A-Z].*?)(?=\s+(?:in|at|during|on|as|within|to|with|by|from|over|after|before|this|the)\b"
+    r"|[?.:;!,]|$)"
+)
+
+
+def _company_norm(text: str) -> str:
+    plain = " ".join(re.sub(r"[^a-z0-9]+", " ", str(text or "").casefold()).split())
+    return _COMPANY_SUFFIX_RE.sub("", plain)
+
+
 def _company_matches(name: str, company: str) -> bool:
-    """Whether `name` (as written after "for") is the posting's company."""
-    a = " ".join(re.sub(r"[^a-z0-9]+", " ", name.casefold()).split())
-    b = " ".join(re.sub(r"[^a-z0-9]+", " ", str(company or "").casefold()).split())
-    return bool(a and b and (a == b or b.startswith(a + " ") or a.startswith(b + " ")))
+    """Whether the whole span `name` (what follows "for") is exactly the posting's company,
+    case and a trailing Inc or LLC aside."""
+    a, b = _company_norm(name), _company_norm(company)
+    return bool(a and b and a == b)
 
 
 def _own_question(plain: str, raw: str, company: str = "") -> bool:
     """A (c) clause and what follows it: no possessive, other person or joint pairing, and no
     "for <Name>" that is not the posting's company."""
-    for name in re.findall(r"\bfor\s+((?:[A-Z][\w&.-]*\s?)+)", raw):
+    for name in _FOR_SPAN_RE.findall(raw):
         name = name.strip()
         if re.match(r"(?:U\.?\s?S|United|The|This|Our|Your|You|A|An)\b", name):
             continue
