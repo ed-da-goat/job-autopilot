@@ -605,7 +605,7 @@ def scan_fields(page: Any, *, autoapply: bool = False) -> list[FieldSpec]:
         raw_widgets = page.evaluate(_ASHBY_SCAN_JS, [_WIDGET_CSS, CHECKBOX_TITLE_SEP])
         specs = _merge_ashby_scan(specs, raw_widgets)
         specs = menu_capture.capture_menu_options(page, specs)
-    return specs
+    return questions.assign_contexts(specs)
 
 
 def _int_or_zero(value: Any) -> int:

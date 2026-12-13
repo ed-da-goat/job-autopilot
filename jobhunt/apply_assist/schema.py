@@ -38,6 +38,10 @@ class FieldSpec:
     section_unknown: bool = False
     # The box's own character limit (maxlength), 0 when it has none or the scan did not read one.
     maxlength: int = 0
+    # The same label appears more than once on this form (questions.assign_contexts); `context`
+    # tells it apart ("" when nothing does, and then no per-job answer is used for it).
+    dup_label: bool = False
+    context: str = ""
 
     def section_text(self) -> str:
         """All its headings in one string, for the check on who a group is about."""

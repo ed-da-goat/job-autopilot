@@ -141,9 +141,9 @@ def check_essay(question: dict, value: Any) -> str:
     if not text:
         raise ValueError("Type an answer first.")
     limit = question.get("max") if isinstance(question.get("max"), int) and question.get("max") > 0 else 0
-    if len(text) > (limit or MAX_ESSAY_CHARS):
+    if qa.utf16_len(text) > (limit or MAX_ESSAY_CHARS):
         raise ValueError(
-            f"That answer is {len(text)} characters and this box takes {limit or MAX_ESSAY_CHARS}. "
+            f"That answer is {qa.utf16_len(text)} characters and this box takes {limit or MAX_ESSAY_CHARS}. "
             "Shorten it; nothing is cut for you."
         )
     return text
@@ -172,12 +172,20 @@ def _check_multi(question: dict, value: Any) -> str:
     return text
 
 
+def _key_of(spec: Any) -> str:
+    """The normalised key of a field's question: its label, with its context when the same
+    label appears twice on the form (a duplicate with no context has no key)."""
+    if getattr(spec, "dup_label", False) and not getattr(spec, "context", ""):
+        return ""
+    return qa.norm_label(qa.job_label(getattr(spec, "label", "") or "", getattr(spec, "context", "") or ""))
+
+
 def multi_of(digest: Any) -> list[str]:
     """The normalised labels of the multi-select questions a run left unanswered."""
     out = []
     for res in getattr(digest, "residual", None) or []:
         spec = getattr(res, "field", None)
-        key = qa.norm_label(getattr(spec, "label", "") or "") if spec is not None else ""
+        key = _key_of(spec) if spec is not None else ""
         if key and getattr(spec, "multi", False) and getattr(spec, "menu_options", None):
             out.append(key)
     return out
@@ -196,7 +204,7 @@ def sections_of(digest: Any) -> dict[str, str]:
     out: dict[str, str] = {}
     for res in getattr(digest, "residual", None) or []:
         spec = getattr(res, "field", None)
-        key = qa.norm_label(getattr(spec, "label", "") or "") if spec is not None else ""
+        key = _key_of(spec) if spec is not None else ""
         chain = _chain_of(spec) if spec is not None else []
         if key and chain:
             inner, outer = chain[0], chain[-1]
@@ -209,7 +217,7 @@ def section_chains_of(digest: Any) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     for res in getattr(digest, "residual", None) or []:
         spec = getattr(res, "field", None)
-        key = qa.norm_label(getattr(spec, "label", "") or "") if spec is not None else ""
+        key = _key_of(spec) if spec is not None else ""
         chain = _chain_of(spec) if spec is not None else []
         if key and chain:
             out[key] = chain
@@ -222,7 +230,7 @@ def menus_of(digest: Any) -> list[str]:
     out = []
     for res in getattr(digest, "residual", None) or []:
         spec = getattr(res, "field", None)
-        key = qa.norm_label(getattr(spec, "label", "") or "") if spec is not None else ""
+        key = _key_of(spec) if spec is not None else ""
         if key and getattr(spec, "menu_options", None):
             out.append(key)
     return out
@@ -239,7 +247,7 @@ def options_of(digest: Any) -> dict[str, list[str]]:
         if getattr(spec, "kind", "") not in _CHOICE_KINDS and not menu:
             continue
         opts = [" ".join(str(o).split()) for o in (menu or spec.options or []) if str(o).strip()]
-        key = qa.norm_label(getattr(spec, "label", "") or "")
+        key = _key_of(spec)
         if key and opts:
             out[key] = opts[: qa._MAX_OPTIONS]
     return out
@@ -253,7 +261,7 @@ def essays_of(digest: Any) -> dict[str, int]:
         spec = getattr(res, "field", None)
         if spec is None or getattr(spec, "kind", "") != "textarea":
             continue
-        key = qa.norm_label(getattr(spec, "label", "") or "")
+        key = _key_of(spec)
         if key:
             limit = getattr(spec, "maxlength", 0)
             out[key] = limit if isinstance(limit, int) and limit > 0 else 0

@@ -162,7 +162,9 @@ def job_source(res: Resolution, key: str, value: str, answers: dict[str, str]) -
     verbatim; and, when the row recorded the options the student saw, the options now are
     those. Any other posting, label, value or option set is refused."""
     pid = getattr(answers, "posting_id", None)
-    label = res.field.label or ""
+    label = questions.job_label(res.field.label or "", res.field.context)
+    if res.field.dup_label and not res.field.context:
+        return ""
     if pid is None or res.option_rule or res.fallback_value or key != questions.job_key(pid, label):
         return ""
     stored = _text(getattr(answers, "student", {}), key)
@@ -170,9 +172,11 @@ def job_source(res: Resolution, key: str, value: str, answers: dict[str, str]) -
     # An essay box takes the student's own prose as written: an "agree" or "accept" inside a
     # paragraph is not an agreement (the label check below still refuses every consent question).
     essay = res.field.kind == "textarea" and not options and not res.field.multi
-    if not stored or (assents(value) and not essay):
+    # An essay is the student's prose only from 40 characters up; a short value that agrees or
+    # accepts is a typed-out consent, whatever the box.
+    if not stored or (assents(value) and not (essay and len(value.strip()) >= 40)):
         return ""
-    if res.field.maxlength and len(value.strip()) > res.field.maxlength:
+    if res.field.maxlength and questions.utf16_len(value.strip()) > res.field.maxlength:
         return ""
     if questions.job_refusal(
         label, res.field.section_text(), bool(options), str(getattr(answers, "company", "") or ""),

@@ -291,9 +291,93 @@ JOB_PREFIX = "job:"
 _MAX_OPTIONS = 100
 
 
+# A label that appears more than once on one form is told apart by where it sits: the label, this
+# separator, then the context (the nearest preceding label that is not a duplicate, and the
+# headings). No parenthesis, so a blocker "LABEL (reason)" still splits at its reason.
+CONTEXT_SEP = " -- under: "
+
+
+def utf16_len(text: str) -> int:
+    """The length a browser's maxlength counts: UTF-16 code units (an emoji is two)."""
+    return len(str(text).encode("utf-16-le")) // 2
+
+
+def job_label(label: str, context: str = "") -> str:
+    """The label a per-job answer is keyed and shown by: the label alone, or with its context."""
+    ctx = " ".join(str(context or "").split())
+    base = clean_label(label)
+    return f"{base}{CONTEXT_SEP}{ctx}" if ctx and base else base
+
+
+def split_context(label: str) -> tuple[str, str]:
+    """(the label, its context) for a label built by job_label; context is "" for a plain one."""
+    base, sep, ctx = str(label or "").partition(CONTEXT_SEP)
+    return (base, ctx.strip()) if sep else (str(label or ""), "")
+
+
+def assign_contexts(fields: list) -> list:
+    """Mark every field whose normalised label appears more than once in this scan: `dup_label`
+    is set, and `context` is the nearest preceding non-duplicate field's label plus the heading
+    chain. A duplicate left with no context, or two sharing one, keeps `context` empty (the
+    per-job answer is then never used: the question is parked for the student)."""
+    # A field inside a group about someone else never takes a per-job answer, so it does not
+    # compete with the student's own field for the label.
+    def _own(f) -> bool:
+        return not section_is_other_person(f.section_text())
+
+    counts: dict[str, int] = {}
+    for f in fields:
+        key = norm_label(getattr(f, "label", "") or "")
+        if key and _own(f):
+            counts[key] = counts.get(key, 0) + 1
+    last_plain = ""
+    for f in fields:
+        key = norm_label(getattr(f, "label", "") or "")
+        if not key or not _own(f) or counts[key] < 2:
+            if key and getattr(f, "kind", "") not in ("file", "checkbox"):
+                last_plain = clean_label(f.label)
+            continue
+        f.dup_label = True
+        chain = [" ".join(str(h).split()) for h in (getattr(f, "sections", None) or []) if str(h).strip()]
+        parts = [*reversed(chain), last_plain] if last_plain else list(reversed(chain))
+        f.context = " ".join(re.sub(r"[()\[\]]", " ", " > ".join(p for p in parts if p)).split())[:70]
+    seen: dict[str, int] = {}
+    for f in fields:
+        if getattr(f, "dup_label", False):
+            k = norm_label(job_label(f.label, f.context))
+            seen[k] = seen.get(k, 0) + 1
+    for f in fields:
+        if getattr(f, "dup_label", False) and seen.get(norm_label(job_label(f.label, f.context)), 0) > 1:
+            f.context = ""
+    return fields
+
+
 def job_key(posting_id: int, label: str) -> str:
     """job:<posting id>:<whole normalised label>. Never clipped: two labels, two keys."""
     return f"{JOB_PREFIX}{int(posting_id)}:{norm_label(label)}"
+
+
+# A long-text box is answerable per job only when its label reads as a prompt (a positive rule:
+# deny-lists leaked typed-out consents), and is not a typed signature, initials or "type YES".
+_PROMPT_START = re.compile(
+    r"^(?:(?:please\s+)?(?:describe|explain|share)|tell\s+us|why|what|how|in\s+\d+\s+words|briefly"
+    r"|if\s+yes,?\s+please\s+explain)\b",
+    re.I,
+)
+_TYPE_VERB = re.compile(r"\b(?:type|enter|sign|e-?sign)\b", re.I)
+_TYPE_TARGET = re.compile(
+    r"\b(?:name|initials?|signature|yes|agree|confirm|certify|acknowledge|consent)\b"
+    r"|read and understood|opt[\s-]*in",
+    re.I,
+)
+
+
+def essay_prompt(label: str) -> bool:
+    """Whether a long-text label reads as a prompt for the student's own words."""
+    text = clean_label(label)
+    if not text or (_TYPE_VERB.search(text) and _TYPE_TARGET.search(text)):
+        return False
+    return text.endswith("?") or bool(_PROMPT_START.match(text))
 
 
 def job_refusal(label: str, section: str = "", has_options: bool = False, company: str = "",
@@ -304,9 +388,12 @@ def job_refusal(label: str, section: str = "", has_options: bool = False, compan
     never inside a group headed for someone else (`section`). `essay` (a long-text box, set by the
     callers that hold the scanned kind) lets a question that asks for the student's own words
     through; consent, legal, signature, clipped and too-short labels are still refused."""
+    label = split_context(label)[0]
     text = clean_label(label)
     if not norm_label(text):
         return "answer this one on the form yourself."
+    if essay and not essay_prompt(text):
+        return "answer this one on the form yourself: it does not read as a question about you."
     why = refusal(custom_key(text), text, own_words_ok=essay)
     if _JOINT_RE.search(text.casefold()) and re.search(
         r"sponsor|citizen|visa|authori[sz]|nationalit|green ?card|clearance|export", text, re.I

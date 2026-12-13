@@ -1373,7 +1373,9 @@ def _job_answer(field: FieldSpec, answers: dict[str, str], company: str | None =
     pid = getattr(answers, "posting_id", None)
     if pid is None or field.kind not in ("text", "number", "select", "radio", "textarea"):
         return None
-    label = field.label or ""
+    if field.dup_label and not field.context:
+        return None  # the same label twice on this form and nothing tells them apart: park
+    label = custom_questions.job_label(field.label or "", field.context)
     key = custom_questions.job_key(pid, label)
     stored = str(answers.get(key) or "").strip()
     has_options = bool(field.menu_options or (field.kind in _CHOICE_KINDS and field.options))
@@ -1383,12 +1385,12 @@ def _job_answer(field: FieldSpec, answers: dict[str, str], company: str | None =
         label, field.section_text(), has_options, company or "", essay=field.kind == "textarea"
     ):
         return None
-    if field.maxlength and len(stored) > field.maxlength:
+    if field.maxlength and custom_questions.utf16_len(stored) > field.maxlength:
         # Never cut the student's words to fit. The reason starts "held back" so the question is
         # offered again, and is not "unrecognized field", so nothing drafts into the box.
         return Resolution(
             field, key, "ask",
-            reason=f"held back: your saved answer is {len(stored)} characters and the box takes {field.maxlength}",
+            reason=f"held back: your saved answer is {custom_questions.utf16_len(stored)} characters and the box takes {field.maxlength}",
         )
     if field.kind == "textarea" and (field.multi or field.menu_options or field.options):
         return None

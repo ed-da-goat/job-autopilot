@@ -474,7 +474,7 @@ def _essay_too_long(conn: sqlite3.Connection, posting_id: int, q: dict) -> bool:
     row = conn.execute(
         "SELECT value FROM job_answers WHERE posting_id = ? AND label_key = ?", (posting_id, q["norm"])
     ).fetchone()
-    return row is not None and len(str(row["value"]).strip()) > limit
+    return row is not None and qa.utf16_len(str(row["value"]).strip()) > limit
 
 
 def _essay_question(blocker: str, item: dict) -> dict | None:

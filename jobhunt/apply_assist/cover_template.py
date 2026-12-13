@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -50,10 +51,21 @@ _COVER_LABEL_RE = re.compile(
 )
 # A label that also asks for another document is not a cover-letter field.
 _OTHER_FILE_RE = re.compile(
-    r"\bresume\b|\bresum[eé]\b|\bcv\b|transcript|portfolio|writing\s+sample|work\s+sample"
-    r"|reference|certificate|\bsample\b|\bcode\b|\bdiploma\b",
+    r"\bresume\b|\bcv\b|transcript|portfolio|writing\s+sample|work\s+sample|\bsample\b"
+    r"|reference|certificate|\bcode\b|\bdiploma\b|\bstatement\b|\bpurpose\b|recommendation"
+    r"|\bgrades?\b|\bacademic\b|headshot|\bphoto",
     re.IGNORECASE,
 )
+# The only labels that say nothing about which document: then the input's name or id may decide.
+_GENERIC_LABELS = frozenset({"", "attach", "upload", "file", "attachment"})
+
+
+def _plain_text(value: object) -> str:
+    """Lower-case, accents and dots taken off ("Résumé" -> "resume", "C.V." -> "cv"), other
+    punctuation and underscores turned to spaces, spacing collapsed."""
+    text = unicodedata.normalize("NFKD", str(value or ""))
+    text = "".join(c for c in text if not unicodedata.combining(c)).casefold().replace(".", "")
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
 
 
 class CoverLetterError(Exception):
@@ -89,10 +101,17 @@ def template_errors(text: str) -> str:
     return ""
 
 
+def _one_line(text: object) -> str:
+    """A company or title on one line: control characters (line breaks included) and runs of
+    whitespace become single spaces, so the posting's text cannot add lines to the letter."""
+    return " ".join("".join(" " if (unicodedata.category(c).startswith("C") or c.isspace()) else c
+                            for c in str(text or "")).split())
+
+
 def substitute(template: str, company: str, role: str) -> str:
     """Fill the two placeholders in a single pass; nothing else changes. A value that itself
     looks like a placeholder is not expanded again."""
-    values = {"company": company, "role": role}
+    values = {"company": _one_line(company), "role": _one_line(role)}
     return _TOKEN_RE.sub(lambda m: values[m.group(1)], template)
 
 
@@ -110,16 +129,19 @@ def read_config() -> Config:
 
 
 def is_cover_field(field: FieldSpec) -> bool:
-    """Whether `field` is a file input asking for a cover letter and nothing else. The label,
-    the input's name and its id are all read (some forms label every file input "Attach" and
-    name it `cover_letter`); one of them must ask for a cover letter and none may name another
-    document."""
+    """Whether `field` is a file input asking for a cover letter and nothing else. The visible
+    label decides. The input's name and id count only when the label is generic (empty, "Attach",
+    "Upload", "File" or "Attachment": some forms label every file input "Attach" and name it
+    `cover_letter`). Any other document named in the deciding text refuses it, so a combined
+    "Resume / Cover Letter" is parked."""
     if field.kind != "file":
         return False
-    texts = [
-        " ".join(re.sub(r"[_-]+", " ", str(value or "")).split())
-        for value in (field.label, field.name, field.elem_id)
-    ]
+    label = _plain_text(field.label)
+    label_words = " ".join(w for w in label.split() if w not in ("required", "optional"))
+    if label_words in _GENERIC_LABELS:
+        texts = [_plain_text(field.name), _plain_text(field.elem_id)]
+    else:
+        texts = [label]
     return any(_COVER_LABEL_RE.search(t) for t in texts) and not any(_OTHER_FILE_RE.search(t) for t in texts)
 
 

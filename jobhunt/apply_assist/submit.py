@@ -60,7 +60,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from jobhunt.apply_assist import provenance, submit_guard, submitwatch
+from jobhunt.apply_assist import provenance, questions, submit_guard, submitwatch
 from jobhunt.apply_assist.detect import detect_ats
 from jobhunt.apply_assist.fill import UPLOAD_RECORD_KEY
 from jobhunt.apply_assist.schema import FieldSpec, TriageDigest
@@ -941,8 +941,17 @@ def _clip(text: str, limit: int = 120) -> str:
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
+def _exact_text(outcome: Any) -> bool:
+    """A long-text box must hold exactly what was filled (line endings aside): the looser match
+    that tolerates phone formatting is not enough for the student's own prose."""
+    if outcome.field.kind != "textarea":
+        return True
+    norm = lambda t: str(t).replace("\r\n", "\n").replace("\r", "\n")  # noqa: E731
+    return norm(outcome.readback) == norm(outcome.value)
+
+
 def _field_name(spec: FieldSpec) -> str:
-    name = spec.label or spec.name or spec.elem_id or spec.placeholder or spec.selector
+    name = (questions.job_label(spec.label, spec.context) if spec.context else "") or spec.label or spec.name or spec.elem_id or spec.placeholder or spec.selector
     return _clip(name) or "unlabeled field"
 
 
@@ -1044,7 +1053,7 @@ def _honesty_blockers(digest: TriageDigest) -> list[str]:
                 )
             continue
         blockers.append(
-            f'honesty gate: no answer from you stands behind "{_question_text(outcome.field)}" '
+            f'honesty gate: no answer from you stands behind "{_gate_question(outcome.field)}" '
             f"(source: {outcome.source or 'none recorded'}); answer it yourself"
         )
     return blockers
@@ -1086,7 +1095,18 @@ def _digest_blockers(
         # back as the file name, from the live input or its upload record), but it
         # compares the name only, and the master and tailored resumes share one,
         # so the gate re-checks the name AND the byte size itself.
-        if outcome.field.kind == "file" or not _is_required(outcome.field):
+        if outcome.field.kind == "file":
+            continue
+        if not _is_required(outcome.field):
+            # An optional long-text box is read back too: text the page cut short (a maxlength
+            # counted in UTF-16 units) or changed is never sent as if it were the student's.
+            if outcome.field.kind == "textarea" and outcome.value and not outcome.error and not _exact_text(outcome):
+                blockers.append(
+                    f"filled text did not read back as saved: {_field_name(outcome.field)}"
+                )
+            continue
+        if outcome.field.kind == "textarea" and outcome.value and not outcome.error and not _exact_text(outcome):
+            blockers.append(f"filled text did not read back as saved: {_field_name(outcome.field)}")
             continue
         if outcome.error:
             blockers.append(
@@ -1438,6 +1458,12 @@ def _typed_fields(digest: TriageDigest) -> dict[str, str]:
             key = f"{key} [{outcome.field.selector}]"
         typed[key] = outcome.value
     return typed
+
+
+def _gate_question(spec: FieldSpec) -> str:
+    """The question as the gate blocker names it: with its context when the same label sits twice."""
+    text = _question_text(spec)
+    return questions.job_label(text, spec.context) if spec.context else text
 
 
 def _question_text(spec: FieldSpec) -> str:

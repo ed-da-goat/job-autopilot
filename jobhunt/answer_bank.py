@@ -91,18 +91,35 @@ def known_companies(conn: sqlite3.Connection) -> list[str]:
     return sorted({" ".join(r["company"].split()) for r in rows})
 
 
+_SUFFIXES = frozenset({"inc", "llc", "corp", "corporation", "co", "ltd", "platforms", "technologies"})
+
+
+def _aliases(name: str) -> set[str]:
+    """The ways a text may name a company: its plain name, the name with trailing legal and
+    filler words dropped ("Stripe, Inc." -> "stripe", "Meta Platforms" -> "meta"), and its first
+    word ("Goldman Sachs" -> "goldman"). Too-short ones are left out."""
+    words = _plain(name).split()
+    while len(words) > 1 and words[-1] in _SUFFIXES:
+        words.pop()
+    out = {" ".join(words), words[0] if words else "", _plain(name)}
+    return {a for a in out if len(a) >= _MIN_NAME}
+
+
 def other_companies(text: str, own_company: str, companies: list[str]) -> list[str]:
     """The companies in `companies`, other than `own_company`, whose name appears in `text` as
-    whole words (case and punctuation aside). A name that contains or is contained in the
-    posting's own company name is the same company here ("Acme" and "Acme Labs")."""
+    whole words (case and punctuation aside), by any alias (`_aliases`). A name that contains or
+    is contained in the posting's own company name is the same company here ("Acme" and
+    "Acme Labs"). A warning only."""
     body = f" {_plain(text)} "
-    own = _plain(own_company)
+    own_all = _aliases(own_company) | ({_plain(own_company)} if _plain(own_company) else set())
     found = []
     for name in companies:
-        plain = _plain(name)
-        if len(plain) < _MIN_NAME or (own and (plain == own or plain in own or own in plain)):
+        mine = _aliases(name)
+        if not mine:
             continue
-        if f" {plain} " in body:
+        if any(m == o or m in o or o in m for m in mine for o in own_all):
+            continue
+        if any(f" {m} " in body for m in mine):
             found.append(name)
     return found
 
