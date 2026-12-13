@@ -49,6 +49,7 @@ from urllib.parse import urlparse
 
 from jobhunt.apply_assist import (
     cover_letter,
+    cover_template,
     job_answers,
     menu_capture,
     provenance,
@@ -2292,7 +2293,12 @@ def run_assist(
             )
             residual = [r for r in resolutions if r.action == "ask"]
 
-    resolutions = provenance.annotate(resolutions, answers, resume_path)
+    cover_ctx = None
+    if autoapply and not type_drafts:
+        # Click mode: the student's own cover-letter template, if he switched it on.
+        resolutions = cover_template.attach(conn, posting_id, resolutions)
+        cover_ctx = cover_template.context_for(conn, posting_id)
+    resolutions = provenance.annotate(resolutions, answers, resume_path, cover_ctx)
     if autoapply and not type_drafts:
         # Click mode (the handoff lane is the one that types drafts): a value nothing the
         # student said stands behind never reaches the page.

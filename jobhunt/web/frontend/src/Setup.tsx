@@ -47,7 +47,10 @@ export interface SetupState {
     state: "idle" | "running" | "done" | "failed"; message: string; found: number; matched: number;
     started_at: string; finished_at: string;
   };
+  cover_letter?: CoverLetter;
 }
+export interface CoverLetter { template: string; attach: boolean; placeholders: string[]; max_chars: number }
+interface CoverPreview { ok: boolean; text: string; lines: number; error: string }
 
 type Errors = Record<string, string>;
 type Outcome = { ok: true; state: SetupState } | { ok: false; errors: Errors; message: string };
@@ -387,6 +390,67 @@ function JobsStep({ state, onState, onOpenAutopilot }: { state: SetupState; onSt
   </StepCard>;
 }
 
+function CoverLetterStep({ state, onState }: { state: SetupState; onState: (s: SetupState) => void }) {
+  const stored = state.cover_letter;
+  const [template, setTemplate] = useState(stored?.template ?? "");
+  const [attach, setAttach] = useState(stored?.attach ?? false);
+  const [errors, setErrors] = useState<Errors>({});
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [shown, setShown] = useState<CoverPreview | null>(null);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true); setErrors({}); setMessage(""); setSaved(false);
+    const result = await jsonPost("/api/setup/cover-letter", { template, attach });
+    setBusy(false);
+    if (result.ok) { setSaved(true); onState(result.state); } else { setErrors(result.errors); setMessage(result.message); }
+  }
+
+  async function show() {
+    setShown(null); setMessage("");
+    try {
+      const response = await fetch("/api/setup/cover-letter/preview", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ template }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (response.ok) setShown(body as CoverPreview);
+      else setErrors(body.errors ?? {});
+    } catch { setMessage("Could not reach the app. Check that it is still running, then try again."); }
+  }
+
+  return <section className="panel setup-step" aria-labelledby="step-cover">
+    <div className="setup-step-head"><h2 id="step-cover">Cover letter (optional)</h2></div>
+    <p className="step-intro">
+      Write your own letter. When a form asks for one, this is attached as a PDF. Nothing is written for you.
+      Use {"{{company}}"} and {"{{role}}"} where the company name and job title should go. No other double braces are allowed.
+      A letter that does not fit one page is never cut: that form waits for you instead.
+    </p>
+    <form onSubmit={submit} noValidate>
+      <Field id="cover-template" label="Your cover letter" error={errors.template}>
+        <textarea id="cover-template" rows={12} value={template} aria-invalid={errors.template ? true : undefined}
+          aria-describedby={describedBy("cover-template", undefined, errors.template)}
+          onChange={(e) => { setTemplate(e.target.value); setShown(null); }}/>
+      </Field>
+      <div className="setup-field">
+        <label htmlFor="cover-attach">
+          <input id="cover-attach" type="checkbox" checked={attach} onChange={(e) => setAttach(e.target.checked)}/>
+          {" "}Attach my cover letter when a form asks for one
+        </label>
+        {errors.attach && <small className="field-error">{errors.attach}</small>}
+      </div>
+      <div className="setup-actions">
+        <button type="button" onClick={show} disabled={busy || !template.trim()}>Preview</button>
+      </div>
+      {shown && (shown.ok
+        ? <pre aria-label="Cover letter preview" className="cover-preview">{shown.text}</pre>
+        : <div className="error-text" role="alert">{shown.error}</div>)}
+      <SaveRow busy={busy} label="Save cover letter" error={message} saved={saved}/>
+    </form>
+  </section>;
+}
+
 export function Setup({ onState, onOpenAutopilot }: { onState?: (s: SetupState) => void; onOpenAutopilot?: () => void }) {
   const [state, setState] = useState<SetupState | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -410,6 +474,7 @@ export function Setup({ onState, onOpenAutopilot }: { onState?: (s: SetupState) 
       <ResumeStep state={state} onState={update}/>
       <SearchStep state={state} onState={update}/>
       <JobsStep state={state} onState={update} onOpenAutopilot={onOpenAutopilot}/>
+      <CoverLetterStep state={state} onState={update}/>
     </div>}
   </>;
 }

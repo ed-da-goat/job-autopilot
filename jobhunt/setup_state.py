@@ -27,7 +27,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 from jobhunt import fields, paths, procutil
-from jobhunt.apply_assist import self_id
+from jobhunt.apply_assist import cover_template, self_id
 from jobhunt import terms as terms_filter
 from jobhunt.gradwindow import degree_level_of
 
@@ -676,6 +676,7 @@ def get_state(conn: sqlite3.Connection) -> dict:
         "search": search,
         "fields": [{"id": fid, "label": label} for fid, label in fields.list_presets()],
         "jobs": jobs,
+        "cover_letter": read_cover_letter(),
     }
 
 
@@ -1023,6 +1024,59 @@ def save_search(conn: sqlite3.Connection, payload: object) -> dict:
 
     _edit_prefs(edit)
     _write_sidecar(locations=s["locations"])
+    return get_state(conn)
+
+
+# --- the optional cover letter (apply_assist/cover_template.py) ----------------------------------
+
+
+def read_cover_letter() -> dict:
+    """The student's own letter text and the switch for attaching it. Never a step of setup:
+    it is optional and off by default."""
+    config = cover_template.read_config()
+    return {
+        "template": config.template,
+        "attach": config.attach,
+        "placeholders": list(cover_template.PLACEHOLDERS),
+        "max_chars": cover_template.MAX_TEMPLATE_CHARS,
+    }
+
+
+def _clean_letter(text: str) -> str:
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return "\n".join(line.rstrip() for line in lines).strip()
+
+
+def preview_cover_letter(payload: object) -> dict:
+    """The letter rendered for a sample posting, or why it cannot be made. Saves nothing."""
+    template = payload.get("template") if isinstance(payload, dict) else None
+    if not isinstance(template, str):
+        raise SetupInputError({"template": "This needs to be text."})
+    name = str(read_profile().get("full_name") or "")
+    return cover_template.preview(_clean_letter(template), name)
+
+
+def save_cover_letter(conn: sqlite3.Connection, payload: object) -> dict:
+    if not isinstance(payload, dict):
+        raise SetupInputError({"template": "Send the letter as text."})
+    template, attach = payload.get("template", ""), payload.get("attach", False)
+    errors: dict[str, str] = {}
+    if not isinstance(template, str):
+        errors["template"] = "This needs to be text."
+        template = ""
+    if not isinstance(attach, bool):
+        errors["attach"] = "This needs to be on or off."
+        attach = False
+    template = _clean_letter(template)
+    if template and "template" not in errors:
+        shown = cover_template.preview(template, str(read_profile().get("full_name") or ""))
+        if not shown["ok"]:
+            errors["template"] = shown["error"]
+    if attach and not template and "template" not in errors:
+        errors["attach"] = "Write your letter first, then turn this on."
+    if errors:
+        raise SetupInputError(errors)
+    _write_sidecar(cover_letter={"template": template, "attach": attach})
     return get_state(conn)
 
 

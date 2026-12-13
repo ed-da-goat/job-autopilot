@@ -485,6 +485,14 @@ def create_api_router(get_conn: Callable) -> APIRouter:
     def api_setup_search(payload: Any = Body(None), conn: sqlite3.Connection = Depends(get_conn)):
         return setup_call(lambda: setup_state.save_search(conn, payload))
 
+    @router.post("/setup/cover-letter")
+    def api_setup_cover_letter(payload: Any = Body(None), conn: sqlite3.Connection = Depends(get_conn)):
+        return setup_call(lambda: setup_state.save_cover_letter(conn, payload))
+
+    @router.post("/setup/cover-letter/preview")
+    def api_setup_cover_letter_preview(payload: Any = Body(None)):
+        return setup_call(lambda: setup_state.preview_cover_letter(payload))
+
     @router.post("/setup/find-jobs")
     def api_setup_find_jobs(conn: sqlite3.Connection = Depends(get_conn)):
         return setup_call(lambda: setup_state.start_find_jobs(conn))
