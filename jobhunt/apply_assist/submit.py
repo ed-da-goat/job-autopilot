@@ -1024,7 +1024,7 @@ def _honesty_blockers(digest: TriageDigest) -> list[str]:
     would be sent, so it passes only if the form reads back exactly what was meant."""
     blockers: list[str] = []
     for outcome in digest.filled:
-        if outcome.source in provenance.ALLOWED_SOURCES:
+        if provenance.source_permitted(outcome.source, outcome.field.kind, outcome.semantic_key):
             if outcome.error and outcome.readback.strip() != outcome.value.strip():
                 blockers.append(
                     f'honesty gate: "{_question_text(outcome.field)}" did not take the answer '

@@ -2,6 +2,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; background: radial-gradient(circle at 62% -15%, #233047 0, #0c0f14 37%); min-height: 100vh; }
 button, input, textarea, select { font: inherit; }
+.setup-field input[type="checkbox"] { width: auto; }.cover-preview { white-space: pre-wrap; font-family: ui-monospace, Menlo, monospace; font-size: 12px; max-height: 360px; overflow: auto; padding: 10px; border: 1px solid #303846; border-radius: 6px; }
 button { color: inherit; }
 .shell { min-height: 100vh; display: grid; grid-template-columns: 230px 1fr; }
 .sidebar { position: sticky; top: 0; height: 100vh; padding: 24px 16px; border-right: 1px solid #242a35; background: rgba(12,15,20,.94); display: flex; flex-direction: column; gap: 25px; }

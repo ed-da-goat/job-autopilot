@@ -32,7 +32,7 @@ SEARCH = {"field": "industrial", "seeking": ["internship"], "locations": [], "re
 
 def test_get_setup_shape(http):
     body = http.get("/api/setup").json()
-    assert set(body) == {"steps", "complete", "profile", "resume", "search", "fields", "jobs"}
+    assert set(body) == {"steps", "complete", "profile", "resume", "search", "fields", "jobs", "cover_letter"}
     assert body["steps"] == {"profile": False, "resume": False, "search": False, "jobs": False}
     assert set(body["profile"]) == set(STUDENT) | {
         "citizenship", "gender", "race_ethnicity", "hispanic_latino", "veteran_status", "disability_status",
@@ -157,3 +157,45 @@ def test_search_accepts_a_fields_list_and_the_legacy_field(http):
     assert r.status_code == 200 and r.json()["search"]["fields"] == ["finance"]
     r = http.post("/api/setup/search", json={**body, "fields": ["industrial", "consulting", "data", "finance", "software"]})
     assert r.status_code == 422 and "field" in r.json()["errors"]
+
+
+def test_cover_letter_shape_and_round_trip(http):
+    body = http.get("/api/setup").json()
+    assert body["cover_letter"] == {
+        "template": "", "attach": False, "placeholders": ["company", "role"], "max_chars": 6000,
+    }
+    assert body["steps"] == {"profile": False, "resume": False, "search": False, "jobs": False}  # optional: no step
+    letter = "Dear {{company}} team,\n\nI would like the {{role}} role."
+    r = http.post("/api/setup/cover-letter", json={"template": letter, "attach": True})
+    assert r.status_code == 200
+    saved = r.json()["cover_letter"]
+    assert saved["template"] == letter and saved["attach"] is True
+    assert http.get("/api/setup").json()["cover_letter"] == saved
+    # the box can be turned off again without losing the text
+    r = http.post("/api/setup/cover-letter", json={"template": letter, "attach": False})
+    assert r.json()["cover_letter"]["attach"] is False and r.json()["cover_letter"]["template"] == letter
+
+
+def test_cover_letter_validation_is_422_and_saves_nothing(http):
+    r = http.post("/api/setup/cover-letter", json={"template": "Hi {{name}}", "attach": False})
+    assert r.status_code == 422 and set(r.json()["errors"]) == {"template"}
+    r = http.post("/api/setup/cover-letter", json={"template": "   ", "attach": True})
+    assert r.status_code == 422 and set(r.json()["errors"]) == {"attach"}
+    r = http.post("/api/setup/cover-letter", json={"template": 5, "attach": "yes"})
+    assert r.status_code == 422 and set(r.json()["errors"]) == {"template", "attach"}
+    r = http.post("/api/setup/cover-letter", json={"template": "\n".join(["line"] * 90), "attach": False})
+    assert r.status_code == 422 and "one page" in r.json()["errors"]["template"]
+    assert http.post("/api/setup/cover-letter", json=["x"]).status_code == 422
+    assert http.get("/api/setup").json()["cover_letter"]["template"] == ""
+
+
+def test_cover_letter_preview_fills_a_sample_posting_and_saves_nothing(http):
+    http.post("/api/setup/profile", json=STUDENT)
+    r = http.post("/api/setup/cover-letter/preview", json={"template": "Hello {{company}}, re {{role}}."})
+    body = r.json()
+    assert r.status_code == 200 and body["ok"] is True and body["error"] == ""
+    assert body["text"].splitlines()[0] == STUDENT["full_name"]
+    assert "Hello Example Co, re Analyst." in body["text"]
+    bad = http.post("/api/setup/cover-letter/preview", json={"template": "{{x}}"}).json()
+    assert bad["ok"] is False and "double braces" in bad["error"]
+    assert http.get("/api/setup").json()["cover_letter"]["template"] == ""

@@ -6,6 +6,9 @@ stand behind. Each fill, upload or tick the resolver decides is tagged with one 
 - "stored": an answer the student gave (application_answers and their answers file).
 - "standing": a value from the student's [standing_answers] table.
 - "resume": the resume file the student provided, uploaded as it is.
+- "cover_letter_template": the student's own cover-letter text from Setup with the posting's
+  company and job title filled in, rendered to a PDF; only for a cover-letter FILE field
+  (see `source_permitted` and `cover_letter_source`).
 - "derived": computed only from those, with the same meaning (a first name split from the
   full name, a GPA read off the stored degree line, a Yes/No worked out from a stored date
   or address).
@@ -29,7 +32,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from jobhunt.apply_assist import citizenship, job_answers, questions, self_id, solve
+from jobhunt.apply_assist import citizenship, cover_template, job_answers, questions, self_id, solve
 from jobhunt.apply_assist.keys import CHECKBOX_TITLE_SEP, names_company_site, years_at_least
 from jobhunt.apply_assist.schema import Resolution
 
@@ -680,11 +683,32 @@ def _needs_the_student(res: Resolution, key: str) -> bool:
     return "gpa" in f"{key} {text}".lower() and bool(_MAJOR_GPA_RE.search(text))
 
 
-def source_of(res: Resolution, answers: dict[str, str], resume_path: str | None) -> str:
+def cover_letter_source(res: Resolution, cover: cover_template.Context | None) -> str:
+    """"cover_letter_template" when `res` uploads exactly the letter the student's own
+    template renders for this posting into a cover-letter file field; "" otherwise."""
+    return cover_template.source_for(res, cover)
+
+
+def source_permitted(source: str, field_kind: str, semantic_key: str | None) -> bool:
+    """Whether a value with this source may be sent. The cover-letter source stands only for a
+    cover-letter FILE field; every other source is judged by ALLOWED_SOURCES alone."""
+    if source == cover_template.SOURCE:
+        return field_kind == "file" and semantic_key == "cover_letter"
+    return source in ALLOWED_SOURCES
+
+
+def source_of(
+    res: Resolution,
+    answers: dict[str, str],
+    resume_path: str | None,
+    cover: cover_template.Context | None = None,
+) -> str:
     """The source behind one resolution, or "" when nothing allowed stands behind it."""
     if res.draft:
         return "draft"
     key = res.semantic_key or ""
+    if res.action == "upload" and key == "cover_letter":
+        return cover_letter_source(res, cover)
     if res.action == "upload":
         if key != "resume" or not resume_path or res.value != resume_path:
             return ""
@@ -743,10 +767,13 @@ def _is_decline(value: str) -> bool:
 
 
 def annotate(
-    resolutions: list[Resolution], answers: dict[str, str], resume_path: str | None
+    resolutions: list[Resolution],
+    answers: dict[str, str],
+    resume_path: str | None,
+    cover: cover_template.Context | None = None,
 ) -> list[Resolution]:
     """The same resolutions, each carrying its source."""
-    return [replace(res, source=source_of(res, answers, resume_path)) for res in resolutions]
+    return [replace(res, source=source_of(res, answers, resume_path, cover)) for res in resolutions]
 
 
 def park_unsourced(resolutions: list[Resolution]) -> list[Resolution]:
@@ -758,7 +785,7 @@ def park_unsourced(resolutions: list[Resolution]) -> list[Resolution]:
         if (
             res.action in ("fill", "upload", "check")
             and not res.draft
-            and res.source not in ALLOWED_SOURCES
+            and not source_permitted(res.source, res.field.kind, res.semantic_key)
         ):
             res = replace(
                 res,

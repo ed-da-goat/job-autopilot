@@ -183,3 +183,37 @@ describe("Setup", () => {
     expect(screen.getByText("Job Autopilot")).toBeInTheDocument();
   });
 });
+
+describe("Setup cover letter", () => {
+  it("shows the optional section with the checkbox off and saves the text", async () => {
+    const withLetter: SetupState = { ...base, cover_letter: { template: "", attach: false, placeholders: ["company", "role"], max_chars: 6000 } };
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => Promise.resolve(
+      url === "/api/setup/cover-letter" && init?.method === "POST" ? json(200, withLetter) : json(200, withLetter)));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Setup/>);
+    expect(await screen.findByRole("heading", { name: "Cover letter (optional)" })).toBeInTheDocument();
+    const box = screen.getByLabelText("Attach my cover letter when a form asks for one") as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.change(screen.getByLabelText("Your cover letter"), { target: { value: "Dear {{company}}, the {{role}} role." } });
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "Save cover letter" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u, i]) => u === "/api/setup/cover-letter" && i?.method === "POST")).toBe(true));
+    const call = fetchMock.mock.calls.find(([u, i]) => u === "/api/setup/cover-letter" && i?.method === "POST")!;
+    expect(JSON.parse(call[1]!.body as string)).toEqual({ template: "Dear {{company}}, the {{role}} role.", attach: true });
+  });
+
+  it("previews the letter and shows a 422 error for an unknown placeholder", async () => {
+    const withLetter: SetupState = { ...base, cover_letter: { template: "", attach: false, placeholders: ["company", "role"], max_chars: 6000 } };
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => Promise.resolve(
+      url === "/api/setup/cover-letter/preview" ? json(200, { ok: true, text: "Jordan Quill\n\nDear Example Co", lines: 3, error: "" })
+        : url === "/api/setup/cover-letter" && init?.method === "POST"
+          ? json(422, { errors: { template: "Only {{company}} and {{role}} can be used between double braces." } })
+          : json(200, withLetter))));
+    render(<Setup/>);
+    fireEvent.change(await screen.findByLabelText("Your cover letter"), { target: { value: "Hi {{name}}" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(await screen.findByLabelText("Cover letter preview")).toHaveTextContent("Dear Example Co");
+    fireEvent.click(screen.getByRole("button", { name: "Save cover letter" }));
+    expect(await screen.findByText("Only {{company}} and {{role}} can be used between double braces.")).toBeInTheDocument();
+  });
+});
