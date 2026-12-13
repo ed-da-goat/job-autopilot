@@ -7,10 +7,10 @@ from __future__ import annotations
 
 import pytest
 
-from jobhunt.apply_assist import provenance
+from jobhunt.apply_assist import provenance, solve
 from jobhunt.apply_assist import questions as qa
 from jobhunt.apply_assist.schema import FieldSpec
-from tests.test_click_invariant import EMPTY, _prefs, click_pass
+from tests.test_click_invariant import EMPTY, RESUME, _prefs
 
 YN = ["Yes", "No"]
 QUESTIONS = [
@@ -33,22 +33,29 @@ STATEMENT = (
 EXPORT_OPTIONS = ["U.S. citizen or permanent resident", "None of the above"]
 
 
+# "for <Name>" is accepted only when the name is the posting's company.
+COMPANY = {QUESTIONS[2]: "Formlabs"}
+
+
 def _sent(label, value, options, kind="select", menu=False):
     pid = 7
     answers = provenance.lane_answers(
         dict(EMPTY), {}, job={qa.job_key(pid, label): value}, posting_id=pid,
         job_options={qa.job_key(pid, label): options} if options else None,
+        company=COMPANY.get(label, ""),
     )
     field = FieldSpec(selector="#q", kind=kind, label=label, required=True,
                       options=[] if menu else list(options), menu_options=list(options) if menu else [])
-    _, passed = click_pass([field], answers)
-    return [(r.value, r.source) for r in passed]
+    # click_pass, with the posting's own company (it resolves with "Acme")
+    resolutions = solve.resolve([field], answers, RESUME, None, COMPANY.get(label, "Acme"), autoapply=True)
+    resolutions = provenance.annotate(resolutions, answers, RESUME)
+    return [(r.value, r.source) for r in resolutions if r.action == "fill" and r.source in provenance.ALLOWED_SOURCES]
 
 
 @pytest.mark.parametrize("label", QUESTIONS)
 def test_a_real_question_about_the_student_is_answerable_from_his_own_pick(monkeypatch, label):
     _prefs(monkeypatch)
-    assert qa.job_refusal(label) == ""
+    assert qa.job_refusal(label, company=COMPANY.get(label, "")) == ""
     assert _sent(label, "Yes", YN) == [("Yes", "stored")]
     assert _sent(label, "Yes", YN, kind="text", menu=True) == [("Yes", "stored")]
 
@@ -92,3 +99,41 @@ def test_every_reviewed_refusal_still_holds_even_with_options(label):
 def test_a_heading_about_someone_else_still_refuses_a_real_question():
     for label in (*QUESTIONS, "Citizenship"):
         assert qa.job_refusal(label, "Emergency Contact", True)
+
+
+@pytest.mark.parametrize("label", [
+    "Do you have citizenship status information for the person listed above?",
+    "Does the beneficiary require visa sponsorship?",
+    "This role requires a security clearance. Does the nominee require sponsorship?",
+    "The applicant requires visa sponsorship.",
+    "Are you a U.S. citizen? Is the beneficiary?",
+    "Are you a U.S. citizen? Does the nominee require sponsorship?",
+    "Will you require visa sponsorship for Maria?",
+    "Will you require visa sponsorship for Maria Lopez in the future?",
+    "Does this position require sponsorship for you or your dependents?",
+    "Which of the following applies to you (including dependents)?",
+    "Are you a U.S. citizen, and do your dependents need visas?",
+])
+def test_the_fourth_review_gaps_stay_refused(label):
+    assert qa.job_refusal(label)
+    assert qa.job_refusal(label, has_options=True)
+    assert qa.job_refusal(label, has_options=True, company="Acme")
+
+
+def test_for_a_name_is_accepted_only_when_it_is_the_postings_company():
+    label = "Will you require visa sponsorship for Formlabs?"
+    assert qa.job_refusal(label) != ""  # company unknown: refused
+    assert qa.job_refusal(label, company="Acme") != ""
+    assert qa.job_refusal(label, company="Formlabs") == ""
+    assert qa.job_refusal(label, company="Formlabs, Inc.") == ""
+
+
+def test_in_person_and_a_us_person_question_are_not_other_people():
+    assert qa.job_refusal("Are you willing to work in-person for 12 weeks?") == ""
+    assert qa.job_refusal("Are you able to work in person at our office?") == ""
+    assert qa.job_refusal("Are you a U.S. person as defined by ITAR?") == ""
+
+
+def test_a_statement_then_more_questions_about_the_student_is_still_the_students():
+    label = "This role requires working on-site. Are you a U.S. citizen? Are you willing to work on-site?"
+    assert qa.job_refusal(label) == ""

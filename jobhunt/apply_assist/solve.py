@@ -1083,7 +1083,7 @@ def _resolve_one(
     # the legal questions included (v0.1.10). It never reaches a self-ID question (returned
     # above) or a box; provenance.job_source decides whether the click gate lets it out.
     if autoapply and not overridden:
-        own = _job_answer(field, answers)
+        own = _job_answer(field, answers, company)
         if own is not None:
             return own
 
@@ -1157,7 +1157,7 @@ def _resolve_one(
 
     if key is None:
         if autoapply and not overridden:
-            resolution = _job_answer(field, answers)
+            resolution = _job_answer(field, answers, company)
             if resolution is None:
                 resolution = citizenship.answer(field, answers)
             if resolution is None:
@@ -1364,7 +1364,7 @@ def _option_words(text: str) -> str:
     return " ".join(words)
 
 
-def _job_answer(field: FieldSpec, answers: dict[str, str]) -> Resolution | None:
+def _job_answer(field: FieldSpec, answers: dict[str, str], company: str | None = None) -> Resolution | None:
     """The student's answer to this question for THIS posting (job_answers), when the lane laid
     one over `answers` for this posting_id and the label matches exactly. A short answer only.
     A menu whose options the scan read (field.menu_options) takes only exactly one of them; a
@@ -1377,7 +1377,7 @@ def _job_answer(field: FieldSpec, answers: dict[str, str]) -> Resolution | None:
     key = custom_questions.job_key(pid, label)
     stored = str(answers.get(key) or "").strip()
     has_options = bool(field.menu_options or (field.kind in _CHOICE_KINDS and field.options))
-    if not stored or custom_questions.job_refusal(label, field.section_text(), has_options):
+    if not stored or custom_questions.job_refusal(label, field.section_text(), has_options, company or ""):
         return None
     # An Ashby widget the scan placed under no heading: the student's own answer is not sent to a
     # legal or test-score question there, since it may sit in a group about someone else.

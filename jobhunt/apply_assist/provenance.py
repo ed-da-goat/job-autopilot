@@ -79,12 +79,13 @@ class LaneAnswers(dict):
     # {job key: the option texts the form showed when the student answered} (job_answers
     # options); [] or absent when none were captured. See job_source.
     job_options: dict[str, list[str]] | None = None
+    company: str = ""  # the posting's company: "for <Name>" in a legal question must be it
 
 
 def lane_answers(
     stored: dict[str, str], posting: dict[str, str],
     job: dict[str, str] | None = None, posting_id: int | None = None,
-    job_options: dict[str, list[str]] | None = None,
+    job_options: dict[str, list[str]] | None = None, company: str = "",
 ) -> LaneAnswers:
     """`job` are the student's answers for this one posting (job_answers.get_for_posting),
     keyed "job:<posting id>:<label>"; they stand behind a value for that posting only."""
@@ -94,6 +95,7 @@ def lane_answers(
     merged.student = {**own, **stored, **job}
     merged.posting_id = posting_id if job else None
     merged.job_options = dict(job_options or {}) if job else {}
+    merged.company = str(company or "")
     return merged
 
 
@@ -164,7 +166,9 @@ def job_source(res: Resolution, key: str, value: str, answers: dict[str, str]) -
     if not stored or assents(value):
         return ""
     options = res.field.options or res.field.menu_options
-    if questions.job_refusal(label, res.field.section_text(), bool(options)) or _CONSENT_LABEL_RE.search(
+    if questions.job_refusal(
+        label, res.field.section_text(), bool(options), str(getattr(answers, "company", "") or "")
+    ) or _CONSENT_LABEL_RE.search(
         solve._plain(label)
     ):
         return ""
