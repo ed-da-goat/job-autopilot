@@ -245,7 +245,11 @@ def main() -> int:
                     page.get_by_text("Saved: ").wait_for()
 
                 with step("what you want"):
-                    page.select_option("#search-field", label=_field_label(page, args.field))
+                    picked = [t for t in page.locator(".setup-radios label.choice span").all_inner_texts()
+                              if args.field.lower() in t.lower()]
+                    if not picked:
+                        raise StepFailed(f"no field called {args.field!r}")
+                    page.get_by_label(picked[0], exact=True).check()
                     box = page.get_by_label("Internship")
                     if not box.is_checked():
                         box.check()
@@ -309,20 +313,6 @@ def main() -> int:
     print(f"found {jobs.get('found')}  matched {jobs.get('matched')}  (limit-boards: all)")
     print(f"screenshots: {shots}")
     return 0
-
-
-def _field_label(page, field: str) -> str:
-    """Label of the option whose id or label matches --field (the select shows labels)."""
-    options = page.locator("#search-field option").evaluate_all(
-        "els => els.map(e => [e.value, e.textContent])"
-    )
-    for value, label in options:
-        if value == field:
-            return label
-    for value, label in options:
-        if field.lower() in (label or "").lower():
-            return label
-    raise StepFailed(f"no field called {field!r}; choices: {[o[0] for o in options if o[0]]}")
 
 
 def _tail(path: Path, lines: int = 15) -> None:
