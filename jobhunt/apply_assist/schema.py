@@ -36,6 +36,8 @@ class FieldSpec:
     sections: list[str] = field(default_factory=list)
     # An Ashby widget the scan could place under no heading: where it sits is not known.
     section_unknown: bool = False
+    # The box's own character limit (maxlength), 0 when it has none or the scan did not read one.
+    maxlength: int = 0
 
     def section_text(self) -> str:
         """All its headings in one string, for the check on who a group is about."""

@@ -281,6 +281,7 @@ __IS_VISIBLE__
       placeholder: el.getAttribute('placeholder') || '',
       required: isRequired(el),
       label: isCheckbox ? ownLabel(el) : labelFor(el),
+      maxlength: (Number.isInteger(el.maxLength) && el.maxLength > 0) ? el.maxLength : 0,
       options: [],
       selector: sel,
       sections: sectionChain(el, isCheckbox ? ownLabel(el) : labelFor(el)),
@@ -606,6 +607,10 @@ def scan_fields(page: Any, *, autoapply: bool = False) -> list[FieldSpec]:
     return specs
 
 
+def _int_or_zero(value: Any) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
 def _field_from_raw(entry: dict) -> FieldSpec:
     tag = entry.get("tag", "")
     el_type = entry.get("type", "text")
@@ -632,6 +637,7 @@ def _field_from_raw(entry: dict) -> FieldSpec:
         placeholder=entry.get("placeholder", ""),
         required=bool(entry.get("required", False)),
         options=list(entry.get("options") or []),
+        maxlength=_int_or_zero(entry.get("maxlength")),
         sections=chain,
         section=chain[0] if chain else "",
         # An Ashby widget whose scan found no heading at all: where it sits is unknown.

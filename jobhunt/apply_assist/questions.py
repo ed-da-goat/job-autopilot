@@ -196,7 +196,7 @@ def is_consent_option(option: str) -> bool:
     return bool(_CONSENT.search(str(option or "")))
 
 
-def refusal(question_id: str, label: str = "") -> str:
+def refusal(question_id: str, label: str = "", own_words_ok: bool = False) -> str:
     """Why this question is not stored ("" when it may be). Plain words for the student."""
     if question_id in SENSITIVE_KEYS or question_id in POSTING_DERIVED_KEYS:
         return "answer this one on the form yourself: it depends on the company or on you alone."
@@ -207,7 +207,7 @@ def refusal(question_id: str, label: str = "") -> str:
         return "answer this one on the form yourself: the question is too long to tell it apart."
     if _CONSENT.search(text):
         return "answer this one on the form yourself: it is a consent or legal statement."
-    if _ESSAY.search(text) or _FOLLOW_UP.search(text):
+    if not own_words_ok and (_ESSAY.search(text) or _FOLLOW_UP.search(text)):
         return "answer this one on the form yourself: it needs your own words."
     if len(norm_label(text).split()) < 3:
         return "answer this one on the form yourself: the question is too short to tell what it asks."
@@ -296,15 +296,18 @@ def job_key(posting_id: int, label: str) -> str:
     return f"{JOB_PREFIX}{int(posting_id)}:{norm_label(label)}"
 
 
-def job_refusal(label: str, section: str = "", has_options: bool = False, company: str = "") -> str:
+def job_refusal(label: str, section: str = "", has_options: bool = False, company: str = "",
+                essay: bool = False) -> str:
     """Why a question may not be answered even for one posting ("" when it may be): consent,
     legal and signature statements, essays, a label cut short, one too short to tell what it asks.
     A legal or test-score question is answerable only in the forms `own_legal_form` allows, and
-    never inside a group headed for someone else (`section`)."""
+    never inside a group headed for someone else (`section`). `essay` (a long-text box, set by the
+    callers that hold the scanned kind) lets a question that asks for the student's own words
+    through; consent, legal, signature, clipped and too-short labels are still refused."""
     text = clean_label(label)
     if not norm_label(text):
         return "answer this one on the form yourself."
-    why = refusal(custom_key(text), text)
+    why = refusal(custom_key(text), text, own_words_ok=essay)
     if _JOINT_RE.search(text.casefold()) and re.search(
         r"sponsor|citizen|visa|authori[sz]|nationalit|green ?card|clearance|export", text, re.I
     ):
@@ -625,6 +628,19 @@ def job_question_from_blocker(blocker: str, has_options: bool = False, company: 
             "kind": kind_of(custom_key(label), label)}
 
 
+def _essay_blocker(blocker: str, essays: dict) -> tuple[str, str] | None:
+    """(label, "") for a "required field needs a human: LABEL (any reason)" blocker whose label is
+    a long-text box the run recorded (item["essays"]); the reason does not matter, the label does."""
+    text = " ".join(str(blocker).split())
+    if not text.lower().startswith("required field needs a human:"):
+        return None
+    body = text.split(":", 1)[1].strip()
+    if not body.endswith(")") or " (" not in body:
+        return None
+    label = clean_label(body[:-1].rsplit(" (", 1)[0])
+    return (label, "") if norm_label(label) in essays else None
+
+
 def job_questions_of(item: dict) -> list[dict]:
     """The questions one needs-you item may be answered for, as job_question_from_blocker, each
     with the form's own option texts when the run recorded them (item["options"], by norm). A
@@ -635,13 +651,21 @@ def job_questions_of(item: dict) -> list[dict]:
     menus = {str(m) for m in item.get("menus") or []} if isinstance(item.get("menus"), list) else set()
     sections = item.get("sections") if isinstance(item.get("sections"), dict) else {}
     chains = item.get("section_chains") if isinstance(item.get("section_chains"), dict) else {}
+    essays = item.get("essays") if isinstance(item.get("essays"), dict) else {}
     found: dict[str, dict] = {}
     for blocker in blockers_of(item):
-        listed = _job_blocker(blocker)
+        listed = _job_blocker(blocker) or _essay_blocker(blocker, essays)
         q = job_question_from_blocker(
             blocker, bool(listed and recorded.get(norm_label(listed[0]))), str(item.get("company") or "")
         )
-        if q is None:
+        if listed is not None and norm_label(listed[0]) in essays:
+            label = listed[0]
+            if is_clipped(label) or job_refusal(label, "", False, str(item.get("company") or ""), essay=True):
+                continue
+            limit = essays.get(norm_label(label))
+            q = {"id": custom_key(label), "label": label, "norm": norm_label(label), "kind": "essay",
+                 "max": limit if isinstance(limit, int) and limit > 0 else 0}
+        elif q is None:
             parsed = listed
             if parsed is None or norm_label(parsed[0]) not in multi:
                 continue

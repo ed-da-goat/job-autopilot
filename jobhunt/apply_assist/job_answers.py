@@ -18,6 +18,7 @@ from jobhunt.apply_assist import questions as qa
 
 _CHOICE_KINDS = ("select", "radio")
 _MAX_MULTI_CHARS = 2000
+MAX_ESSAY_CHARS = 6000  # an essay box with no limit of its own takes up to this much
 
 
 def encode_multi(picked: list[str]) -> str:
@@ -103,6 +104,8 @@ def check_value(question: dict, value: Any) -> str:
     takes Yes or No. Nothing that agrees to something is stored."""
     if question.get("multi"):
         return _check_multi(question, value)
+    if question.get("kind") == "essay":
+        return check_essay(question, value)
     if not isinstance(value, str):
         raise ValueError("Type an answer first.")
     text = " ".join(value.split())
@@ -125,6 +128,24 @@ def check_value(question: dict, value: Any) -> str:
 
     if qa.is_consent_option(text) or provenance.picked_assents(text) or provenance.assents(text):
         raise ValueError("Answer this one on the form yourself: it agrees to or certifies something.")
+    return text
+
+
+def check_essay(question: dict, value: Any) -> str:
+    """The student's essay as typed: paragraphs kept (only line endings and the ends are
+    tidied), never cut. Longer than the box allows is refused with the numbers, so the student
+    shortens it. A consent question never reaches here (questions.job_refusal)."""
+    if not isinstance(value, str):
+        raise ValueError("Type an answer first.")
+    text = value.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        raise ValueError("Type an answer first.")
+    limit = question.get("max") if isinstance(question.get("max"), int) and question.get("max") > 0 else 0
+    if len(text) > (limit or MAX_ESSAY_CHARS):
+        raise ValueError(
+            f"That answer is {len(text)} characters and this box takes {limit or MAX_ESSAY_CHARS}. "
+            "Shorten it; nothing is cut for you."
+        )
     return text
 
 
@@ -221,4 +242,19 @@ def options_of(digest: Any) -> dict[str, list[str]]:
         key = qa.norm_label(getattr(spec, "label", "") or "")
         if key and opts:
             out[key] = opts[: qa._MAX_OPTIONS]
+    return out
+
+
+def essays_of(digest: Any) -> dict[str, int]:
+    """{normalised label: the box's character limit, 0 for none} for the long-text boxes (textarea)
+    a run left unanswered: the questions the student may answer in his own words for this posting."""
+    out: dict[str, int] = {}
+    for res in getattr(digest, "residual", None) or []:
+        spec = getattr(res, "field", None)
+        if spec is None or getattr(spec, "kind", "") != "textarea":
+            continue
+        key = qa.norm_label(getattr(spec, "label", "") or "")
+        if key:
+            limit = getattr(spec, "maxlength", 0)
+            out[key] = limit if isinstance(limit, int) and limit > 0 else 0
     return out

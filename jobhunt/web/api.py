@@ -516,7 +516,27 @@ def create_api_router(get_conn: Callable) -> APIRouter:
     def api_autopilot_answer_for_job(payload: Any = Body(None), conn: sqlite3.Connection = Depends(get_conn)):
         body = payload if isinstance(payload, dict) else {}
         return autopilot_call(lambda: autopilot_state.answer_for_job(
-            conn, body.get("posting_id"), body.get("id"), body.get("value"), body.get("label")))
+            conn, body.get("posting_id"), body.get("id"), body.get("value"), body.get("label"),
+            body.get("confirm_companies") is True))
+
+    @router.get("/autopilot/bank")
+    def api_autopilot_bank(conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+        return autopilot_state.bank_state(conn)
+
+    @router.post("/autopilot/bank")
+    def api_autopilot_bank_add(payload: Any = Body(None), conn: sqlite3.Connection = Depends(get_conn)):
+        body = payload if isinstance(payload, dict) else {}
+        return autopilot_call(lambda: autopilot_state.bank_add(conn, body.get("title"), body.get("text")))
+
+    @router.put("/autopilot/bank/{answer_id}")
+    def api_autopilot_bank_update(answer_id: int, payload: Any = Body(None),
+                                  conn: sqlite3.Connection = Depends(get_conn)):
+        body = payload if isinstance(payload, dict) else {}
+        return autopilot_call(lambda: autopilot_state.bank_update(conn, answer_id, body.get("title"), body.get("text")))
+
+    @router.delete("/autopilot/bank/{answer_id}")
+    def api_autopilot_bank_delete(answer_id: int, conn: sqlite3.Connection = Depends(get_conn)):
+        return autopilot_call(lambda: autopilot_state.bank_delete(conn, answer_id))
 
     @router.post("/autopilot/run")
     def api_autopilot_run(conn: sqlite3.Connection = Depends(get_conn)):
