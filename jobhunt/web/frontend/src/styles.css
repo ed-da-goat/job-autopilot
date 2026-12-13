@@ -78,3 +78,4 @@ input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px s
 .ap-time { max-width: 260px; margin-top: 12px; }
 .ap-list li:has(.ap-question) { display: block; }.ap-question { display: flex; justify-content: space-between; align-items: center; gap: 14px; width: 100%; }.ap-question > div:first-child { display: grid; gap: 3px; min-width: 0; }.ap-question .setup-actions { margin-top: 0; flex-wrap: nowrap; }.ap-question select { min-width: 120px; }.ap-question input[type="text"] { width: 220px; }
 @media (max-width: 600px) { .ap-question { flex-direction: column; align-items: flex-start; } .ap-list li { flex-direction: column; align-items: flex-start; } }
+.ap-essay { flex-direction: column; align-items: stretch; }.ap-essay textarea { width: 100%; min-height: 110px; }.ap-essay .setup-actions { flex-wrap: wrap; }.ap-warning { margin: 0; }

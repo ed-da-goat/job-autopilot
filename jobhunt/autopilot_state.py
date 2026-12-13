@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from jobhunt import autoapply, eligibility, needs_you_text, paths, procutil, schedule, setup_state
+from jobhunt import answer_bank
 from jobhunt.apply_assist import job_answers, profile_store, provenance
 from jobhunt.apply_assist import questions as qa
 from jobhunt.setup_state import SetupError, SetupInputError
@@ -453,18 +454,68 @@ def job_questions(conn: sqlite3.Connection) -> list[dict]:
             continue
         done = job_answers.answered_labels(conn, pid)
         for q in qa.job_questions_of(item):
-            if q["norm"] in done:
+            if q["norm"] in done and not _essay_too_long(conn, pid, q):
                 continue
             out.append({"posting_id": pid, "company": item.get("company", ""), "title": item.get("title", ""),
                         **{k: q[k] for k in ("id", "label", "kind", "options")},
+                        **({"max": q["max"]} if q.get("kind") == "essay" and q.get("max") else {}),
                         **({"multi": True} if q.get("multi") else {}),
                         **({"menu": True} if q.get("menu") and not q.get("multi") else {}),
                         **({"section": q["section"]} if q.get("section") else {})})
     return out
 
 
+def _essay_too_long(conn: sqlite3.Connection, posting_id: int, q: dict) -> bool:
+    """An essay already saved for this label that the box now refuses for length (the form's
+    limit changed, or the run read it after the save): offered again so the student can shorten it."""
+    limit = q.get("max") if q.get("kind") == "essay" else 0
+    if not isinstance(limit, int) or limit <= 0:
+        return False
+    row = conn.execute(
+        "SELECT value FROM job_answers WHERE posting_id = ? AND label_key = ?", (posting_id, q["norm"])
+    ).fetchone()
+    return row is not None and len(str(row["value"]).strip()) > limit
+
+
+def _essay_question(blocker: str, item: dict) -> dict | None:
+    found = qa._essay_blocker(blocker, item.get("essays") if isinstance(item.get("essays"), dict) else {})
+    return {"norm": qa.norm_label(found[0])} if found else None
+
+
+def bank_state(conn: sqlite3.Connection) -> dict:
+    """The saved answers for the page, each with the known companies its text names. Served on its
+    own (GET /api/autopilot/bank), apart from the page state."""
+    companies = answer_bank.known_companies(conn)
+    return {"answer_bank": [{**a, "companies": answer_bank.other_companies(a["text"], "", companies)}
+                            for a in answer_bank.list_answers(conn)]}
+
+
+def bank_add(conn: sqlite3.Connection, title: object, text: object) -> dict:
+    try:
+        answer_bank.add(conn, title, text)
+    except ValueError as exc:
+        raise SetupError(str(exc), 400) from exc
+    return bank_state(conn)
+
+
+def bank_update(conn: sqlite3.Connection, answer_id: object, title: object, text: object) -> dict:
+    try:
+        answer_bank.update(conn, answer_id, title, text)
+    except ValueError as exc:
+        raise SetupError(str(exc), 400) from exc
+    return bank_state(conn)
+
+
+def bank_delete(conn: sqlite3.Connection, answer_id: object) -> dict:
+    try:
+        answer_bank.delete(conn, answer_id)
+    except ValueError as exc:
+        raise SetupError(str(exc), 400) from exc
+    return bank_state(conn)
+
+
 def answer_for_job(conn: sqlite3.Connection, posting_id: object, qid: object, value: object,
-                   label: object = None) -> dict:
+                   label: object = None, confirm_companies: object = False) -> dict:
     """Store the student's answer to one question for ONE posting, then put that posting back in
     the queue. The question must be one this posting's own parked form is waiting on; a menu
     question takes only the form's own option texts. Nothing is filled or submitted here."""
@@ -481,6 +532,13 @@ def answer_for_job(conn: sqlite3.Connection, posting_id: object, qid: object, va
         text = job_answers.check_value(row, value)
     except ValueError as exc:
         raise SetupError(str(exc), 400) from exc
+    if row.get("kind") == "essay" and confirm_companies is not True:
+        # Another company's name in the text is warned about before it is saved for this posting.
+        named = answer_bank.other_companies(text, str(row.get("company") or ""), answer_bank.known_companies(conn))
+        if named:
+            raise SetupError(
+                f"This answer names another company: {', '.join(named)}. It is for {row.get('company') or 'this job'}. "
+                "Edit it, or confirm that you want to save it for this job.", 409)
     if _refresh_run(conn).get("state") == "running":
         raise SetupError("A run is going. Save your answer when it finishes.", 409)
     job_answers.set_answer(conn, posting_id, row["label"], text, row.get("options") or [])
@@ -494,7 +552,8 @@ def answer_for_job(conn: sqlite3.Connection, posting_id: object, qid: object, va
                      if i["posting_id"] == posting_id), None)
         left = [
             b for b in _remaining(item, answers) if not (
-                (q := qa.job_question_from_blocker(b)) is not None and q["norm"] in done
+                (q := (qa.job_question_from_blocker(b) or _essay_question(b, item))) is not None
+                and q["norm"] in done
             )
         ] if item is not None else []
         autoapply.requeue_blocked(_root(), [posting_id], settled=[] if left else [posting_id])

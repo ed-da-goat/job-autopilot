@@ -163,11 +163,17 @@ def job_source(res: Resolution, key: str, value: str, answers: dict[str, str]) -
     if pid is None or res.option_rule or res.fallback_value or key != questions.job_key(pid, label):
         return ""
     stored = _text(getattr(answers, "student", {}), key)
-    if not stored or assents(value):
-        return ""
     options = res.field.options or res.field.menu_options
+    # An essay box takes the student's own prose as written: an "agree" or "accept" inside a
+    # paragraph is not an agreement (the label check below still refuses every consent question).
+    essay = res.field.kind == "textarea" and not options and not res.field.multi
+    if not stored or (assents(value) and not essay):
+        return ""
+    if res.field.maxlength and len(value.strip()) > res.field.maxlength:
+        return ""
     if questions.job_refusal(
-        label, res.field.section_text(), bool(options), str(getattr(answers, "company", "") or "")
+        label, res.field.section_text(), bool(options), str(getattr(answers, "company", "") or ""),
+        essay=essay,
     ) or _CONSENT_LABEL_RE.search(
         solve._plain(label)
     ):

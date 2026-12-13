@@ -1371,13 +1371,26 @@ def _job_answer(field: FieldSpec, answers: dict[str, str], company: str | None =
     multi-select takes only the list of option texts the student picked (job_answers.encode_multi),
     each exactly one option, and its value is that list's encoding."""
     pid = getattr(answers, "posting_id", None)
-    if pid is None or field.kind not in ("text", "number", "select", "radio"):
+    if pid is None or field.kind not in ("text", "number", "select", "radio", "textarea"):
         return None
     label = field.label or ""
     key = custom_questions.job_key(pid, label)
     stored = str(answers.get(key) or "").strip()
     has_options = bool(field.menu_options or (field.kind in _CHOICE_KINDS and field.options))
-    if not stored or custom_questions.job_refusal(label, field.section_text(), has_options, company or ""):
+    # A long-text box (textarea) takes the student's own essay for this posting; the labels that
+    # agree to, certify or sign something are refused as for every other kind.
+    if not stored or custom_questions.job_refusal(
+        label, field.section_text(), has_options, company or "", essay=field.kind == "textarea"
+    ):
+        return None
+    if field.maxlength and len(stored) > field.maxlength:
+        # Never cut the student's words to fit. The reason starts "held back" so the question is
+        # offered again, and is not "unrecognized field", so nothing drafts into the box.
+        return Resolution(
+            field, key, "ask",
+            reason=f"held back: your saved answer is {len(stored)} characters and the box takes {field.maxlength}",
+        )
+    if field.kind == "textarea" and (field.multi or field.menu_options or field.options):
         return None
     # An Ashby widget the scan placed under no heading: the student's own answer is not sent to a
     # legal or test-score question there, since it may sit in a group about someone else.

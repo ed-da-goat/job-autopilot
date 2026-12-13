@@ -13,7 +13,7 @@ from jobhunt import paths
 
 DEFAULT_DB_PATH = paths.data_dir() / "jobhunt.db"
 BACKUP_DIR = DEFAULT_DB_PATH.parent / "backups"
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 
 def _default_resume_path() -> str:
@@ -305,6 +305,17 @@ CREATE TABLE IF NOT EXISTS job_answer_options (
     PRIMARY KEY (posting_id, label_key)
 );
 
+-- The student's reusable answers (a short title and his own text). Nothing reads this table to
+-- fill or send a form: the Needs-you box only pre-fills from it, and the student saves the text as
+-- a per-posting row in job_answers.
+CREATE TABLE IF NOT EXISTS answer_bank (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL UNIQUE,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS run_log (
     id INTEGER PRIMARY KEY,
     job TEXT NOT NULL,
@@ -544,6 +555,7 @@ def _apply_migrations(conn: sqlite3.Connection, version: int) -> None:
     # v9 adds job_answers (per-posting answers), also purely additive.
     # v10 adds job_answer_options (the options the student saw), also purely additive: the
     # version bump is what makes an existing v9 install run the CREATE TABLE IF NOT EXISTS script.
+    # v11 adds answer_bank (the student's reusable essay answers), also purely additive.
 
     now = datetime.now(UTC).isoformat()
     conn.execute(

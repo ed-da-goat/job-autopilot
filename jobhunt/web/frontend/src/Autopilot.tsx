@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { otherCompanies, type BankAnswer } from "./answerBank";
 
 export interface RecentOutcome {
   posting_id: string | number; company: string; title: string;
@@ -15,7 +16,8 @@ export interface Question {
 }
 export interface JobQuestion {
   posting_id: number; company: string; title: string; id: string; label: string;
-  kind: "text" | "choice" | "yesno"; options: string[];
+  kind: "text" | "choice" | "yesno" | "essay"; options: string[];
+  max?: number; // an essay box's own character limit
   multi?: boolean; // a menu that takes several options: shown as checkboxes, saved as a list
   section?: string; // the group heading above the question on the form ("Emergency contact")
   menu?: boolean; // a menu the scan read from the form: one option, shown as radio buttons
@@ -47,6 +49,20 @@ async function call(path: string, init?: RequestInit): Promise<Outcome> {
     return { ok: false, errors: {}, message: "Could not reach the app. Check that it is still running, then try again." };
   }
 }
+
+// The answer bank is served apart from the page state: {answer_bank: [...]}.
+type BankOutcome = { ok: true; bank: BankAnswer[] } | { ok: false; message: string };
+async function bankCall(path: string, init?: RequestInit): Promise<BankOutcome> {
+  try {
+    const response = await fetch(path, init);
+    const body = await response.json().catch(() => ({}));
+    if (response.ok) return { ok: true, bank: Array.isArray(body.answer_bank) ? body.answer_bank : [] };
+    return { ok: false, message: body.error || body.detail || "Something went wrong. Please try again." };
+  } catch {
+    return { ok: false, message: "Could not reach the app. Check that it is still running, then try again." };
+  }
+}
+interface BankProps { bank: BankAnswer[]; onBank: (b: BankAnswer[]) => void; }
 
 const jsonPost = (path: string, body?: unknown) =>
   call(path, body === undefined ? { method: "POST" } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -177,10 +193,78 @@ function QuestionsSection({ state, onState }: { state: AutopilotState; onState: 
   </Section>;
 }
 
-function JobQuestionRow({ q, onState }: { q: JobQuestion; onState: (s: AutopilotState) => void }) {
+function JobQuestionRow({ q, bank, onBank, onState }: { q: JobQuestion; onState: (s: AutopilotState) => void } & BankProps) {
+  if (q.kind === "essay") return <EssayJobQuestionRow q={q} bank={bank} onBank={onBank} onState={onState}/>;
   if (q.options.length > 0 && q.multi) return <MultiJobQuestionRow q={q} onState={onState}/>;
   if (q.options.length > 0 && q.menu) return <RadioJobQuestionRow q={q} onState={onState}/>;
   return <SingleJobQuestionRow q={q} onState={onState}/>;
+}
+
+// An essay or long-text question: a box for the student's own words, and a list of his saved answers
+// that only fills the box. Nothing is saved for the job until he presses the button, and a text that
+// names another company asks him to confirm first.
+function EssayJobQuestionRow({ q, bank, onBank, onState }: { q: JobQuestion; onState: (s: AutopilotState) => void } & BankProps) {
+  const [value, setValue] = useState("");
+  const [picked, setPicked] = useState<BankAnswer | null>(null);
+  const [title, setTitle] = useState("");
+  const [confirm, setConfirm] = useState(false);
+  const [serverWarning, setServerWarning] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const inputId = `ap-jq-${q.posting_id}-${q.id.replace(/[^a-z0-9]+/gi, "-")}`;
+  const named = picked && value === picked.text ? otherCompanies(picked.companies, q.company) : [];
+  const warning = serverWarning || (named.length > 0
+    ? `This saved answer names ${named.join(", ")}. This job is ${q.company}.` : "");
+  const tooLong = !!q.max && value.length > q.max;
+  function choose(id: string) {
+    const found = bank.find((b) => String(b.id) === id) ?? null;
+    setPicked(found); setConfirm(false); setServerWarning("");
+    if (found) setValue(found.text);
+  }
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true); setError("");
+    const r = await jsonPost("/api/autopilot/answer-for-job",
+      { posting_id: q.posting_id, id: q.id, value, ...(confirm ? { confirm_companies: true } : {}) });
+    setBusy(false);
+    if (r.ok) { onState(r.state); return; }
+    const message = r.message || Object.values(r.errors).join(" ");
+    if (message.startsWith("This answer names another company")) setServerWarning(message); else setError(message);
+  }
+  async function keep(e: React.MouseEvent) {
+    e.preventDefault();
+    setBusy(true); setError("");
+    const r = await bankCall("/api/autopilot/bank",
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title, text: value }) });
+    setBusy(false);
+    if (r.ok) { onBank(r.bank); setTitle(""); } else setError(r.message);
+  }
+  return <form onSubmit={save} noValidate className="ap-question ap-essay">
+    <div>
+      {q.section && <small className="ap-section">{q.section}</small>}
+      <label htmlFor={inputId}>{q.label}</label>
+      <small>Your own words, for this job only. Nothing is written for you.</small>
+    </div>
+    {bank.length > 0 && <label className="ap-choice">Use a saved answer{" "}
+      <select value={picked ? String(picked.id) : ""} onChange={(e) => choose(e.target.value)}>
+        <option value="">Choose</option>
+        {bank.map((b) => <option key={b.id} value={String(b.id)}>{b.title}</option>)}
+      </select>
+    </label>}
+    <textarea id={inputId} rows={6} value={value} onChange={(e) => { setValue(e.target.value); setConfirm(false); setServerWarning(""); }}/>
+    {q.max ? <small>{value.length} of {q.max} characters</small> : null}
+    {warning && <p role="alert" className="ap-warning">{warning}
+      <label className="ap-choice"><input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)}/>
+        {" "}Save it for this job anyway</label></p>}
+    <div className="setup-actions">
+      <button type="submit" disabled={busy || !value.trim() || tooLong || (!!warning && !confirm)}>
+        {busy ? "Saving…" : "Answer for this job"}</button>
+      <input type="text" aria-label="Title for a saved answer" placeholder="Title to keep it" maxLength={80}
+        value={title} onChange={(e) => setTitle(e.target.value)}/>
+      <button type="button" disabled={busy || !value.trim() || !title.trim()} onClick={keep}>Keep in my saved answers</button>
+      <Message text={error}/>
+    </div>
+  </form>;
 }
 
 // A menu the scan read: one radio button per option the form showed, the answer is the one picked.
@@ -274,7 +358,7 @@ function MultiJobQuestionRow({ q, onState }: { q: JobQuestion; onState: (s: Auto
   </form>;
 }
 
-function NeedsSection({ state, onState }: { state: AutopilotState; onState: (s: AutopilotState) => void }) {
+function NeedsSection({ state, onState, bank, onBank }: { state: AutopilotState; onState: (s: AutopilotState) => void } & BankProps) {
   return <Section id="ap-needs" title="Needs you" intro="The tool could not finish these on its own. Each one needs a quick look from you.">
     {state.needs_you.length === 0 ? <p className="step-note">Nothing needs you right now.</p> :
       <ul className="ap-list">
@@ -283,11 +367,29 @@ function NeedsSection({ state, onState }: { state: AutopilotState; onState: (s: 
             <strong>{n.company}</strong> <span>{n.title}</span>
             <ul className="ap-todo">{n.items.map((t) => <li key={t}>{t}</li>)}</ul>
             {(state.job_questions ?? []).filter((q) => String(q.posting_id) === String(n.posting_id))
-              .map((q) => <JobQuestionRow key={q.id} q={q} onState={onState}/>)}
+              .map((q) => <JobQuestionRow key={q.id} q={q} bank={bank} onBank={onBank} onState={onState}/>)}
           </div>
           {n.url && <a href={n.url} target="_blank" rel="noreferrer" aria-label={`Open the posting for ${n.company}, ${n.title}`}>Open the posting</a>}
         </li>)}
       </ul>}
+  </Section>;
+}
+
+function AnswerBankSection({ bank, onBank }: BankProps) {
+  const [error, setError] = useState("");
+  async function remove(id: number) {
+    setError("");
+    const r = await bankCall(`/api/autopilot/bank/${id}`, { method: "DELETE" });
+    if (r.ok) onBank(r.bank); else setError(r.message);
+  }
+  if (bank.length === 0) return null;
+  return <Section id="ap-bank" title="Saved answers"
+    intro="Your own answers to questions many forms ask. They only fill a box on this page; you choose to save one for each job.">
+    <ul className="ap-list">{bank.map((b) => <li key={b.id}>
+      <div><strong>{b.title}</strong><small>{b.text.length > 140 ? `${b.text.slice(0, 140)}…` : b.text}</small></div>
+      <button type="button" onClick={() => remove(b.id)} aria-label={`Delete the saved answer ${b.title}`}>Delete</button>
+    </li>)}</ul>
+    <Message text={error}/>
   </Section>;
 }
 
@@ -443,6 +545,7 @@ export function Autopilot() {
   const [state, setState] = useState<AutopilotState | null>(null);
   const [loadError, setLoadError] = useState("");
   const update = useCallback((s: AutopilotState) => setState(s), []);
+  const [bank, setBank] = useState<BankAnswer[]>([]);
   const running = state?.run.state === "running";
 
   useEffect(() => {
@@ -451,6 +554,12 @@ export function Autopilot() {
       if (!live) return;
       if (r.ok) setState(r.state); else setLoadError(r.message || "Could not load this page.");
     });
+    return () => { live = false; };
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    bankCall("/api/autopilot/bank").then((r) => { if (live && r.ok) setBank(r.bank); });
     return () => { live = false; };
   }, []);
 
@@ -473,7 +582,8 @@ export function Autopilot() {
       <PracticeSection state={state} onState={update}/>
       <CheckSection state={state}/>
       <QuestionsSection state={state} onState={update}/>
-      <NeedsSection state={state} onState={update}/>
+      <NeedsSection state={state} onState={update} bank={bank} onBank={setBank}/>
+      <AnswerBankSection bank={bank} onBank={setBank}/>
       <AutoSendSection key={state.armed ? "on" : "off"} state={state} onState={update}/>
       <LimitsSection state={state} onState={update}/>
       <ScheduleSection state={state} onState={update}/>
